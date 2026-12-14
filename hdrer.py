@@ -204,6 +204,10 @@ def main():
     a.add_argument("--level", action="store_true", help="Horizontal wave correction for rotational projections")
     a.add_argument("--seam", choices=["feather", "graphcut"], default="feather")
     a.add_argument("--local-refine", action="store_true")
+    a.add_argument("--blend", choices=["feather", "multiband"], default="feather")
+    a.add_argument("--bands", type=int, choices=range(1,6), default=4)
+    a.add_argument("--lens-profile")
+    a.add_argument("--checkpoint-dir")
     args = p.parse_args()
     if args.threads < 1:
         p.error("--threads must be positive")
@@ -228,13 +232,13 @@ def main():
             if not math.isfinite(args.max_mp) or args.max_mp <= 0 or not 128 <= args.tile <= 2048:
                 raise ValueError("Invalid resource limits")
             if args.allow_estimated:
-                if args.preview or args.report or args.allow_partial or args.projection != "planar" or args.level or args.seam != "feather" or args.local_refine:
+                if args.preview or args.report or args.allow_partial or args.projection != "planar" or args.level or args.seam != "feather" or args.local_refine or args.blend != "feather" or args.lens_profile or args.checkpoint_dir:
                     raise ValueError("Estimated mode writes its own report and supports planar output only; preview and partial flags belong to strict mode")
                 automatic.render(args.folder, args.output, args.max_mp, args.tile, True)
             else:
                 import auto
                 report = args.report or str(args.output) + ".json"
-                auto.run(args.folder, args.output, report, args.max_mp, args.preview, args.allow_partial, args.projection, args.level, args.seam, args.local_refine, args.tile)
+                auto.run(args.folder, args.output, report, args.max_mp, args.preview, args.allow_partial, args.projection, args.level, args.seam, args.local_refine, args.tile, args.blend, args.bands, args.lens_profile, args.checkpoint_dir)
         else:
             if not math.isfinite(args.max_mp) or args.max_mp <= 0:
                 raise ValueError("--max-mp must be positive and finite")
