@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -46,7 +47,9 @@ def analyze_project(source, root, mode):
             for i,r in enumerate(records):
                 progress.update('Decode thumbnail',i,len(records),f'RAW photo {i+1}')
                 print(f"Preview RAW {i+1}/{len(records)}",flush=True)
-                thumbnail(raw_auto.proxy(raw_auto.decode(r["path"],decoder,tmp)),thumb/f"{i}.jpg")
+                im=raw_auto.proxy(raw_auto.decode(r["path"],decoder,tmp))
+                live_preview.publish(im,f'Analyzing RAW photo {i+1}/{len(records)}')
+                thumbnail(im,thumb/f"{i}.jpg")
     else:
         report=analyze.analyze(source)
         if not report["images"]:
@@ -57,6 +60,7 @@ def analyze_project(source, root, mode):
             print(f"Thumbnail {i+1}/{len(report['images'])}",flush=True)
             im=cv.imread(p,cv.IMREAD_COLOR)
             if im is None: raise ValueError(f"Cannot preview {p}")
+            live_preview.publish(im,f'Analyzing photo {i+1}/{len(report["images"])}')
             thumbnail(im,thumb/f"{i}.jpg")
     (root/"analysis.json").write_text(json.dumps(report,allow_nan=False))
 
@@ -80,6 +84,7 @@ def export(master, dest, ev=0.):
     im=rgbe.read(master) if master.suffix.lower()=='.hdr' else cv.imread(str(master),cv.IMREAD_UNCHANGED)
     if im is None or im.dtype!=np.float32 or im.ndim!=3 or im.shape[2]!=3:
         raise ValueError("Cannot decode float master")
+    live_preview.publish(im,'Export · source HDR master',linear=True,force=True)
     ext=dest.suffix.lower()
     if ext in {".hdr",".exr"}:
         output=im
@@ -101,6 +106,7 @@ def export(master, dest, ev=0.):
             s=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
             output[y:y+128]=np.round(s*(255 if ext==".jpg" else 65535)).astype(output.dtype)
     progress.phase('Write export file',.85,.99,ext)
+    live_preview.publish(output,'Export · prepared image',linear=ext==".exr",force=True)
     tmp=dest.with_name("."+dest.stem+".tmp"+ext)
     try:
         if not cv.imwrite(str(tmp),output,[cv.IMWRITE_JPEG_QUALITY,95] if ext==".jpg" else []):
