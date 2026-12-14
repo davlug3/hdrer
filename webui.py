@@ -247,8 +247,8 @@ def serve(root,port):
                         s["settings"]=settings
                         s["resolved_workflow"]=chosen
                         projection=settings["projection"]
-                        if chosen in ("hdr_merge","denoise"):projection="planar"
-                        elif projection=="auto":projection="planar" if chosen=="photo_stitch" else "spherical"
+                        if chosen=="hdr_merge":projection="planar"
+                        elif projection=="auto":projection="planar" if chosen in ("photo_stitch","denoise") else "spherical"
                         attempt=secrets.token_hex(8);out=p/"renders"/attempt;out.mkdir(parents=True)
                         s["attempt"]=attempt
                         s["preview_file"]=None
@@ -256,12 +256,13 @@ def serve(root,port):
                         s["master"]="stitched.png" if is_sdr else "panorama.hdr"
                         common=[p/"input","-o",out/s["master"],"--max-mp",settings["mp"]]
                         if is_sdr:
-                            cmd=[BASE/("denoise.py" if chosen=="denoise" else "stitch_auto.py"),*common,
+                            cmd=[BASE/("stack_auto.py" if chosen=="denoise" else "stitch_auto.py"),*common,
                                  "--report",out/"report.json","--preview",out/"preview.png","--quality",settings["quality"]]
-                            if chosen=="photo_stitch":
-                                cmd+=["--projection",projection]
-                                if not settings["crop"]:cmd+=["--no-crop"]
-                            elif s.get("review") is not None:cmd+=["--review",p/"review.json"]
+                            cmd+=["--projection",projection]
+                            if not settings["crop"]:cmd+=["--no-crop"]
+                            if chosen=="denoise":
+                                cmd+=["--input-type",settings["mode"]]
+                                if settings["mode"]=="jpeg" and s.get("review") is not None:cmd+=["--review",p/"review.json"]
                         elif settings["mode"]=="raw":
                             cmd=[BASE/"raw_auto.py",*common,"--projection",projection,"--preview",out/"preview.png"]
                             if chosen!="raw_auto":cmd+=["--workflow",chosen]
