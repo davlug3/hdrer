@@ -1,0 +1,57 @@
+name: Studio design audit
+on:
+  push:
+    paths:
+      - 'ui/**'
+      - '.github/workflows/studio-design.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  taste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch pinned official design-taste-frontend skill
+        run: |
+          git clone https://github.com/Leonxlnx/taste-skill.git "$RUNNER_TEMP/taste-skill"
+          git -C "$RUNNER_TEMP/taste-skill" checkout 952435f63acece7d2fcb4b4d3c1786c1c43603e0
+          google-chrome --version
+      - name: Before — unchanged Studio at fb138c4
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/studio-before" fb138c4b9ba905e63a22d4f979a063283227a6a5
+          mkdir -p "$GITHUB_WORKSPACE/design-audit/before"
+          cd "$RUNNER_TEMP/studio-before"
+          skill="$RUNNER_TEMP/taste-skill/skills/taste-skill"
+          set +e
+          node "$skill/scripts/consistency.mjs" ui/index.html --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee "$GITHUB_WORKSPACE/design-audit/before/checker.log"
+          echo "Checker exit: ${PIPESTATUS[0]}"
+      - name: After — current Studio
+        if: always()
+        run: |
+          mkdir -p design-audit/after
+          skill="$RUNNER_TEMP/taste-skill/skills/taste-skill"
+          set +e
+          node "$skill/scripts/consistency.mjs" ui/index.html --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee design-audit/after/checker.log
+          echo "Checker exit: ${PIPESTATUS[0]}"
+          node "$skill/scripts/copy-lint.mjs" ui/index.html --kind software 2>&1 | tee design-audit/after/copy.log
+          echo "Copy lint exit: ${PIPESTATUS[0]}"
+          node "$skill/scripts/gate.mjs" --start ui/index.html --kind software --category "Offline photo processing" --primary "Analyze photos"
+          node "$skill/scripts/gate.mjs" ui/index.html 2>&1 | tee design-audit/after/gate.log
+          gate_status=${PIPESTATUS[0]}
+          echo "Gate exit: $gate_status"
+          cp -r .taste-skill design-audit/after/gate-evidence 2>/dev/null || true
+          grep -q '^GATE: PASS' design-audit/after/gate.log && exit "$gate_status"
+          exit 1
+      - name: Preserve audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-design-audit
+          path: design-audit/
