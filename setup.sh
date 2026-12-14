@@ -62,6 +62,8 @@ APT="$PREFIX/bin/apt-get"
 # Keep dependencies in Termux's package manager. Never pip-install desktop
 # wheels, write library symlinks by hand, or change global linker settings.
 export PATH="$PREFIX/bin:$PATH"
+# Set only for this process and its children, before the native loader starts.
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 probe() {
     [ -x "$PY" ] || { echo "Termux Python is missing." >&2; return 1; }
@@ -72,8 +74,8 @@ probe() {
     "$PY" - <<'PY'
 import sys
 try:
-    import numpy as np
     import cv2 as cv
+    import numpy as np
 except ImportError as exc:
     print("Native Python dependency import failed:", exc, file=sys.stderr)
     raise SystemExit(1)
@@ -117,6 +119,7 @@ PY
 
 diagnose() {
     echo "Dependency diagnostics:" >&2
+    echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >&2
     "$PREFIX/bin/apt-cache" policy dbus qt6-qtbase opencv opencv-python python python-numpy >&2 || :
     "$PREFIX/bin/dpkg" --audit >&2 || :
     ls -l "$PREFIX"/lib/libdbus-1.so* "$PREFIX"/lib/libQt6DBus.so* >&2 || :
