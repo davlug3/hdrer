@@ -104,8 +104,9 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512,bl
     lo=np.min([[x,y] for x,y,w,h in rois],axis=0)
     hi=np.max([[x+w,y+h] for x,y,w,h in rois],axis=0)
     w,h=map(int,hi-lo)
-    if min(w,h)<=0 or max(w,h)>=32767 or w*h>max_mp*1_000_000:
-        raise ValueError(f"Rotational canvas {w}x{h} exceeds limits or crosses wrap seam")
+    from canvas_limits import validate
+    validate(w,h,max_mp,"Rotational panorama")
+    progress.update("Validate output canvas",detail=f"{w:,} × {h:,} pixels ({w*h/1e6:.1f} MP)")
     if shutil.disk_usage(workspace).free<w*h*29:
         raise ValueError("Insufficient working disk space")
     root=Path(workspace)
