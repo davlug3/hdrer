@@ -2,6 +2,20 @@
 
 Offline high-quality HDR merging and panorama stitching for Android/Termux.
 
+## Primary workflow
+
+Capture in any camera app, with handheld auto bracketing or manual exposure variation. Import the unordered source folder. HDRer will group similar angles, align and deghost each group, merge scene-linear HDR per angle, then solve and blend the panorama globally. No fixed bracket count or tripod required by the target workflow.
+
+See [automatic workflow and quality requirements](docs/automatic-workflow.md).
+
+The first grouping prototype can be run with:
+
+```sh
+python analyze.py ~/storage/shared/DCIM/YourPhotos -o groups.json
+```
+
+It reports candidate groups and pair diagnostics using exposure-normalized feature matching and conservative geometry constraints. It does not yet read EXIF, infer exposure or automatically render these groups. Thresholds require real-data calibration.
+
 ## Status
 
 Experimental. Native Termux is the primary target; desktop Linux is a secondary target. No root, cloud, or graphical display is required. Do not treat the initial planar HDR panorama implementation as production-quality or as a full spherical stitcher.
@@ -28,7 +42,7 @@ python hdrer.py stitch -o panorama.jpg left.jpg center.jpg right.jpg
 python hdrer.py hdr-panorama project.json -o panorama.hdr
 ```
 
-Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. No automatic bracket grouping yet. Outputs .hdr or .exr (EXR depends on the OpenCV build). Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
+Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. Automatic candidate grouping is available separately; integration with rendering is pending. Outputs .hdr or .exr (EXR depends on the OpenCV build). Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
 
 Project JSON example:
 
