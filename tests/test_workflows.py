@@ -22,7 +22,7 @@ class WorkflowTests(unittest.TestCase):
             ([[0],[1]],[None,None],"photo_stitch"),
             ([[0,1]],[0.,2.],"hdr_merge"),
             ([[0,1],[2,3]],[0.,2.,0.,2.],"hdr_stitch"),
-            ([[0,1,2]],[1.,1.,1.1],"denoise"),
+            ([[0,1,2]],[1.,1.,1.1],"stack_merge"),
             ([[0,1]],[None,None],None)):
             self.assertEqual(workflows.infer(report(groups,levels))["workflow"],expected)
         self.assertEqual(workflows.choose("denoise","jpeg",report([[0,1]],[None,None])),"denoise")
