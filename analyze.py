@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -138,9 +139,11 @@ def analyze(folder):
                    if p.is_file() and p.suffix.lower() in {".jpg",".jpeg",".png"})
     if not paths:
         raise ValueError("No JPEG or PNG inputs found")
+    progress.update('Read metadata and detect duplicates',detail=f'{len(paths)} source files')
     records, warnings = inventory(paths)
     images, feats, errors, duplicates, selected = [], [], [], [], []
-    for record in records:
+    for index,record in enumerate(records):
+        progress.update('Extract image features',index,len(records),Path(record['path']).name)
         path = record["path"]
         if record.get("error"):
             errors.append({"path": path, "reason": record["error"]})
@@ -155,8 +158,11 @@ def analyze(folder):
         except (ValueError, cv.error) as exc:
             errors.append({"path": path, "reason": str(exc)})
     pairs = []
+    total=len(images)*(len(images)-1)//2
     for i, j in itertools.combinations(range(len(images)), 2):
+        progress.update('Compare photo overlaps',len(pairs),total,f'Photo {i+1} vs {j+1}')
         pairs.append({"a":i, "b":j, **compare_with_fallback(feats[i], feats[j], allow_phase=len(images)<=24)})
+    progress.update('Group viewing angles',detail=f'{len(pairs)} comparisons completed')
     groups = cluster(len(images), pairs)
     membership = {i: k for k,g in enumerate(groups) for i in g}
     ambiguous = [p for p in pairs if p["relation"] == "same-angle-candidate"
