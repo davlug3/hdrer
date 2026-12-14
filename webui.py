@@ -241,7 +241,7 @@ def serve(root,port):
                         s["preview_file"]=None
                         common=[p/"input","-o",out/"panorama.hdr","--projection",settings["projection"],"--max-mp",settings["mp"]]
                         if settings["mode"]=="raw":
-                            cmd=[BASE/"raw_auto.py",*common]
+                            cmd=[BASE/"raw_auto.py",*common,"--preview",out/"preview.png"]
                         else:
                             cmd=[BASE/"auto.py",*common,"--report",out/"report.json","--preview",out/"preview.png",
                                  "--checkpoint-dir",p/"checkpoints"]
