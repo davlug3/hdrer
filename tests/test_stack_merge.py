@@ -45,7 +45,7 @@ class StackMergeTests(unittest.TestCase):
         for i in (1,2,3):
             aligned[i][2][:,:20]=False
         out,stats=stack_merge.merge(aligned,0,"auto")
-        np.testing.assert_allclose(out[:,:20],stitch_auto.linearize(ref.copy())[:,:20] if False else stitch_auto.linearize(frames[0])[:,:20],atol=1e-6)
+        np.testing.assert_allclose(out[:,:20],stitch_auto.linearize(frames[0])[:,:20],atol=1e-6)
         self.assertGreaterEqual(stats["uncertain_reference_fallback_fraction"],.25)
 
     def test_raw_consensus_uses_linear_data(self):
