@@ -20,10 +20,11 @@ def infer(report, groups=None):
     if bracket:
         return {"workflow":"hdr_merge" if len(groups)==1 else "hdr_stitch",
                 "reason":"Exposure variations detected within viewing angles"}
-    if len(groups)==1 and len(groups[0])>=2:
-        levels=[report['metadata'][i]['exposure'].get('log2_relative_signal_proxy') for i in groups[0]]
-        if all(x is not None for x in levels) and max(levels)-min(levels)<=.35:
-            return {'workflow':'denoise','reason':'Repeated angle with similar recorded exposures'}
+    repeated=[g for g in groups if len(g)>1]
+    if repeated:
+        levels=[[report["metadata"][i]["exposure"].get("log2_relative_signal_proxy") for i in g] for g in repeated]
+        if all(all(x is not None for x in row) and max(row)-min(row)<=.35 for row in levels):
+            return {"workflow":"denoise","reason":"Repeated similar-exposure frames within angles; clean each stack before stitching"}
     if uncertain:
         return {"workflow":None,"reason":"Similar views lack clear exposure variation; choose Noise Reduction, Photo Stitching or HDR Merge"}
     return {"workflow":"photo_stitch" if len(groups)>1 else None,
@@ -34,8 +35,8 @@ def choose(requested, input_type, report, groups=None):
     if requested not in WORKFLOWS:
         raise ValueError("Invalid workflow")
     if input_type=="raw":
-        if requested in ("photo_stitch","denoise"):
-            raise ValueError("Photo Stitching and Noise Reduction currently support JPEG/PNG; develop RAW photos first")
+        if requested=="photo_stitch":
+            raise ValueError("Ordinary Photo Stitching currently supports JPEG/PNG; RAW Noise Reduction can combine repeated RAW angles")
         return "raw_auto" if requested=="auto" else requested
     groups=report["groups"] if groups is None else groups
     if requested=="auto":
@@ -46,7 +47,10 @@ def choose(requested, input_type, report, groups=None):
     if requested=="photo_stitch":
         if len(report["images"])<2:
             raise ValueError("Photo stitching requires at least two overlapping photos")
-    elif requested in ("hdr_merge","denoise"):
+    elif requested=="denoise":
+        if not any(len(g)>1 for g in groups):
+            raise ValueError("Noise Reduction needs at least one repeated viewing angle")
+    elif requested=="hdr_merge":
         if len(groups)!=1 or len(groups[0])<2:
             raise ValueError("This workflow requires one reviewed angle with at least two photos")
     elif len(groups)<2:
