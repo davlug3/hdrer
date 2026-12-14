@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import progress
+import performance
 import cv2 as cv
 import numpy as np
 
@@ -185,7 +186,7 @@ def main():
     p.add_argument("folder")
     p.add_argument("-o", "--output", required=True)
     a = p.parse_args()
-    cv.setNumThreads(2)
+    performance.configure(cv)
     try:
         report = analyze(a.folder)
         with Path(a.output).open("x") as f:
