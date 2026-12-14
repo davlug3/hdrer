@@ -10,6 +10,7 @@ import cv2 as cv
 import numpy as np
 
 from metadata import inventory, group_exposure
+from registration import rootsift
 
 
 def features(path):
@@ -22,8 +23,8 @@ def features(path):
                    interpolation=cv.INTER_AREA)
     gray = cv.cvtColor(im, cv.COLOR_BGR2GRAY)
     gray = cv.createCLAHE(clipLimit=2., tileGridSize=(8, 8)).apply(gray)
-    k, d = cv.SIFT_create(nfeatures=2500).detectAndCompute(gray, None)
-    return k, d, gray.shape
+    k, d = cv.SIFT_create(nfeatures=3500,contrastThreshold=.025).detectAndCompute(gray, None)
+    return k, rootsift(d), gray.shape
 
 
 def matches(a, b):
@@ -143,7 +144,7 @@ def analyze(folder):
             "group_exposure":[group_exposure([selected[i] for i in g]) for g in groups],
             "duplicates":duplicates, "rejected":errors,
             "warnings":warnings + ["Provisional thresholds; inspect groups.",
-            "Exposure proxies are uncalibrated; exposure inference and rendering not implemented."]}
+            "Exposure proxies are uncalibrated; analysis is not a completed render."]}
 
 
 def main():
