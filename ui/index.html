@@ -29,7 +29,17 @@
 <details><summary>Advanced settings</summary><label id="croprow" class="check"><input type="checkbox" id="crop" checked>Crop stitched SDR photos to a fully covered rectangle</label><label for="mp">Output resolution limit (MP)</label><input type="number" id="mp" min="0" max="200" value="0"><p class="hint">0 = automatic (up to 200 MP). Memory and temporary storage are managed separately. No silent reduction of image resolution.</p><label class="check"><input type="checkbox" id="partial">Allow partial results if some frames fail</label><p class="hint">Review the diagnostic report for rejected frames.</p></details>
 <p id="modehint" class="hint"></p><button id="render" class="primary">Combine photos</button>
 </section>
-<section id="task" class="panel" hidden><div class="taskhead"><span class="spinner"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep the Termux process running.</p></div></div><progress id="renderprogress"></progress><p id="stage" aria-live="polite"></p><details><summary>Technical processing log</summary><pre id="log"></pre></details><button id="cancel" class="secondary">Cancel task</button><button id="retry" class="primary" hidden>Return to workflow</button></section>
+<section id="task" class="panel" hidden>
+<div class="taskhead"><span id="taskspinner" class="spinner" aria-hidden="true"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep Termux running.</p></div></div>
+<div class="progressheading"><strong>Overall progress</strong><strong id="overallpercent">Starting…</strong></div>
+<progress id="renderprogress" max="100" aria-label="Estimated overall progress"></progress>
+<p class="hint">Estimated from processing stages, not a measured completion time.</p>
+<div class="taskmetrics"><div><small>Elapsed</small><strong id="elapsed">—</strong></div><div><small>Current stage</small><strong id="stageelapsed">—</strong></div><div><small>Stage ETA</small><strong id="stageeta">—</strong></div></div>
+<div class="stagecard"><p class="eyebrow">CURRENT OPERATION</p><p id="stagepath" class="hint"></p><h3 id="stage" aria-live="polite">Starting…</h3><p id="stagedetail"></p><div class="progressheading"><span id="stageunits">Waiting for measured progress</span><span id="stagepercent"></span></div><progress id="stageprogress" max="100" aria-label="Current operation progress"></progress><p class="hint" id="activity">Waiting for engine update…</p></div>
+<details open><summary>Recent processing stages</summary><ol id="stagehistory" class="stagehistory"></ol></details>
+<details><summary>Technical processing log</summary><div class="actions"><button id="copylog" class="secondary">Copy log</button><button id="logbottom" class="secondary">Latest entry</button></div><pre id="log" tabindex="0"></pre></details>
+<button id="cancel" class="secondary">Cancel task</button><button id="retry" class="primary" hidden>Return to workflow</button>
+</section>
 <section id="result" class="panel" hidden><p class="eyebrow">STEP 04</p><h2>Your result</h2><p id="resultdesc">Inspect the preview and export your image.</p><div id="viewer"><img id="preview" alt="Combined photograph" hidden><p id="nopreview">Create a PNG preview to inspect this result.</p></div>
 <label for="zoom">Zoom <output id="zoomvalue">100%</output></label><input type="range" id="zoom" min="100" max="300" value="100">
 <h3>Export</h3><label for="format">File format</label><select id="format"><option value="hdr">Radiance HDR · master</option><option value="exr">OpenEXR · float (codec dependent)</option><option value="tiff">TIFF · 16-bit tone mapped</option><option value="png">PNG · 16-bit tone mapped</option><option value="jpg">JPEG · shareable</option></select>
