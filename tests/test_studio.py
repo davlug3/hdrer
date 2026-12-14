@@ -47,6 +47,41 @@ class StudioTests(unittest.TestCase):
             self.assertGreater(b.mean(),a.mean())
             self.assertEqual(master.read_bytes(),before)
 
+    def test_occupied_port_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as occupied:
+            occupied.bind(("127.0.0.1",0))
+            occupied.listen()
+            port=occupied.getsockname()[1]
+            if port==65535:
+                self.skipTest("No higher port available")
+            root=Path(tmp)
+            with (root/"server.log").open("w+") as log:
+                p=subprocess.Popen([sys.executable,str(webui.BASE/"webui.py"),
+                    "--port",str(port),"--workspace",str(root/"projects")],
+                    stdout=log,stderr=subprocess.STDOUT)
+                try:
+                    url=""
+                    for _ in range(100):
+                        log.seek(0);output=log.read()
+                        if "Open http://" in output:
+                            url=output.split("Open ",1)[1].splitlines()[0];break
+                        if p.poll() is not None:break
+                        time.sleep(.05)
+                    self.assertTrue(url,output)
+                    self.assertIn(f"Port {port} is in use; trying {port+1}",output)
+                    actual=int(url.rstrip("/").rsplit(":",1)[1])
+                    self.assertGreater(actual,port)
+                    opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+                    with opener.open(url,timeout=10) as response:
+                        self.assertIn(b"HDRer",response.read())
+                        self.assertIn(f"hdrer_session_{actual}=",response.headers["Set-Cookie"])
+                    request=urllib.request.Request(url+"api/projects",data=b'{"name":"Fallback"}',
+                        headers={"Origin":url.rstrip("/"),"Content-Type":"application/json"})
+                    with opener.open(request,timeout=10) as response:
+                        self.assertEqual(response.status,201)
+                finally:
+                    p.terminate();p.wait(timeout=10)
+
     def test_api_import_analyze_review(self):
         with tempfile.TemporaryDirectory() as tmp:
             with socket.socket() as sock:
@@ -65,7 +100,8 @@ class StudioTests(unittest.TestCase):
                         if p.poll() is not None:break
                         time.sleep(.05)
                     self.assertTrue(url,"Studio did not start")
-                    origin=f"http://127.0.0.1:{port}"
+                    origin=url.rstrip("/")
+                    self.assertGreaterEqual(int(origin.rsplit(":",1)[1]),port)
                     self.assertEqual(url,origin+"/")
                     opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
                     with self.assertRaises(urllib.error.HTTPError) as denied:
