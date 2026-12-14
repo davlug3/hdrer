@@ -1,4 +1,5 @@
 import json
+import http.cookiejar
 import os
 from pathlib import Path
 import socket
@@ -65,14 +66,21 @@ class StudioTests(unittest.TestCase):
                         time.sleep(.05)
                     self.assertTrue(url,"Studio did not start")
                     origin=f"http://127.0.0.1:{port}"
+                    self.assertEqual(url,origin+"/")
+                    opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+                    with self.assertRaises(urllib.error.HTTPError) as denied:
+                        urllib.request.urlopen(url+"api/projects",timeout=10)
+                    self.assertEqual(denied.exception.code,403)
                     def req(route,data=None,headers=None):
                         h={"Origin":origin,**(headers or {})}
                         if isinstance(data,dict):
                             data=json.dumps(data).encode();h["Content-Type"]="application/json"
-                        with urllib.request.urlopen(urllib.request.Request(url+route,data=data,headers=h),timeout=10) as r:
+                        with opener.open(urllib.request.Request(url+route,data=data,headers=h),timeout=10) as r:
                             return r.read()
                     self.assertIn(b"HDRer",req(""))
                     self.assertIn(b"fetch",req("studio.js"))
+                    for route,data,headers in [("api/projects",None,{"Sec-Fetch-Site":"cross-site"}),("api/projects",None,{"Host":"example.com"}),("api/projects",{"name":"Forbidden"},{"Origin":"https://example.com"})]:
+                        with self.assertRaises(urllib.error.HTTPError):req(route,data,headers)
                     project=json.loads(req("api/projects",{"name":"Test"}))["id"]
                     image=np.random.default_rng(1).integers(0,256,(100,140,3),np.uint8)
                     ok,buf=cv.imencode(".png",image);self.assertTrue(ok)
