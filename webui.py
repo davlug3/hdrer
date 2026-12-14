@@ -61,11 +61,11 @@ def validate_settings(data):
     if workflow=="denoise":workflow="stack_merge"
     if purpose not in ("auto","noise_reduce","remove_people","clean_plate"):raise ValueError("Invalid stack purpose")
     quality=data.get("quality","best")
-    mp=data.get("mp",24)
+    mp=data.get("mp",0)
     if mode not in ("jpeg","raw") or projection not in ("auto","planar","cylindrical","spherical") or workflow not in workflows.WORKFLOWS or quality not in ("best","fast"):
         raise ValueError("Invalid processing settings")
-    if type(mp) is not int or not 1<=mp<=200:
-        raise ValueError("Pixel limit must be 1–200 MP")
+    if type(mp) is not int or not 0<=mp<=200:
+        raise ValueError("Output limit must be 0 (automatic) or 1–200 MP")
     return {"mode":mode,"workflow":workflow,"stack_purpose":purpose,"projection":projection,"quality":quality,"mp":mp,
             "crop":data.get("crop",True) is not False,
             "partial":data.get("partial") is True}
@@ -268,7 +268,7 @@ def serve(root,port):
                         s["preview_file"]=None
                         is_sdr=chosen in ("photo_stitch","stack_merge")
                         s["master"]="stitched.png" if is_sdr else "panorama.hdr"
-                        common=[p/"input","-o",out/s["master"],"--max-mp",settings["mp"]]
+                        common=[p/"input","-o",out/s["master"],"--max-mp",settings["mp"] or 200]
                         if is_sdr:
                             cmd=[BASE/("stack_auto.py" if chosen=="stack_merge" else "stitch_auto.py"),*common,
                                  "--report",out/"report.json","--preview",out/"preview.png","--quality",settings["quality"]]
