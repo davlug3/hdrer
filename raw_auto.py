@@ -149,8 +149,8 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 registration_info=[]
                 if sum(im.shape[0]*im.shape[1] for im in ims)>max_mp*2e6:
                     raise ValueError("RAW bracket exceeds working-set budget")
-                for k,(H,details) in sorted(transforms.items()):
-                    i,im=g[k],ims[k]
+                for local_idx,(H,details) in sorted(transforms.items()):
+                    i,im=g[local_idx],ims[local_idx]
                     linear=np.load(paths[i],mmap_mode="r")
                     try:
                         if i==ref:
