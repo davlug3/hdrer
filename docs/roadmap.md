@@ -27,15 +27,15 @@ Primary objective: best defensible image quality from arbitrary handheld exposur
 ## Current status
 
 - P0 partial: visual grouping, exact-file duplicates, EXIF diagnostics; approximate exposure inference is available in a separate experimental mode.
-- P1 partial: sharpness/exposure scoring, feature-based similarity and homography selection, validity masks, geometric rejection. Optional guarded residual optical flow with strip-based warping is integrated. Mesh, lens and rolling-shutter correction pending.
+- P1 partial: sharpness/exposure scoring, feature-based similarity and homography selection, validity masks, geometric rejection. Optional guarded residual optical flow with strip-based warping is integrated. Explicit calibrated post-merge lens correction is available; pre-registration correction, mesh and rolling-shutter correction pending.
 - P2 partial: strict shared calibrated-response radiance, masked weighting and heuristic deghosting; Experimental native LibRaw fixed-camera linear HDR pipeline added; real RAW validation and sensor noise calibration pending.
-- P3 partial: planar graph, global rotational bundle adjustment, cylindrical/partial spherical output and optional horizon correction. Graph-cut color/gradient seam masks available with float feather transitions. Full 360 loop closure, strong parallax handling and lens calibration pending.
+- P3 partial: planar graph, global rotational bundle adjustment, cylindrical/partial spherical output and optional horizon correction. Graph-cut seam masks and masked float Laplacian multiband blending available. Full 360 loop closure, strong parallax handling and lens calibration pending.
 - P4 partial: geometric checks, motion/coverage metrics and explicit rejection reports. Local-warp and graph-cut fallbacks are reported. Quantitative seam assessment and adaptive retries pending.
-- P5 partial: disk-backed tiled planar composition and disk-backed rotational accumulation. Strip-based local warp, RAW merge and tone mapping reduce intermediate allocations. Full-frame source decode/export still allocate RAM; durable checkpoints, cancellation and thermal controls pending.
+- P5 partial: disk-backed tiled planar composition and disk-backed rotational accumulation. Strip-based local warp, RAW merge and tone mapping reduce intermediate allocations. Full-frame source decode/export still allocate RAM; atomic completed-angle cache available; full-render resume, cancellation and thermal controls pending.
 - P6 partial: Radiance/EXR master (codec dependent), 16-bit PNG/TIFF preview. Color-managed export, Ultra HDR and GPano pending.
-- P7 partial: token-protected localhost job launcher with logs, preview and diagnostic report. Interactive group editing and panorama controls pending.
+- P7 partial: token-protected localhost job launcher with logs, preview and diagnostic report. Best/fast presets and checkpoint reuse added. Native gallery picker, group editing, RAW UI and interactive panorama controls pending.
 - P8 partial: desktop regression CI; native Android validation, real photo datasets and quality/performance benchmarks pending.
 
-Next: real handheld bracket evaluation, exposure calibration and robust grouping, parallax-aware alignment/seams, true multiband compositing and resume support. Keep quality claims tied to test evidence.
+Next: real handheld bracket evaluation, exposure calibration and robust grouping, parallax-aware alignment/seams, full 360 closure, color management, automatic lens calibration and full-render resume. Keep quality claims tied to test evidence.
 
 See [automatic workflow](automatic-workflow.md).
