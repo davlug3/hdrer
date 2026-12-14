@@ -51,7 +51,15 @@
 </section>
 <section id="task" class="panel" hidden>
 <div class="taskhead page-heading"><span id="taskspinner" class="spinner" aria-hidden="true"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep Termux running.</p></div></div>
-<div class="task-layout"><div class="task-main"><div class="progressheading"><strong>Overall progress</strong><strong id="overallpercent">Starting…</strong></div>
+<div class="task-layout"><div class="task-main">
+<div class="live-view">
+<div class="live-view-heading"><h3>Processing preview</h3><span id="liveage" class="hint">Waiting for image</span></div>
+<div class="live-canvas"><img id="liveimage" alt="Current processing preview" hidden><div id="liveempty">The first image will appear when the engine produces a preview.</div></div>
+<div id="livecompare" class="live-compare" hidden><span>Reference</span><span>Current frame</span></div>
+<div class="live-caption"><strong id="livetitle">No preview yet</strong><span id="livedetail"></span></div>
+<p class="hint">Reduced-resolution processing snapshot. Display brightness is approximate; the master retains its full resolution.</p>
+</div>
+<div class="progressheading"><strong>Overall progress</strong><strong id="overallpercent">Starting…</strong></div>
 <progress id="renderprogress" max="100" aria-label="Estimated overall progress"></progress>
 <p class="hint">Estimated from processing stages, not a measured completion time.</p>
 <div class="taskmetrics"><div><small>Elapsed</small><strong id="elapsed">—</strong></div><div><small>Current stage</small><strong id="stageelapsed">—</strong></div><div><small>Stage ETA</small><strong id="stageeta">—</strong></div></div>
