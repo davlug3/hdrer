@@ -118,6 +118,14 @@ The bootstrap uses the official Termux apt packages and explicitly installs D-Bu
 
 Optional switches: `--raw` installs LibRaw and compiles/checks the native decoder; `--storage` requests shared-storage access; `--upgrade` explicitly opts into a Termux package upgrade; `--check` only verifies dependencies. For mismatched Termux package versions, try `sh setup.sh --upgrade --repair`. Failed probes print package and shared-library diagnostics.
 
+To optionally use a project-local Python virtual environment:
+
+```sh
+sh setup.sh --venv --start
+```
+
+The environment is created with `--system-site-packages --without-pip` so it uses native Termux OpenCV and NumPy without installing desktop wheels. Subsequent setup checks and `start.sh` automatically use `.venv/bin/python` when a compatible `.venv` exists. Studio workers inherit the same interpreter. No activation is required. After a major Python package upgrade, recreate the environment if it no longer imports native dependencies; rename the old `.venv` before running `sh setup.sh --venv`.
+
 For subsequent launches:
 
 ```sh
