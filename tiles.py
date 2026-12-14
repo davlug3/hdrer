@@ -11,12 +11,9 @@ import hdrer
 
 
 def compose(files, features, transforms, max_mp, workspace, tile=512, feather=64):
-    boxes=[hdrer.bounds(H,f[3]) for H,f in zip(transforms,features)]
-    lo=np.min([a for a,b in boxes],axis=0)
-    hi=np.max([b for a,b in boxes],axis=0)
-    w,h=map(int,hi-lo)
-    if min(w,h)<=0 or max(w,h)>=32767 or w*h>max_mp*1_000_000:
-        raise ValueError(f"Canvas {w}x{h} exceeds limits; no silent rescale")
+    from canvas_limits import prepare_planar
+    transforms,boxes,lo,hi,w,h=prepare_planar(features,transforms,max_mp,"Feather panorama")
+    progress.update("Validate output canvas",detail=f"{w:,} × {h:,} pixels ({w*h/1e6:.1f} MP)")
     if tile<128 or feather<1:
         raise ValueError("Invalid tile settings")
     # Disk-backed accumulation plus output/coverage. Reserve space up front.
