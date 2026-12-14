@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -108,6 +109,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 progress.update('Decode and prepare image',i,len(inventory['images']),f'View {i+1}')
                 print(f"Prepare view {i+1}/{len(inventory['images'])}",flush=True)
                 im=hdrer.read_image(path)
+                live_preview.publish(im,f'Prepare view {i+1}/{len(inventory["images"])}')
                 h,w=im.shape[:2]
                 if h*w>max_mp*1e6:
                     raise ValueError("Source exceeds configured pixel limit")
@@ -125,6 +127,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 progress.update('Encode 16-bit image',y-y0,y1-y0,'Image rows')
                 end=min(y+128,y1)
                 output16[y-y0:end-y0]=encode(im[y:end,x0:x1])
+            live_preview.publish(output16,'Stitched panorama · final SDR preview',force=True)
             progress.update('Write PNG master')
             if not cv.imwrite(str(paths[0]),output16):raise ValueError("Cannot encode SDR master")
             progress.phase('Generate preview and report',.98,.99)
