@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -29,7 +30,8 @@ def compose(files, features, transforms, max_mp, workspace, tile=512, feather=64
     # Load one full-resolution angle at a time. Render canvas tiles with halo.
     # A halo greater than the feather radius makes distance weights tile-invariant.
     halo=feather+8
-    for file,H,(a,b) in zip(files,transforms,boxes):
+    for i,(file,H,(a,b)) in enumerate(zip(files,transforms,boxes)):
+        progress.update('Warp and accumulate panorama views',i,len(files),f'View {i+1} of {len(files)}')
         with np.load(file) as data:
             img,mask=data["hdr"],data["mask"].astype(np.float32)
         premult=img*mask[...,None]
@@ -37,6 +39,7 @@ def compose(files, features, transforms, max_mp, workspace, tile=512, feather=64
         x0,y0=map(int,a-lo)
         x1,y1=map(int,b-lo)
         for y in range(max(0,y0),min(h,y1),tile):
+            progress.update('Accumulate feather tiles',y-max(0,y0),max(1,min(h,y1)-max(0,y0)),f'View {i+1} of {len(files)}; image rows')
             for x in range(max(0,x0),min(w,x1),tile):
                 xe,ye=min(x+tile,x1,w),min(y+tile,y1,h)
                 left,top=x-halo,y-halo
@@ -58,6 +61,7 @@ def compose(files, features, transforms, max_mp, workspace, tile=512, feather=64
     result=np.memmap(workspace/"panorama.f32",dtype=np.float32,mode="w+",shape=(h,w,3))
     coverage=np.memmap(workspace/"coverage.bool",dtype=np.bool_,mode="w+",shape=(h,w))
     for y in range(0,h,tile):
+        progress.update('Normalize blended panorama',y,h,'Canvas rows')
         for x in range(0,w,tile):
             yy,xx=slice(y,min(y+tile,h)),slice(x,min(x+tile,w))
             wt=weights[yy,xx]
