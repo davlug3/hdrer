@@ -71,12 +71,9 @@ def blend_patch(sources, shape, levels):
 def compose(files,features,transforms,max_mp,workspace,tile=512,levels=4):
     if levels not in range(1,6) or tile<128 or tile%(2**levels):
         raise ValueError("Tile must be a multiple of 2**levels; use 1–5 bands")
-    boxes=[bounds(H,f[3]) for H,f in zip(transforms,features)]
-    lo=np.min([a for a,b in boxes],axis=0)
-    hi=np.max([b for a,b in boxes],axis=0)
-    w,h=map(int,hi-lo)
-    if min(w,h)<=0 or max(w,h)>=32767 or w*h>max_mp*1e6:
-        raise ValueError("Multiband canvas exceeds configured limits")
+    from canvas_limits import prepare_planar
+    transforms,boxes,lo,hi,w,h=prepare_planar(features,transforms,max_mp,"Multiband panorama")
+    progress.update("Validate output canvas",detail=f"{w:,} × {h:,} pixels ({w*h/1e6:.1f} MP)")
     if any(np.any(b<=a) or max(b-a)>=32767 for a,b in boxes):
         raise ValueError("Invalid multiband source bounds")
     root=Path(workspace)
