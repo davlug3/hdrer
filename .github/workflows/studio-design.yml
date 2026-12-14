@@ -10,7 +10,7 @@ permissions:
 jobs:
   taste:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,21 +29,43 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/design-audit/before"
           cd "$RUNNER_TEMP/studio-before"
           skill="$RUNNER_TEMP/taste-skill/skills/taste-skill"
+          python3 webui.py --workspace "$RUNNER_TEMP/before-jobs" --port 8765 > "$GITHUB_WORKSPACE/design-audit/before/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            url=$(sed -n 's/^Open //p' "$GITHUB_WORKSPACE/design-audit/before/server.log" | head -1)
+            if [ -n "$url" ] && curl -fsS "${url}api/projects" >/dev/null; then break; fi
+            sleep 1
+          done
+          test -n "$url"
+          curl -fsS "${url}api/projects" >/dev/null
           set +e
-          node "$skill/scripts/consistency.mjs" ui/index.html --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee "$GITHUB_WORKSPACE/design-audit/before/checker.log"
-          echo "Checker exit: ${PIPESTATUS[0]}"
-      - name: After — current Studio
+          node "$skill/scripts/consistency.mjs" "$url" --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee "$GITHUB_WORKSPACE/design-audit/before/checker.log"
+          echo "Checker exit: ${PIPESTATUS[0]}" | tee -a "$GITHUB_WORKSPACE/design-audit/before/checker.log"
+          node "$skill/scripts/copy-lint.mjs" ui/index.html --kind software 2>&1 | tee "$GITHUB_WORKSPACE/design-audit/before/copy.log"
+          echo "Copy lint exit: ${PIPESTATUS[0]}"
+      - name: After — redesigned Studio
         if: always()
         run: |
           mkdir -p design-audit/after
           skill="$RUNNER_TEMP/taste-skill/skills/taste-skill"
+          python3 webui.py --workspace "$RUNNER_TEMP/after-jobs" --port 8766 > design-audit/after/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            url=$(sed -n 's/^Open //p' design-audit/after/server.log | head -1)
+            if [ -n "$url" ] && curl -fsS "${url}api/projects" >/dev/null; then break; fi
+            sleep 1
+          done
+          test -n "$url"
+          curl -fsS "${url}api/projects" >/dev/null
           set +e
-          node "$skill/scripts/consistency.mjs" ui/index.html --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee design-audit/after/checker.log
-          echo "Checker exit: ${PIPESTATUS[0]}"
+          node "$skill/scripts/consistency.mjs" "$url" --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee design-audit/after/checker.log
+          echo "Checker exit: ${PIPESTATUS[0]}" | tee -a design-audit/after/checker.log
           node "$skill/scripts/copy-lint.mjs" ui/index.html --kind software 2>&1 | tee design-audit/after/copy.log
           echo "Copy lint exit: ${PIPESTATUS[0]}"
-          node "$skill/scripts/gate.mjs" --start ui/index.html --kind software --category "Offline photo processing" --primary "Analyze photos"
-          node "$skill/scripts/gate.mjs" ui/index.html 2>&1 | tee design-audit/after/gate.log
+          node "$skill/scripts/gate.mjs" --start "$url" --kind software --category "Offline photo processing" --primary "Analyze photos"
+          node "$skill/scripts/gate.mjs" "$url" 2>&1 | tee design-audit/after/gate.log
           gate_status=${PIPESTATUS[0]}
           echo "Gate exit: $gate_status"
           cp -r .taste-skill design-audit/after/gate-evidence 2>/dev/null || true
