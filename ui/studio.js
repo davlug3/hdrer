@@ -10,8 +10,8 @@ async function api(route,data,options={}){
 function error(e){$("error").textContent=e.message||String(e);$("error").hidden=false;}
 function clearError(){$("error").hidden=true;}
 function show(step){
- screen=step;for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
- for(let b of document.querySelectorAll("#steps button")){b.classList.toggle("active",b.dataset.step===step);b.disabled=!info||active.has(info.status)||uploading||!allowed(b.dataset.step);}
+ screen=step;document.body.dataset.screen=step;for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
+ for(let b of document.querySelectorAll("#steps button")){b.classList.toggle("active",b.dataset.step===step);if(b.dataset.step===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");b.disabled=!info||active.has(info.status)||uploading||!allowed(b.dataset.step);}
 }
 function allowed(step){
  if(!info)return step==="import";
@@ -107,7 +107,7 @@ function renderProgress(data,running){
  $("overallpercent").textContent=Number.isFinite(p.overall)?p.overall.toFixed(1)+"%":"Starting…";
  if(Number.isFinite(p.overall))overall.value=p.overall;else overall.removeAttribute("value");
  $("elapsed").textContent=duration(p.elapsed_seconds);
- $("stageelapsed").textContent=duration(p.stage_elapsed_seconds+(running?(p.update_age_seconds||0):0));
+ $("stageelapsed").textContent=duration(Number.isFinite(p.stage_elapsed_seconds)?p.stage_elapsed_seconds+(running?(p.update_age_seconds||0):0):null);
  $("stageeta").textContent=running&&p.stage_eta_seconds!=null?"~"+duration(p.stage_eta_seconds):"—";
  $("stagepath").textContent=(p.path||[]).join(" / ");
  $("stage").textContent=p.stage||"Starting worker";
@@ -122,7 +122,7 @@ function renderProgress(data,running){
 }
 function renderInfo(data,initial=false){
  let prior=info?.status;info=data;$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
- $("files").disabled=data.status!=="import"||uploading;$("analyze").disabled=data.count===0||uploading||active.has(data.status);
+ $("files").disabled=data.status!=="import"||uploading;document.querySelector(".drop").classList.toggle("unavailable",$("files").disabled);$("analyze").disabled=data.count===0||uploading||active.has(data.status);
  syncGroups(data);
  workflowUI();
  if(active.has(data.status)){
@@ -184,5 +184,5 @@ $("ev").oninput=()=>{$("evvalue").textContent=$("ev").value+" EV";};
 $("export").onclick=()=>action("export",{format:$("format").value,ev:Number($("ev").value)});
 $("previewexport").onclick=()=>action("export",{format:"png",ev:Number($("ev").value),preview:true});
 for(let b of document.querySelectorAll("#steps button"))b.onclick=()=>{if(allowed(b.dataset.step)){show(b.dataset.step);if(b.dataset.step==="result")renderResult();}};
-(async()=>{try{await projects();let id=$("projects").options[1]?.value;if(id)await openProject(id);else {$("files").disabled=true;$("analyze").disabled=true;show("import");$("uploadstatus").textContent="Create a project to begin.";} }catch(e){error(e);}})();
+(async()=>{try{await projects();let id=$("projects").options[1]?.value;if(id)await openProject(id);else {$("files").disabled=true;document.querySelector(".drop").classList.add("unavailable");$("analyze").disabled=true;show("import");$("uploadstatus").textContent="Create a project to begin.";} }catch(e){error(e);}})();
 setInterval(refresh,1700);
