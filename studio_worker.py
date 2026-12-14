@@ -1,0 +1,100 @@
+"""Subprocess tasks for the local studio. No network access."""
+import argparse
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+import cv2 as cv
+import numpy as np
+
+import analyze
+import auto
+import raw_auto
+
+
+def thumbnail(im, path, limit=360):
+    h,w=im.shape[:2]
+    scale=min(1.,limit/max(w,h))
+    if scale<1:
+        im=cv.resize(im,(max(1,round(w*scale)),max(1,round(h*scale))),interpolation=cv.INTER_AREA)
+    if not cv.imwrite(str(path),im,[cv.IMWRITE_JPEG_QUALITY,86]):
+        raise ValueError("Cannot write thumbnail")
+
+
+def analyze_project(source, root, mode):
+    root=Path(root)
+    thumb=root/"thumbs";thumb.mkdir(exist_ok=True)
+    if mode=="raw":
+        # RAW grouping is performed by the native RAW renderer, not editable yet.
+        from metadata import inventory
+        records,warnings=inventory(sorted(p.resolve() for p in Path(source).iterdir()
+                              if p.is_file() and p.suffix.lower() in raw_auto.EXT))
+        records=[r for r in records if not r.get("duplicate_of")]
+        if not records or any(r.get("error") for r in records):
+            raise ValueError("No usable RAW input inventory")
+        report={"images":[r["path"] for r in records],"metadata":records,
+                "groups":[],"ambiguous":[],"rejected":[],"duplicates":[],
+                "warnings":warnings+["RAW angle grouping occurs during rendering."]}
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            decoder=Path(__file__).parent/"native/hdrer-raw-decode"
+            for i,r in enumerate(records):
+                print(f"Preview RAW {i+1}/{len(records)}",flush=True)
+                thumbnail(raw_auto.proxy(raw_auto.decode(r["path"],decoder,tmp)),thumb/f"{i}.jpg")
+    else:
+        report=analyze.analyze(source)
+        if not report["images"]:
+            raise ValueError("No usable images")
+        for i,p in enumerate(report["images"]):
+            print(f"Thumbnail {i+1}/{len(report['images'])}",flush=True)
+            im=cv.imread(p,cv.IMREAD_COLOR)
+            if im is None: raise ValueError(f"Cannot preview {p}")
+            thumbnail(im,thumb/f"{i}.jpg")
+    (root/"analysis.json").write_text(json.dumps(report,allow_nan=False))
+
+
+def export(master, dest, ev=0.):
+    master=Path(master);dest=Path(dest)
+    if dest.exists(): raise ValueError("Export exists")
+    im=cv.imread(str(master),cv.IMREAD_UNCHANGED)
+    if im is None or im.dtype!=np.float32 or im.ndim!=3 or im.shape[2]!=3:
+        raise ValueError("Cannot decode float master")
+    ext=dest.suffix.lower()
+    if ext in {".hdr",".exr"}:
+        output=im
+    else:
+        # EV adjusts display exposure after global tone mapping; master unchanged.
+        if not -4<=ev<=4: raise ValueError("Exposure outside range")
+        coeff=np.array([.0722,.7152,.2126],np.float32)
+        stride=max(1,int(np.sqrt(im.shape[0]*im.shape[1]/250000)))
+        sample=im[::stride,::stride]@coeff
+        sample=sample[sample>0]
+        key=max(float(np.median(sample)) if sample.size else 1.,1e-8)/2**ev
+        output=np.empty(im.shape,np.uint8 if ext==".jpg" else np.uint16)
+        for y in range(0,im.shape[0],128):
+            block=im[y:y+128]
+            lum=block@coeff
+            lin=np.clip(block/(key+lum)[...,None],0,1)
+            s=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
+            output[y:y+128]=np.round(s*(255 if ext==".jpg" else 65535)).astype(output.dtype)
+    if not cv.imwrite(str(dest),output,[cv.IMWRITE_JPEG_QUALITY,95] if ext==".jpg" else []):
+        raise ValueError("Codec unavailable or export failed")
+
+
+def main():
+    p=argparse.ArgumentParser()
+    s=p.add_subparsers(dest="task",required=True)
+    a=s.add_parser("analyze");a.add_argument("source");a.add_argument("root");a.add_argument("mode",choices=["jpeg","raw"])
+    e=s.add_parser("export");e.add_argument("master");e.add_argument("dest");e.add_argument("--ev",type=float,default=0)
+    args=p.parse_args()
+    cv.setNumThreads(2)
+    try:
+        if args.task=="analyze": analyze_project(args.source,args.root,args.mode)
+        else: export(args.master,args.dest,args.ev)
+    except Exception as exc:
+        print(str(exc),file=sys.stderr);return 1
+    return 0
+
+
+if __name__=="__main__":
+    sys.exit(main())
