@@ -39,9 +39,13 @@ def decode(path,decoder,workspace):
 
 
 def proxy(im):
-    x=im.astype(np.float32)/65535
-    s=np.where(x<=.0031308,12.92*x,1.055*np.power(x,1/2.4)-.055)
-    return np.round(np.clip(s,0,1)*255).astype(np.uint8)
+    out=np.empty(im.shape,np.uint8)
+    rows=frame_store.strip_rows(im.shape[1],64)
+    for y in range(0,im.shape[0],rows):
+        x=im[y:y+rows].astype(np.float32)/65535
+        s=np.where(x<=.0031308,12.92*x,1.055*np.power(x,1/2.4)-.055)
+        out[y:y+rows]=np.round(np.clip(s,0,1)*255).astype(np.uint8)
+    return out
 
 
 def merge_linear(aligned,times,ref,ghost_stops=.75,store=None):
@@ -122,6 +126,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 im=decode(r["path"],decoder,root)
                 if frame_store.memory_budget()<im.nbytes:print("Large RAW frame decoded; subsequent processing uses disk-backed buffers",file=sys.stderr)
                 path=root/f"linear-{i}.npy"
+                frame_store.require_disk(root,im.nbytes*2)
                 np.save(path,im);paths.append(path)
                 p=proxy(im)
                 if not cv.imwrite(str(proxies/f"{i:08}.png"),p):
@@ -175,6 +180,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                     raise ValueError("RAW registration rejected a frame")
                 merged,valid,info=merge_linear(aligned,times,ref,store=store)
                 file=root/f"view-{k}.npz"
+                frame_store.require_disk(root,merged.nbytes+valid.nbytes)
                 np.savez(file,hdr=merged,mask=valid);files.append(file)
                 features.append(hdrer.proxy(ims[ref_idx]) if len(groups)>1 else
                                 (None,None,None,(w,h)))
@@ -188,13 +194,13 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
                     raise ValueError("Inconsistent planar geometry")
                 report["geometry"]={"mode":"planar","loops":loops}
-                hdr,mask=tiles.compose(files,features,transforms,max_mp,root)
+                hdr,mask=tiles.compose(files,features,transforms,max_mp,root,tile=frame_store.tile_size())
             else:
                 solution=projection.solve(camera_proxies,[f[3] for f in features],mode)
-                hdr,mask=projection.compose(files,solution,max_mp,root,seam_mode="graphcut")
+                hdr,mask=projection.compose(files,solution,max_mp,root,seam_mode="graphcut",tile_size=frame_store.tile_size())
                 report["geometry"]=solution[-1]
             hdrer.output(output,hdr,True)
-            if preview and not cv.imwrite(str(preview),auto.tone_map(hdr,mask)):
+            if preview and not cv.imwrite(str(preview),auto.tone_map(hdr,mask,frame_store.Store(root/'preview'))):
                 raise ValueError("Cannot write RAW preview")
             report.update(status="completed",dimensions=[hdr.shape[1],hdr.shape[0]],
                           coverage_fraction=float(mask.mean()))
