@@ -26,7 +26,7 @@ Primary objective: best defensible image quality from arbitrary handheld exposur
 
 ## Current status
 
-- SDR multi-frame stack denoising: single or multiple JPEG/PNG and developed linear RAW angles; motion-aware float average, planar/rotational composition, 16-bit SDR output. CFA-domain noise modeling and real RAW/Android validation pending.
+- General SDR Stack Merge: reference-preserving noise reduction, observed majority consensus moving-object removal, stricter clean plate and automatic consensus; JPEG/PNG and developed RAW, single/multiple angle groups, global handheld registration and validity masks. Guarded local flow for noise reduction only, to retain motion evidence in consensus modes. Semantic segmentation, strong parallax handling, RAW group review and real-camera validation pending.
 
 - P0 partial: visual grouping, exact-file duplicates, EXIF diagnostics; approximate exposure inference is available in a separate experimental mode.
 - P1 partial: sharpness/exposure scoring, feature-based similarity and homography selection, validity masks, geometric rejection. Optional guarded residual optical flow with strip-based warping is integrated. Explicit calibrated post-merge lens correction is available; pre-registration correction, mesh and rolling-shutter correction pending.
