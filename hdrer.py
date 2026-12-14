@@ -191,6 +191,12 @@ def main():
     h.add_argument("manifest")
     h.add_argument("-o", "--output", required=True)
     h.add_argument("--max-mp", type=float, default=12, help="Canvas megapixel limit, not a total RAM guarantee")
+    a = subs.add_parser("auto", help="Automatic experimental handheld HDR panorama")
+    a.add_argument("folder")
+    a.add_argument("-o", "--output", required=True)
+    a.add_argument("--max-mp", type=float, default=48)
+    a.add_argument("--tile", type=int, default=512)
+    a.add_argument("--allow-estimated", action="store_true")
     args = p.parse_args()
     if args.threads < 1:
         p.error("--threads must be positive")
@@ -210,12 +216,17 @@ def main():
             if status != cv.Stitcher_OK:
                 raise ValueError(f"OpenCV stitch failed with status {status}")
             output(args.output, pano)
+        elif args.cmd == "auto":
+            import automatic
+            if not math.isfinite(args.max_mp) or args.max_mp <= 0 or not 64 <= args.tile <= 2048:
+                raise ValueError("Invalid resource limits")
+            automatic.render(args.folder, args.output, args.max_mp, args.tile, args.allow_estimated)
         else:
             if not math.isfinite(args.max_mp) or args.max_mp <= 0:
                 raise ValueError("--max-mp must be positive and finite")
             output(args.output, hdr_panorama(args.manifest, args.max_mp), True)
         return 0
-    except (ValueError, OSError, KeyError, TypeError, cv.error, MemoryError) as exc:
+    except (ValueError, OSError, KeyError, TypeError, cv.error, np.linalg.LinAlgError, MemoryError) as exc:
         print(f"hdrer: {exc}", file=sys.stderr)
         return 1
 
