@@ -69,7 +69,7 @@ def solve(images, sizes, mode, level=False):
         "horizon_leveling":bool(level)}
 
 
-def compose(files,solution,max_mp,workspace):
+def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512):
     warper,Ks,Rs,rois,info=solution
     lo=np.min([[x,y] for x,y,w,h in rois],axis=0)
     hi=np.max([[x+w,y+h] for x,y,w,h in rois],axis=0)
@@ -79,6 +79,32 @@ def compose(files,solution,max_mp,workspace):
     if shutil.disk_usage(workspace).free<w*h*29:
         raise ValueError("Insufficient working disk space")
     root=Path(workspace)
+    if seam_mode=="graphcut":
+        import seams
+        import tiles
+        projected=[]; features=[]; transforms=[]
+        if shutil.disk_usage(root).free < sum(rw*rh*26 for x,y,rw,rh in rois)+w*h*29:
+            raise ValueError("Insufficient working disk for rotational seams")
+        for i,(file,K,R) in enumerate(zip(files,Ks,Rs)):
+            with np.load(file) as data:
+                im,mask=data["hdr"],data["mask"].astype(np.float32)
+            xy,cov=warper.warp(mask,K,R,cv.INTER_LINEAR,cv.BORDER_CONSTANT)
+            xy2,col=warper.warp(im*mask[...,None],K,R,cv.INTER_LINEAR,cv.BORDER_CONSTANT)
+            if xy!=xy2 or cov.shape!=col.shape[:2]:
+                raise ValueError("Projection mask and color mismatch")
+            col/=np.maximum(cov,1e-8)[...,None]
+            valid=cov>.99
+            path=root/f"rotation-seam-{i}.npz"
+            np.savez(path,hdr=col,mask=valid)
+            projected.append(path)
+            rh,rw=valid.shape
+            features.append((None,None,None,(rw,rh)))
+            transforms.append(np.array([[1.,0.,xy[0]],[0.,1.,xy[1]],[0.,0.,1.]]))
+        try:
+            projected,info["seams"]=seams.optimize(projected,features,transforms,root)
+        except (ValueError,cv.error,MemoryError) as exc:
+            info["seams"]={"mode":"feather-fallback","reason":str(exc)}
+        return tiles.compose(projected,features,transforms,max_mp,root,tile=tile_size)
     accum=np.memmap(root/"projection-sum.f32",dtype=np.float32,mode="w+",shape=(h,w,3))
     weights=np.memmap(root/"projection-weight.f32",dtype=np.float32,mode="w+",shape=(h,w))
     accum[:]=0
