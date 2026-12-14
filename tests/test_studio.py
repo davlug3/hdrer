@@ -129,6 +129,9 @@ class StudioTests(unittest.TestCase):
                     self.assertEqual(state["status"],"review",state["log"])
                     self.assertEqual(state["progress"]["overall"],100)
                     self.assertIn("Generate thumbnails",state["progress"]["path"])
+                    visual=state["live_preview"]
+                    self.assertIsNotNone(visual)
+                    self.assertTrue(req(f"api/{project}/live-preview/"+visual["file"]).startswith(b"\xff\xd8"))
                     self.assertGreaterEqual(state["progress"]["elapsed_seconds"],0)
                     self.assertEqual(state["analysis"]["groups"],[[0]])
                     self.assertGreater(len(req(f"api/{project}/thumb/0")),100)
