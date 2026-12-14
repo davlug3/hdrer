@@ -16,6 +16,9 @@ import registration
 import radiance
 import tiles
 import seams
+import multiband
+import lens
+import checkpoint
 import projection as project
 
 
@@ -149,7 +152,10 @@ def tone_map(hdr,mask):
 
 
 def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False,
-        seam_mode="feather",local_refine=False,tile_size=512):
+        seam_mode="feather",local_refine=False,tile_size=512,blend_mode="feather",bands=4,
+        lens_profile=None,checkpoint_dir=None):
+    if blend_mode not in ("feather","multiband") or not 1<=bands<=5 or tile_size<128 or tile_size%(2**bands):
+        raise ValueError("Invalid blending or tile settings")
     paths=[Path(output),Path(report_path)]+([Path(preview)] if preview else [])
     if len({p.resolve() for p in paths})!=len(paths) or any(p.exists() for p in paths):
         raise ValueError("Output/report paths must be different and new")
@@ -166,46 +172,66 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
         if (report["ambiguous"] or report["rejected"]) and not allow_partial:
             raise ValueError("Ambiguous groups or unreadable inputs; inspect analysis or explicitly allow partial")
         all_times=exposure_schedule(report["metadata"])
+        profile=lens.load(lens_profile,report["metadata"]) if lens_profile else None
+        cache_key=checkpoint.fingerprint(report,{"local_refine":local_refine,"allow_partial":allow_partial,
+                "lens_profile":Path(lens_profile).read_text() if lens_profile else None,
+                "threads":cv.getNumThreads()}) if checkpoint_dir else None
+        report["checkpoint"]={"enabled":bool(checkpoint_dir),"key":cache_key,"reused_angles":0}
         features=[]
         camera_proxies=[]
-        with tempfile.TemporaryDirectory(prefix="hdrer-") as tmp:
+        with checkpoint.session(checkpoint_dir,cache_key) as cache, tempfile.TemporaryDirectory(prefix="hdrer-") as tmp:
             # Calibrate once from the first usable multi-exposure angle.
             # Process one angle at a time and keep radiance on disk.
             ordered=sorted(report["groups"],key=lambda g:-len(set(all_times[g])))
             crf=None
             files=[]
             for group in ordered:
-                print(f"Registering angle {len(files)+1}/{len(ordered)}",file=sys.stderr)
-                ims=[hdrer.read_image(report["images"][i]) for i in group]
-                # Conservative working-set guard; not a total process RSS guarantee.
-                pixels=sum(im.shape[0]*im.shape[1] for im in ims)
-                if pixels>max_mp*1_000_000*2:
-                    raise ValueError("Bracket working set exceeds configured pixel budget")
-                times=all_times[group]
-                ref,aligned,rejected=registration.register(ims,local_refine=local_refine)
-                entry={"sources":group,"reference":group[ref],"rejected":rejected,
-                       "registration":[{"source":group[i],**info} for i,_,_,info in aligned]}
-                report["render_groups"].append(entry)
-                if rejected and not allow_partial:
-                    raise ValueError("Bracket registration rejected source(s); inspect report or explicitly allow partial")
-                if crf is None:
-                    distinct={}
-                    for item in aligned:
-                        distinct.setdefault(float(times[item[0]]),item)
-                    if len(distinct)<2:
-                        raise ValueError("No usable first bracket for shared response calibration")
-                    crf=radiance.calibrate(list(distinct.values()),times)
-                merged,mask,quality=radiance.merge(aligned,times,crf,ref)
-                entry.update(quality)
-                features.append(hdrer.proxy(ims[ref]) if len(ordered)>1 else
-                                (None,None,None,(ims[ref].shape[1],ims[ref].shape[0])))
+                cached=checkpoint.load(cache,len(files),group)
+                if cached is not None:
+                    merged,mask,reference,cached_crf,entry=cached
+                    if crf is not None and not np.array_equal(crf,cached_crf):
+                        raise ValueError("Checkpoint camera response mismatch")
+                    crf=cached_crf
+                    entry["checkpoint_reused"]=True
+                    report["checkpoint"]["reused_angles"]+=1
+                    print(f"Reuse angle {len(files)+1}/{len(ordered)}",file=sys.stderr)
+                    report["render_groups"].append(entry)
+                else:
+                    print(f"Registering angle {len(files)+1}/{len(ordered)}",file=sys.stderr)
+                    ims=[hdrer.read_image(report["images"][i]) for i in group]
+                    pixels=sum(im.shape[0]*im.shape[1] for im in ims)
+                    if pixels>max_mp*1_000_000*2:
+                        raise ValueError("Bracket working set exceeds configured pixel budget")
+                    times=all_times[group]
+                    ref,aligned,rejected=registration.register(ims,local_refine=local_refine)
+                    entry={"sources":group,"reference":group[ref],"rejected":rejected,
+                           "registration":[{"source":group[i],**info} for i,_,_,info in aligned]}
+                    report["render_groups"].append(entry)
+                    if rejected and not allow_partial:
+                        raise ValueError("Bracket registration rejected source(s); inspect report or explicitly allow partial")
+                    if crf is None:
+                        distinct={}
+                        for item in aligned:
+                            distinct.setdefault(float(times[item[0]]),item)
+                        if len(distinct)<2:
+                            raise ValueError("No usable first bracket for shared response calibration")
+                        crf=radiance.calibrate(list(distinct.values()),times)
+                    merged,mask,quality=radiance.merge(aligned,times,crf,ref)
+                    entry.update(quality)
+                    reference=ims[ref]
+                    del ims,aligned
+                    if profile is not None:
+                        merged,mask,reference,entry["lens"]=lens.correct(merged,mask,reference,profile)
+                    checkpoint.save(cache,len(files),group,entry,merged,mask,reference,crf)
+                features.append(hdrer.proxy(reference) if len(ordered)>1 else
+                                (None,None,None,(reference.shape[1],reference.shape[0])))
                 if projection_mode!="planar":
-                    gray,_=registration.proxy(ims[ref],1200)
+                    gray,_=registration.proxy(reference,1200)
                     camera_proxies.append(gray)
                 path=Path(tmp)/f"{len(files)}.npz"
                 np.savez(path,hdr=merged,mask=mask)
                 files.append(path)
-                del ims,aligned,merged,mask
+                del merged,mask,reference,cached
             if projection_mode=="planar" or len(features)==1:
                 transforms,loops=geometry(features)
                 report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
@@ -216,15 +242,18 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                         files,report["seams"]=seams.optimize(files,features,transforms,tmp)
                     except (ValueError,cv.error,MemoryError) as exc:
                         report["seams"]={"mode":"feather-fallback","reason":str(exc)}
-                hdr,mask=tiles.compose(files,features,transforms,max_mp,tmp,tile=tile_size)
-                report["rendering"]={"mode":"disk-backed-tiled-feather","tile_size":tile_size}
+                if blend_mode=="multiband":
+                    hdr,mask=multiband.compose(files,features,transforms,max_mp,tmp,tile=tile_size,levels=bands)
+                else:
+                    hdr,mask=tiles.compose(files,features,transforms,max_mp,tmp,tile=tile_size)
+                report["rendering"]={"mode":"disk-backed-tiled-"+blend_mode,"tile_size":tile_size,"bands":bands if blend_mode=="multiband" else None}
             else:
                 solution=project.solve(camera_proxies,[f[3] for f in features],projection_mode,level)
                 report["geometry"]=solution[-1]
-                hdr,mask=project.compose(files,solution,max_mp,tmp,seam_mode=seam_mode,tile_size=tile_size)
+                hdr,mask=project.compose(files,solution,max_mp,tmp,seam_mode=seam_mode,tile_size=tile_size,blend_mode=blend_mode,bands=bands)
                 if 'seams' in solution[-1]:
                     report['seams']=solution[-1]['seams']
-                report["rendering"]={"mode":"disk-backed-rotational-feather"}
+                report["rendering"]={"mode":"disk-backed-rotational-"+blend_mode,"tile_size":tile_size,"bands":bands if blend_mode=="multiband" else None}
             report["coverage_fraction"]=float(mask.mean())
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
             hdrer.output(output,hdr,True)
@@ -232,7 +261,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 if not cv.imwrite(str(preview),tone_map(hdr,mask)):
                     raise ValueError("Preview encoding failed")
             report["status"]="completed"
-            report["warnings"].append("Approximate encoded-camera calibration, feather blending and heuristic motion detection; rotational mode has no 360 closure or parallax correction; not production quality.")
+            report["warnings"].append("Approximate encoded-camera calibration and heuristic motion detection; rotational mode has no 360 closure or parallax correction; not production quality.")
     except Exception as exc:
         report["status"]="failed"
         report["error"]=str(exc)
@@ -257,12 +286,16 @@ def main():
     p.add_argument("--seam",choices=["feather","graphcut"],default="feather")
     p.add_argument("--local-refine",action="store_true")
     p.add_argument("--tile",type=int,choices=[128,256,512,1024],default=512)
+    p.add_argument("--blend",choices=["feather","multiband"],default="feather")
+    p.add_argument("--bands",type=int,choices=range(1,6),default=4)
+    p.add_argument("--lens-profile")
+    p.add_argument("--checkpoint-dir")
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0 or a.threads<1:
         p.error("Positive finite pixel budget and thread count required")
     cv.setNumThreads(a.threads)
     try:
-        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile)
+        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
         print(f"hdrer auto: {exc}",file=sys.stderr)
