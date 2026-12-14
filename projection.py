@@ -69,7 +69,7 @@ def solve(images, sizes, mode, level=False):
         "horizon_leveling":bool(level)}
 
 
-def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512):
+def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512,blend_mode='feather',bands=4):
     warper,Ks,Rs,rois,info=solution
     lo=np.min([[x,y] for x,y,w,h in rois],axis=0)
     hi=np.max([[x+w,y+h] for x,y,w,h in rois],axis=0)
@@ -79,7 +79,7 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512):
     if shutil.disk_usage(workspace).free<w*h*29:
         raise ValueError("Insufficient working disk space")
     root=Path(workspace)
-    if seam_mode=="graphcut":
+    if seam_mode=="graphcut" or blend_mode=="multiband":
         import seams
         import tiles
         projected=[]; features=[]; transforms=[]
@@ -100,10 +100,14 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512):
             rh,rw=valid.shape
             features.append((None,None,None,(rw,rh)))
             transforms.append(np.array([[1.,0.,xy[0]],[0.,1.,xy[1]],[0.,0.,1.]]))
-        try:
-            projected,info["seams"]=seams.optimize(projected,features,transforms,root)
-        except (ValueError,cv.error,MemoryError) as exc:
-            info["seams"]={"mode":"feather-fallback","reason":str(exc)}
+        if seam_mode=="graphcut":
+            try:
+                projected,info["seams"]=seams.optimize(projected,features,transforms,root)
+            except (ValueError,cv.error,MemoryError) as exc:
+                info["seams"]={"mode":"feather-fallback","reason":str(exc)}
+        if blend_mode=="multiband":
+            import multiband
+            return multiband.compose(projected,features,transforms,max_mp,root,tile=tile_size,levels=bands)
         return tiles.compose(projected,features,transforms,max_mp,root,tile=tile_size)
     accum=np.memmap(root/"projection-sum.f32",dtype=np.float32,mode="w+",shape=(h,w,3))
     weights=np.memmap(root/"projection-weight.f32",dtype=np.float32,mode="w+",shape=(h,w))
