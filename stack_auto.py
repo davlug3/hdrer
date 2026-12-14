@@ -1,0 +1,190 @@
+"""Denoise one or more angle stacks, then optionally stitch the cleaned views."""
+import argparse
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+import cv2 as cv
+import numpy as np
+
+import analyze
+import auto
+import denoise
+import hdrer
+import metadata
+import raw_auto
+import registration
+import review
+import stitch_auto
+
+
+def check_exposures(records):
+    known=[r["exposure"].get("log2_relative_signal_proxy") for r in records]
+    known=[x for x in known if x is not None]
+    if len(known)>=2 and max(known)-min(known)>.35:
+        raise ValueError("Different exposures in one angle; use an HDR workflow")
+
+
+def compatible(im,target,mask):
+    a=im[::4,::4].astype(np.float32)/255
+    b=target[::4,::4].astype(np.float32)/255
+    valid=mask[::4,::4] & (a.min(axis=2)>.06)&(a.max(axis=2)<.94)&(b.min(axis=2)>.06)&(b.max(axis=2)<.94)
+    return valid.sum()>=32 and np.max(np.abs(np.median((a-b)[valid],axis=0)))<=8/255
+
+
+def raw_inventory(folder,root,decoder,max_mp,partial):
+    source=sorted(p.resolve() for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in raw_auto.EXT)
+    if not source:raise ValueError("No RAW files found")
+    records,warnings=metadata.inventory(source)
+    if any(r.get("error") for r in records):raise ValueError("Cannot inventory RAW inputs")
+    records=[r for r in records if not r.get("duplicate_of")]
+    auto.exposure_schedule(records) # Verify camera/lens/ISO/aperture and shutter metadata.
+    proxy_dir=root/"raw-proxies";proxy_dir.mkdir()
+    raw_paths=[]
+    for i,r in enumerate(records):
+        print(f"Develop RAW {i+1}/{len(records)}",flush=True)
+        im=raw_auto.decode(r["path"],decoder,root)
+        if im.shape[0]*im.shape[1]>max_mp*1e6:raise ValueError("RAW frame exceeds pixel limit")
+        path=root/f"linear-{i}.npy"
+        np.save(path,im);raw_paths.append(path)
+        if not cv.imwrite(str(proxy_dir/f"{i:08}.png"),raw_auto.proxy(im)):
+            raise ValueError("Cannot write geometry proxy")
+    inv=analyze.analyze(proxy_dir)
+    if inv["duplicates"]:raise ValueError("Identical RAW proxies cannot be independently grouped")
+    if (inv["ambiguous"] or inv["rejected"]) and not partial:
+        raise ValueError("Ambiguous RAW groups or unreadable proxies")
+    ids=[int(Path(p).stem) for p in inv["images"]]
+    inv["metadata"]=[records[i] for i in ids]
+    inv["original_images"]=[records[i]["path"] for i in ids]
+    inv["warnings"]+=warnings
+    return inv,[raw_paths[i] for i in ids]
+
+
+def group_merge(inventory,group,raw_paths,quality,partial,max_mp):
+    records=[inventory["metadata"][i] for i in group]
+    check_exposures(records)
+    if raw_paths is not None:
+        data=[np.load(raw_paths[i],mmap_mode="r") for i in group]
+        # Geometry uses gamma-encoded proxies only; averaging remains linear.
+        ims=[raw_auto.proxy(im) for im in data]
+    else:
+        ims=[hdrer.read_image(inventory["images"][i]) for i in group]
+        data=ims
+    pixels=sum(im.shape[0]*im.shape[1] for im in ims)
+    if pixels>max_mp*2e6:raise ValueError("Angle stack exceeds pixel working-set budget")
+    ref=registration.choose_reference(ims)
+    target=ims[ref]
+    h,w=target.shape[:2]
+    aligned=[];rejected=[]
+    for i,im in enumerate(ims):
+        try:
+            if i==ref:
+                aligned.append((i,data[i],np.ones((h,w),bool),{}));continue
+            H,warped,mask,info=registration.align(im,target)
+            if not compatible(warped,target,mask):
+                raise ValueError("Exposure/color mismatch or insufficient comparable pixels")
+            if raw_paths is not None:
+                # Preserve linear uint16 values; never average 8-bit proxies.
+                warped=cv.warpPerspective(data[i],H,(w,h),flags=cv.INTER_LINEAR)
+            elif quality=="best":
+                import localwarp
+                try:warped,mask,details=localwarp.refine(warped,target,mask);info.update(details)
+                except (ValueError,cv.error,MemoryError) as exc:info.update(local_refinement="global-fallback",local_reason=str(exc))
+            aligned.append((i,warped,mask,info))
+        except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
+            rejected.append({"source":group[i],"reason":str(exc)})
+    if rejected and not partial:raise ValueError("Rejected stack frames: "+str(rejected))
+    if len(group)>1 and len(aligned)<2 and not partial:
+        raise ValueError("No usable repeated exposure")
+    linear,stats=denoise.merge(aligned,ref,linear_input=raw_paths is not None,linear_output=True)
+    return linear,target,{"sources":group,"reference":group[ref],"rejected":rejected,**stats}
+
+
+def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best",
+        partial=False,crop=True,review_path=None,input_type="jpeg",decoder=None):
+    paths=[Path(output),Path(report_path),Path(preview)]
+    if len({p.resolve() for p in paths})!=3 or any(p.exists() for p in paths):
+        raise ValueError("Use distinct new output paths")
+    if paths[0].suffix.lower()!=".png" or paths[2].suffix.lower()!=".png":
+        raise ValueError("Denoising produces SDR PNG")
+    if input_type=="raw" and review_path:raise ValueError("RAW group editing is not available")
+    report={"status":"rendering","workflow":"denoise","input_type":input_type,
+            "radiance_model":"developed linear RAW to SDR" if input_type=="raw" else "assumed sRGB to SDR",
+            "groups":[],"warnings":[]}
+    try:
+        with tempfile.TemporaryDirectory(prefix="hdrer-stack-",dir=paths[0].parent) as tmp:
+            root=Path(tmp);raw_paths=None
+            if input_type=="raw":
+                inventory,raw_paths=raw_inventory(folder,root,decoder,max_mp,partial)
+            else:
+                inventory=analyze.analyze(folder)
+                if review_path:inventory=review.load(inventory,review_path)
+            groups=inventory["groups"]
+            if not groups or not any(len(g)>1 for g in groups):
+                raise ValueError("At least one viewing angle must contain repeated photos")
+            if (inventory["ambiguous"] or inventory["rejected"]) and not partial:
+                raise ValueError("Review ambiguous groups or unreadable photos before rendering")
+            report.update(source_images=inventory.get("original_images",inventory["images"]),
+                          duplicates=inventory["duplicates"],rejected=inventory["rejected"])
+            report["warnings"]+=inventory["warnings"]
+            files=[];features=[];proxies=[]
+            for i,group in enumerate(groups):
+                print(f"Denoise angle {i+1}/{len(groups)}",flush=True)
+                linear,target,stats=group_merge(inventory,group,raw_paths,quality,partial,max_mp)
+                h,w=target.shape[:2]
+                report["groups"].append(stats)
+                if len(group)==1:report["warnings"].append(f"Angle {i+1} has one frame; no temporal denoising")
+                path=root/f"view-{i}.npz"
+                np.savez(path,hdr=linear,mask=np.ones((h,w),bool))
+                files.append(path)
+                features.append(hdrer.proxy(target) if len(groups)>1 else (None,None,None,(w,h)))
+                if mode!="planar" and len(groups)>1:proxies.append(registration.proxy(target,1200)[0])
+                del linear,target
+            if not any(g["aligned_frames"]>1 for g in report["groups"]):
+                raise ValueError("No angle retained multiple usable frames")
+            if len(files)==1:
+                with np.load(files[0]) as data:
+                    im,mask=data["hdr"],data["mask"]
+                report["geometry"]={"mode":"single-angle"}
+            else:
+                im,mask=stitch_auto.compose_views(files,features,proxies,max_mp,mode,quality,root,report)
+            x0,y0,x1,y1=stitch_auto.crop_bounds(mask,crop)
+            output16=np.empty((y1-y0,x1-x0,3),np.uint16)
+            for y in range(y0,y1,128):
+                end=min(y+128,y1)
+                output16[y-y0:end-y0]=stitch_auto.encode(im[y:end,x0:x1])
+            if not cv.imwrite(str(paths[0]),output16):raise ValueError("Cannot encode master")
+            h,w=output16.shape[:2]
+            scale=min(1.,1600/max(h,w))
+            small=cv.resize(output16,(max(1,round(w*scale)),max(1,round(h*scale))),interpolation=cv.INTER_AREA) if scale<1 else output16
+            if not cv.imwrite(str(paths[2]),small):raise ValueError("Cannot encode preview")
+            report.update(status="completed",dimensions=[w,h],crop=[x0,y0,x1,y1],
+                          coverage_fraction=float(mask.mean()),output_coverage=float(mask[y0:y1,x0:x1].mean()))
+            report["warnings"].append("Motion rejection is heuristic; fixed-pattern noise and blur may remain. Per-angle exposure compensation is not applied.")
+    except Exception as exc:
+        report.update(status="failed",error=str(exc));raise
+    finally:paths[1].write_text(json.dumps(report,allow_nan=False,indent=2))
+    return report
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("folder");p.add_argument("-o","--output",required=True)
+    p.add_argument("--report",required=True);p.add_argument("--preview",required=True)
+    p.add_argument("--max-mp",type=int,default=24)
+    p.add_argument("--quality",choices=["best","fast"],default="best")
+    p.add_argument("--projection",choices=["planar","cylindrical","spherical"],default="planar")
+    p.add_argument("--input-type",choices=["jpeg","raw"],default="jpeg")
+    p.add_argument("--decoder",default=str(Path(__file__).parent/"native/hdrer-raw-decode"))
+    p.add_argument("--allow-partial",action="store_true");p.add_argument("--no-crop",action="store_true")
+    p.add_argument("--review")
+    a=p.parse_args();cv.setNumThreads(2)
+    if not 1<=a.max_mp<=200:p.error("Invalid pixel limit")
+    try:run(a.folder,a.output,a.report,a.preview,a.max_mp,a.projection,a.quality,a.allow_partial,
+            not a.no_crop,a.review,a.input_type,a.decoder)
+    except (ValueError,OSError,cv.error,MemoryError,np.linalg.LinAlgError) as exc:print(str(exc),file=sys.stderr);return 1
+    return 0
+
+
+if __name__=="__main__":sys.exit(main())
