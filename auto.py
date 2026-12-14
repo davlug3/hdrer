@@ -50,54 +50,10 @@ def exposure_schedule(records):
 
 
 def geometry(features):
-    """Maximum-confidence connected planar tree, with loop discrepancy report."""
-    n=len(features)
-    if n==1:
-        return [np.eye(3)],[]
-    edges=[]
-    for i in range(n):
-        for j in range(i+1,n):
-            try:
-                H=hdrer.relative(features[i],features[j])
-                # Reject transformations whose projected view exceeds plausible bounds.
-                lo,hi=hdrer.bounds(H,features[j][3])
-                w,h=features[i][3]
-                if np.any(hi-lo>np.array([w,h])*4):
-                    continue
-                inv=np.linalg.inv(H)
-                hdrer.bounds(inv,features[i][3])
-                # Prefer overlap using transformed view bounds, not capture order.
-                overlap=np.maximum(0,np.minimum(hi,[w,h])-np.maximum(lo,[0,0]))
-                confidence=float(np.prod(overlap)/(w*h))
-                if confidence<.08:
-                    continue
-                edges.append((confidence,i,j,H))
-            except (ValueError,cv.error,np.linalg.LinAlgError,OverflowError):
-                continue
-    transforms={0:np.eye(3)}
-    while len(transforms)<n:
-        candidates=[e for e in edges if (e[1] in transforms)!=(e[2] in transforms)]
-        if not candidates:
-            raise ValueError("Disconnected panorama graph; insufficient verified overlap")
-        _,i,j,H=max(candidates,key=lambda e:e[0])
-        if i in transforms:
-            T=transforms[i]@H
-            dest=j
-        else:
-            T=transforms[j]@np.linalg.inv(H)
-            dest=i
-        if not np.isfinite(T).all() or abs(T[2,2])<1e-12:
-            raise ValueError("Unstable global transform")
-        transforms[dest]=T/T[2,2]
-    loops=[]
-    for _,i,j,H in edges:
-        w,h=features[j][3]
-        pts=np.float32([[[w/2,h/2],[w*.25,h*.25],[w*.75,h*.75]]])
-        a=cv.perspectiveTransform(pts,transforms[i]@H)
-        b=cv.perspectiveTransform(pts,transforms[j])
-        err=float(np.max(np.linalg.norm(a-b,axis=2)))
-        loops.append({"a":i,"b":j,"max_disagreement_px":err})
-    return [transforms[i] for i in range(n)],loops
+    """Verified planar graph shared by HDR and SDR stitching."""
+    import panorama_geometry
+    transforms,loops,_=panorama_geometry.solve(features)
+    return transforms,loops
 
 
 def compose(files,features,transforms,max_mp):
@@ -300,8 +256,12 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     scratch.cleanup();del scratch
             progress.phase('Solve panorama geometry',.72,.80,projection_mode)
             if projection_mode=="planar" or len(features)==1:
-                transforms,loops=geometry(features)
-                report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
+                import panorama_geometry
+                transforms,loops,anchor=panorama_geometry.solve(features)
+                report["geometry"]={"mode":"planar-verified-tree","anchor":anchor,"loop_disagreement":loops}
+                from canvas_limits import prepare_planar
+                transforms,_,_,_,w,h=prepare_planar(features,transforms,max_mp,"Planar panorama")
+                report["geometry"]["canvas"]=[w,h]
                 if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
                     raise ValueError("Inconsistent panorama loop geometry; global optimization required")
                 progress.phase('Blend panorama',.80,.94)
@@ -326,6 +286,8 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
             live_preview.publish(hdr,'Panorama · reconstructed HDR','Tone-mapped preview before master encoding',mask=mask,linear=True,force=True)
             report["coverage_fraction"]=float(mask.mean())
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
+            if report["coverage_fraction"]<.20:
+                raise ValueError(f"Panorama geometry rejected: only {report['coverage_fraction']:.1%} of the canvas contains valid image data. Try another projection.")
             progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
             hdrer.output(output,hdr,True)
             progress.phase('Generate preview and report',.98,.99)
