@@ -1,49 +1,63 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HDRer Studio</title><link rel="stylesheet" href="studio.css"><script src="studio.js" defer></script></head>
-<body><header><div class="brand"><span class="mark">◉</span><div><strong>HDRer</strong><small>Offline photo studio</small></div></div><button id="new" class="secondary">New project</button></header>
-<main>
-<div class="intro"><p class="eyebrow">YOUR WORKSPACE</p><h1>Make more from your photos.</h1><p>Stitch overlapping images, recover exposure detail, or merge repeated shots for less noise. Your photos stay on this device.</p></div>
-<div class="projectbar"><label for="projects">Project</label><select id="projects"><option value="">Create a project</option></select><span id="status" role="status">No project</span></div>
-<nav aria-label="Workflow" id="steps"><button data-step="import">1. Import</button><button data-step="review">2. Review</button><button data-step="settings">3. Render</button><button data-step="result">4. Result</button></nav>
+<html lang="en" data-type="software"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HDRer Studio — Photo processing</title><meta name="description" content="Local photo stitching, exposure merging and image stacking."><meta name="page-type" content="software"><meta name="site-kind" content="software"><meta name="theme-color" content="#202124"><link rel="stylesheet" href="studio.css"><script src="studio.js" defer></script></head>
+<body>
+<header class="topbar">
+<a class="skip-link" href="#workspace">Skip to workspace</a>
+<div class="brand"><span class="mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 3v18M6 17l4-4 3 3 4-5 4 4"/></svg></span><div><strong>HDRer</strong><small>Studio</small></div></div>
+<div class="local-status"><span class="local-dot" aria-hidden="true"></span> Local workspace</div>
+<button id="new" class="secondary">+ New project</button>
+</header>
+<div class="studio-shell">
+<aside class="sidebar" aria-label="Project navigation">
+<div class="projectbar"><label for="projects">Project</label><select id="projects"><option value="">Choose a project</option></select><span id="status" role="status">No project</span></div>
+<nav aria-label="Workflow" id="steps">
+<button data-step="import"><span class="step-index">01</span><span>Import photos</span></button>
+<button data-step="review"><span class="step-index">02</span><span>Review angles</span></button>
+<button data-step="settings"><span class="step-index">03</span><span>Render settings</span></button>
+<button data-step="result"><span class="step-index">04</span><span>Result &amp; export</span></button>
+</nav>
+<div class="sidebar-note"><strong>On-device processing</strong><p>Original photos are never modified.</p></div>
+</aside>
+<main id="workspace" tabindex="-1">
 <div id="error" role="alert" hidden></div>
 <section id="import" class="panel">
-<p class="eyebrow">STEP 01</p><h2>Choose your photos</h2><p>Select overlapping photos, exposure brackets or repeated photos of the same scene. No sorting needed.</p>
-<label class="drop" for="files"><span class="uploadicon">＋</span><strong>Select photos</strong><span>Use your Android gallery or file picker</span></label>
+<div class="page-heading"><h1>Import photos</h1><p>Add overlapping views, exposure brackets or repeated shots in any order.</p></div><div class="import-layout"><div class="import-media">
+<label class="drop" for="files"><svg class="uploadicon" width="44" height="44" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="2"/><circle cx="11" cy="12" r="2.5"/><path d="m3 23 8-7 5 5 5-6 8 8"/></svg><strong>Select photos</strong><span>Choose files from your device</span></label>
 <input type="file" id="files" multiple accept="image/jpeg,image/png,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef" class="visually-hidden">
-<p id="uploadstatus" aria-live="polite"></p><progress id="uploadprogress" hidden></progress><p id="count">No photos imported</p>
+<p id="uploadstatus" aria-live="polite"></p><progress id="uploadprogress" hidden></progress><p id="count">No photos imported</p></div><div class="inspector"><h2>Import settings</h2>
 <label for="mode">Photo type</label><select id="mode"><option value="jpeg">JPEG / PNG</option><option value="raw">Camera RAW (experimental)</option></select>
 <p class="hint">Use one photo type per project. RAW requires the native LibRaw decoder.</p>
-<button id="analyze" class="primary">Analyze photos</button>
+<button id="analyze" class="primary">Analyze photos</button><p class="hint">Review detected viewing angles after analysis.</p></div></div>
 </section>
 <section id="review" class="panel" hidden>
-<p class="eyebrow">STEP 02</p><h2>Review your photos</h2><p>Groups represent similar viewing angles. Correct the groups before choosing a workflow.</p>
+<div class="page-heading"><h2>Review angles</h2><p>Check the detected groups and move any misplaced photos before rendering.</p></div>
 <div id="summary" class="summary"></div><div id="warnings"></div><div id="groups"></div>
 <div class="actions"><button id="addgroup" class="secondary">+ New angle</button><button id="savegroups" class="secondary">Save groups</button><button id="reviewnext" class="primary">Continue</button></div>
 </section>
 <section id="settings" class="panel" hidden>
-<p class="eyebrow">STEP 03</p><h2>Choose how to combine</h2><p>Best quality is recommended. Select the result you want, or use Automatic.</p>
+<div class="page-heading"><h2>Render settings</h2><p>Choose how to combine the imported photos.</p></div><div class="settings-layout"><div class="settings-form">
 <label for="workflow">Processing mode</label><select id="workflow"><option value="auto">Automatic · detect from photos</option><option value="photo_stitch">Photo Stitching · normal overlapping photos</option><option value="hdr_merge">HDR Merge · one bracketed angle</option><option value="hdr_stitch">HDR Stitching · multiple bracketed angles</option><option value="stack_merge">Stack Merge · repeated shots, one or multiple angles</option></select><p id="workflowhint" class="hint"></p>
 <div id="stackpurposerow" hidden><label for="stackpurpose">What do you want to achieve?</label><select id="stackpurpose"><option value="auto">Automatic · merge consistent observations</option><option value="noise_reduce">Noise reduction · preserve reference subjects</option><option value="remove_people">Remove moving people / objects</option><option value="clean_plate">Clean plate · stricter background consensus</option></select><p id="stackhint" class="hint"></p></div>
 <label for="quality">Quality</label><select id="quality"><option value="best">Best quality · detailed blending</option><option value="fast">Fast · lower resource use</option></select>
 <div id="projectionrow"><label for="projection">Image projection</label><select id="projection"><option value="auto">Automatic · suitable default for the workflow</option><option value="spherical">Spherical · wide views and multiple rows</option><option value="cylindrical">Cylindrical · wide horizontal views</option><option value="planar">Flat · generic mosaics and narrower views</option></select></div>
-<details><summary>Advanced settings</summary><label id="croprow" class="check"><input type="checkbox" id="crop" checked>Crop stitched SDR photos to a fully covered rectangle</label><label for="mp">Output resolution limit (MP)</label><input type="number" id="mp" min="0" max="200" value="0"><p class="hint">0 = automatic (up to 200 MP). Memory and temporary storage are managed separately. No silent reduction of image resolution.</p><label class="check"><input type="checkbox" id="partial">Allow partial results if some frames fail</label><p class="hint">Review the diagnostic report for rejected frames.</p></details>
-<p id="modehint" class="hint"></p><button id="render" class="primary">Combine photos</button>
+</div><div class="inspector"><details open><summary>Output settings</summary><label id="croprow" class="check"><input type="checkbox" id="crop" checked>Crop stitched SDR photos to a fully covered rectangle</label><label for="mp">Output resolution limit (MP)</label><input type="number" id="mp" min="0" max="200" value="0"><p class="hint">0 = automatic (up to 200 MP). Memory and temporary storage are managed separately. No silent reduction of image resolution.</p><label class="check"><input type="checkbox" id="partial">Allow partial results if some frames fail</label><p class="hint">Review the diagnostic report for rejected frames.</p></details>
+<p id="modehint" class="hint"></p><button id="render" class="primary">Combine photos</button></div></div>
 </section>
 <section id="task" class="panel" hidden>
-<div class="taskhead"><span id="taskspinner" class="spinner" aria-hidden="true"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep Termux running.</p></div></div>
-<div class="progressheading"><strong>Overall progress</strong><strong id="overallpercent">Starting…</strong></div>
+<div class="taskhead page-heading"><span id="taskspinner" class="spinner" aria-hidden="true"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep Termux running.</p></div></div>
+<div class="task-layout"><div class="task-main"><div class="progressheading"><strong>Overall progress</strong><strong id="overallpercent">Starting…</strong></div>
 <progress id="renderprogress" max="100" aria-label="Estimated overall progress"></progress>
 <p class="hint">Estimated from processing stages, not a measured completion time.</p>
 <div class="taskmetrics"><div><small>Elapsed</small><strong id="elapsed">—</strong></div><div><small>Current stage</small><strong id="stageelapsed">—</strong></div><div><small>Stage ETA</small><strong id="stageeta">—</strong></div></div>
 <div class="stagecard"><p class="eyebrow">CURRENT OPERATION</p><p id="stagepath" class="hint"></p><h3 id="stage" aria-live="polite">Starting…</h3><p id="stagedetail"></p><div class="progressheading"><span id="stageunits">Waiting for measured progress</span><span id="stagepercent"></span></div><progress id="stageprogress" max="100" aria-label="Current operation progress"></progress><p class="hint" id="activity">Waiting for engine update…</p></div>
-<details open><summary>Recent processing stages</summary><ol id="stagehistory" class="stagehistory"></ol></details>
+</div><div class="inspector"><details open><summary>Recent processing stages</summary><ol id="stagehistory" class="stagehistory"></ol></details>
 <details><summary>Technical processing log</summary><div class="actions"><button id="copylog" class="secondary">Copy log</button><button id="logbottom" class="secondary">Latest entry</button></div><pre id="log" tabindex="0"></pre></details>
-<button id="cancel" class="secondary">Cancel task</button><button id="retry" class="primary" hidden>Return to workflow</button>
+<button id="cancel" class="secondary">Cancel task</button><button id="retry" class="primary" hidden>Return to workflow</button></div></div>
 </section>
-<section id="result" class="panel" hidden><p class="eyebrow">STEP 04</p><h2>Your result</h2><p id="resultdesc">Inspect the preview and export your image.</p><div id="viewer"><img id="preview" alt="Combined photograph" hidden><p id="nopreview">Create a PNG preview to inspect this result.</p></div>
+<section id="result" class="panel" hidden><div class="page-heading"><h2>Result &amp; export</h2><p id="resultdesc">Inspect the preview and export your image.</p></div><div class="result-layout"><div class="result-main"><div id="viewer"><img id="preview" alt="Combined photograph" hidden><p id="nopreview">Create a PNG preview to inspect this result.</p></div>
 <label for="zoom">Zoom <output id="zoomvalue">100%</output></label><input type="range" id="zoom" min="100" max="300" value="100">
-<h3>Export</h3><label for="format">File format</label><select id="format"><option value="hdr">Radiance HDR · master</option><option value="exr">OpenEXR · float (codec dependent)</option><option value="tiff">TIFF · 16-bit tone mapped</option><option value="png">PNG · 16-bit tone mapped</option><option value="jpg">JPEG · shareable</option></select>
+</div><div class="inspector"><h3>Export settings</h3><label for="format">File format</label><select id="format"><option value="hdr">Radiance HDR · master</option><option value="exr">OpenEXR · float (codec dependent)</option><option value="tiff">TIFF · 16-bit tone mapped</option><option value="png">PNG · 16-bit tone mapped</option><option value="jpg">JPEG · shareable</option></select>
 <label for="ev">SDR display exposure <output id="evvalue">0 EV</output></label><input id="ev" type="range" min="-4" max="4" step=".25" value="0"><p class="hint">Changes exported display brightness, not the original master.</p>
-<div class="actions"><button id="previewexport" class="secondary">Update preview</button><button id="export" class="primary">Create export</button></div><div id="downloads"></div><button id="rerender" class="secondary">Change render settings</button></section>
-<footer>Experimental imaging engine · Native Android validation deferred · Originals are never modified.</footer>
-</main></body></html>
+<div class="actions"><button id="previewexport" class="secondary">Update preview</button><button id="export" class="primary">Create export</button></div><div id="downloads"></div><button id="rerender" class="secondary">Change render settings</button></div></div></section>
+<footer>Experimental imaging engine <span>Offline · JPEG / PNG / RAW</span></footer>
+</main></div></body></html>
