@@ -35,6 +35,15 @@ class ProgressTests(unittest.TestCase):
                 self.assertFalse(target.with_suffix(".tmp").exists())
         importlib.reload(progress)
 
+    def test_verbose_cli_without_destination(self):
+        with patch.dict(os.environ,{"HDRER_VERBOSE":"1"},clear=True):
+            importlib.reload(progress)
+            with patch("builtins.print") as output:
+                progress.phase("Decode",0,.5)
+                progress.update("Read rows",10,20,"Rows")
+                self.assertIn("[10/20]",output.call_args.args[0])
+        importlib.reload(progress)
+
     def test_disabled_without_destination(self):
         with patch.dict(os.environ,{},clear=True):
             progress.update("No telemetry requested",1,1)
