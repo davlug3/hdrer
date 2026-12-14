@@ -181,3 +181,7 @@ The Studio workspace displays current combined server/worker resident memory (RS
 ### Automatic projection recovery
 
 For JPEG/PNG HDR stitching in Studio, Automatic first attempts spherical geometry. If the rotational camera solver rejects its estimate, Studio preserves that diagnostic and retries planar geometry using compatible completed-angle checkpoints. Explicit spherical or cylindrical settings remain strict. No source is discarded and memory, disk or encoding errors are not retried as geometry failures. A planar result may still fail if overlap or loop consistency is insufficient; inspect the report and source grouping.
+
+### Live processing preview
+
+Studio shows actual reduced-resolution image snapshots during analysis, exposure registration, HDR/stack merging, projection, panorama blending and applicable export operations. Registration previews compare the reference and current frame. Progressive blend previews show only completed canvas rows; black areas can be unfinished or outside image coverage. The preview uses approximate display tone mapping and is not a full-resolution export. Up to four snapshots per project are retained, with updates normally limited to one every two seconds. Preview failures do not interrupt the image renderer. New jobs clear the previous snapshots.
