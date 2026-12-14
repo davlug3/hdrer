@@ -72,6 +72,10 @@ def output(path, im, hdr=False):
         raise ValueError("True HDR requires .hdr or .exr")
     if not hdr and p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):
         raise ValueError("SDR output requires JPEG, PNG or TIFF")
+    if hdr and p.suffix.lower()=='.hdr':
+        import rgbe
+        rgbe.write(p,im)
+        return
     if not cv.imwrite(str(p), im):
         raise ValueError(f"Could not encode {p}")
 
