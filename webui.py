@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.parse
 import workflows
+import resources
 
 BASE=Path(__file__).resolve().parent
 EXT={".jpg",".jpeg",".png",".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
@@ -100,6 +101,7 @@ def serve(root,port):
     origin=f"http://127.0.0.1:{port}"
     lock=threading.RLock()
     jobs={}
+    resource_monitor=resources.Monitor()
 
     def state(path):
         s=read_json(path/"state.json")
@@ -185,8 +187,10 @@ def serve(root,port):
         if not task_active and s.get("exit_code")==0 and s["status"] in ("review","result"):
             telemetry["overall"]=100
         telemetry["cancel_requested"]=bool(jobs.get(path.name,{}).get("cancelled"))
+        worker=jobs.get(path.name)
+        usage=resource_monitor.sample(path,worker["proc"].pid if worker else None)
         return {**s,"id":path.name,"count":len(list((path/"input").iterdir())),
-                "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry}
+                "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
