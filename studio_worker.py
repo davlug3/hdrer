@@ -68,7 +68,8 @@ def export(master, dest, ev=0.):
         finally:
             tmp.unlink(missing_ok=True)
         return
-    im=cv.imread(str(master),cv.IMREAD_UNCHANGED)
+    import rgbe
+    im=rgbe.read(master) if master.suffix.lower()=='.hdr' else cv.imread(str(master),cv.IMREAD_UNCHANGED)
     if im is None or im.dtype!=np.float32 or im.ndim!=3 or im.shape[2]!=3:
         raise ValueError("Cannot decode float master")
     ext=dest.suffix.lower()
