@@ -8,6 +8,8 @@ def refine(source,target,valid,limit=900,payload=None):
     if payload is not None and payload.shape!=source.shape:
         raise ValueError('Local warp payload geometry mismatch')
     pixels=source if payload is None else payload
+    if not hasattr(cv,"calcOpticalFlowFarneback"):
+        return pixels,valid,{"local_refinement":"unavailable"}
     h,w=valid.shape
     scale=min(1.,limit/max(h,w))
     sw,sh=max(1,round(w*scale)),max(1,round(h*scale))
