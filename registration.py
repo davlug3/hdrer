@@ -61,7 +61,13 @@ def feature_estimate(a,b,detector="sift"):
         method=cv.SIFT_create(nfeatures=4000,contrastThreshold=.025)
         norm=cv.NORM_L2
     else:
-        method=cv.AKAZE_create(threshold=.0006)
+        if hasattr(cv,"AKAZE_create"):
+            method=cv.AKAZE_create(threshold=.0006)
+        elif hasattr(cv,"ORB_create"):
+            method=cv.ORB_create(nfeatures=4000)
+            detector="orb"
+        else:
+            raise ValueError("No alternative binary feature detector available")
         norm=cv.NORM_HAMMING
     ka,da=method.detectAndCompute(a,None)
     kb,db=method.detectAndCompute(b,None)
