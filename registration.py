@@ -95,7 +95,7 @@ def align(source, target):
                           "feature_coverage":float(coverage),"valid_fraction":float(mask.mean())}
 
 
-def register(images):
+def register(images,local_refine=False):
     if not images:
         raise ValueError("Empty exposure group")
     ref=choose_reference(images)
@@ -109,6 +109,13 @@ def register(images):
                 info={"model":"reference","valid_fraction":1.}
             else:
                 _,warped,mask,info=align(im,target)
+                if local_refine:
+                    import localwarp
+                    try:
+                        warped,mask,details=localwarp.refine(warped,target,mask)
+                        info.update(details)
+                    except (ValueError,cv.error,MemoryError) as exc:
+                        info.update(local_refinement='global-fallback',local_reason=str(exc))
             aligned.append((i,warped,mask,info))
         except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
             rejected.append({"index":i,"reason":str(exc)})
