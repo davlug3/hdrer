@@ -38,17 +38,17 @@ async function openProject(id){
 function workflowUI(){
  let selected=$("workflow").value;
  let raw=$("mode").value==="raw";
- for(let option of $("workflow").options)option.disabled=raw&&["photo_stitch","denoise"].includes(option.value);
- if(raw&&["photo_stitch","denoise"].includes(selected)){$("workflow").value="auto";selected="auto";}
+ for(let option of $("workflow").options)option.disabled=raw&&option.value==="photo_stitch";
+ if(raw&&selected==="photo_stitch"){$("workflow").value="auto";selected="auto";}
  let suggestion=info?.analysis?.suggestion;
  let resolved=selected==="auto"?suggestion?.workflow:selected;
  const labels={photo_stitch:"Photo Stitching",hdr_merge:"HDR Merge",hdr_stitch:"HDR Stitching",denoise:"Noise Reduction"};
- const help={photo_stitch:"Combine ordinary overlapping photographs, with no exposure metadata required.",hdr_merge:"Merge different exposures of one viewing angle.",hdr_stitch:"Combine exposure brackets across multiple angles.",denoise:"Average aligned repeated shots while preserving the reference in inconsistent moving regions."};
+ const help={photo_stitch:"Combine ordinary overlapping photographs, with no exposure metadata required.",hdr_merge:"Merge different exposures of one viewing angle.",hdr_stitch:"Combine exposure brackets across multiple angles.",denoise:"Clean each group of repeated shots, then stitch the cleaned angles if needed. Supports JPEG/PNG and RAW."};
  $("workflowhint").textContent=selected==="auto"?(suggestion?.workflow?"Suggested: "+labels[resolved]+". "+suggestion.reason:suggestion?.reason||"The engine will inspect the angle groups."):(help[selected]||"");
- $("projectionrow").hidden=["hdr_merge","denoise"].includes(resolved);
- $("croprow").hidden=resolved!=="photo_stitch";
- $("quality").disabled=raw;
- $("modehint").textContent=raw?"RAW uses automatic bracket grouping and the native decoder.":resolved==="photo_stitch"||resolved==="denoise"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
+ $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="denoise"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
+ $("croprow").hidden=!["photo_stitch","denoise"].includes(resolved);
+ $("quality").disabled=raw&&resolved!=="denoise";
+ $("modehint").textContent=raw?(resolved==="denoise"?"RAW stacks require compatible camera settings and exposure metadata. Each angle is averaged in developed linear 16-bit data.":"RAW uses automatic bracket grouping and the native decoder."):resolved==="photo_stitch"||resolved==="denoise"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
 }
 function renderGroups(){
  let root=$("groups");root.replaceChildren();
