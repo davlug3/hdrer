@@ -10,7 +10,7 @@ async function api(route,data,options={}){
 function error(e){$("error").textContent=e.message||String(e);$("error").hidden=false;}
 function clearError(){$("error").hidden=true;}
 function show(step){
- screen=step;document.body.dataset.screen=step;for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
+ screen=step;document.body.dataset.screen=step;$("persistentprogress").hidden=step!=="task";for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
  for(let b of document.querySelectorAll("#steps button")){b.classList.toggle("active",b.dataset.step===step);if(b.dataset.step===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");b.disabled=!info||active.has(info.status)||uploading||!allowed(b.dataset.step);}
 }
 function allowed(step){
@@ -121,6 +121,7 @@ function renderResources(r){
  $("storageused").textContent=bytes(r.project_bytes);
  $("storagedetail").textContent=bytes(r.scratch_bytes)+" temporary · sampled every 5s";
  const valid=Number.isFinite(r.disk_total_bytes)&&r.disk_total_bytes>0&&Number.isFinite(r.disk_free_bytes);
+ $("diskfree").textContent=valid?bytes(r.disk_free_bytes):"—";
  $("diskused").textContent=valid?bytes(r.disk_total_bytes-r.disk_free_bytes):"Unavailable";
  $("diskdetail").textContent=valid?bytes(r.disk_free_bytes)+" free of "+bytes(r.disk_total_bytes):"Volume reading unavailable";
  setMeter("diskmeter",valid?100*(1-r.disk_free_bytes/r.disk_total_bytes):null);
@@ -168,6 +169,11 @@ function renderProgress(data,running){
  $("elapsed").textContent=duration(p.elapsed_seconds);
  $("stageelapsed").textContent=duration(Number.isFinite(p.stage_elapsed_seconds)?p.stage_elapsed_seconds+(running?(p.update_age_seconds||0):0):null);
  $("stageeta").textContent=running&&p.stage_eta_seconds!=null?"~"+duration(p.stage_eta_seconds):"—";
+ $("compacteta").textContent=$("stageeta").textContent;
+ $("compacttask").textContent=running?({analyzing:"Analyzing",rendering:"Rendering",exporting:"Exporting"}[data.status]||"Processing"):({failed:"Failed",cancelled:"Cancelled",interrupted:"Interrupted"}[data.status]||"Task ended");
+ const operation=[...(p.path||[]),p.stage||"Starting worker"].join(" / ");
+ $("compactstage").textContent=operation;
+ $("compactstage").title=operation;
  $("stagepath").textContent=(p.path||[]).join(" / ");
  $("stage").textContent=p.stage||"Starting worker";
  $("stagedetail").textContent=p.detail||"";
@@ -180,7 +186,7 @@ function renderProgress(data,running){
  log.textContent=data.log||"Starting…";if(follow)log.scrollTop=log.scrollHeight;
 }
 function renderInfo(data,initial=false){
- let prior=info?.status;info=data;renderResources(data.resources);$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
+ let prior=info?.status;info=data;document.body.dataset.running=String(active.has(data.status));renderResources(data.resources);$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
  $("files").disabled=data.status!=="import"||uploading;document.querySelector(".drop").classList.toggle("unavailable",$("files").disabled);$("analyze").disabled=data.count===0||uploading||active.has(data.status);
  syncGroups(data);
  workflowUI();
