@@ -1,0 +1,134 @@
+"use strict";
+const $=id=>document.getElementById(id);
+let project=null, info=null, assignments=[], groupCount=0, revision="", screen="import", uploading=false, polling=false, changing=false, previewKey="";
+const active=new Set(["analyzing","rendering","exporting"]);
+function node(tag,text,cls){let n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
+async function api(route,data,options={}){
+  let r=await fetch("api/"+route,data===undefined?{cache:"no-store"}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),...options});
+  let v=await r.json();if(!r.ok)throw Error(v.error||"Request failed");return v;
+}
+function error(e){$("error").textContent=e.message||String(e);$("error").hidden=false;}
+function clearError(){$("error").hidden=true;}
+function show(step){
+ screen=step;for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
+ for(let b of document.querySelectorAll("#steps button")){b.classList.toggle("active",b.dataset.step===step);b.disabled=!info||active.has(info.status)||uploading||!allowed(b.dataset.step);}
+}
+function allowed(step){
+ if(!info)return step==="import";
+ if(step==="import")return info.status==="import";
+ if(step==="review"||step==="settings")return !!info.analysis;
+ if(step==="result")return info.artifacts?.includes("panorama.hdr");
+ return false;
+}
+function routeFile(name,download=false){return "api/"+project+"/"+(download?"download":"file")+"/"+encodeURIComponent(name);}
+function settings(){return {mode:$("mode").value,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked};}
+function fillSettings(s){
+ $("mode").value=s.mode;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;
+ $("quality").disabled=s.mode==="raw";
+ $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
+}
+async function projects(){
+ let list=await api("projects");let select=$("projects");select.replaceChildren(new Option("Choose a project",""));
+ for(let p of list)select.append(new Option(p.name+" · "+p.status,p.id));select.value=project||"";
+}
+async function openProject(id){
+ if(!id)return;clearError();project=id;info=null;revision="";previewKey="";let data=await api(id);if(project!==id)return;
+ fillSettings(data.settings);renderInfo(data,true);await projects();
+}
+function renderGroups(){
+ let root=$("groups");root.replaceChildren();
+ let a=info.analysis;if(!a)return;
+ $("summary").replaceChildren(node("span",a.images.length+" photos","stat"),node("span",a.groups.length?groupCount+" angle groups":"RAW inventory","stat"));
+ let raw=info.settings.mode==="raw";$("addgroup").hidden=raw;$("savegroups").hidden=raw;
+ $("warnings").replaceChildren();
+ let warnings=[...a.warnings||[]];if(a.ambiguous?.length)warnings.unshift(a.ambiguous.length+" ambiguous matches — review groups before rendering.");
+ if(a.rejected?.length)warnings.unshift(a.rejected.length+" unreadable photos. Rendering needs explicit partial-result permission.");
+ if(a.duplicates?.length)warnings.unshift(a.duplicates.length+" exact duplicates omitted.");
+ for(let warning of warnings)$("warnings").append(node("p",warning,"warning"));
+ for(let g=0;g<(raw?1:groupCount);g++){
+   let section=node("div",undefined,"group"), indices=a.images.map((_,i)=>i).filter(i=>raw||assignments[i]===g);
+   section.append(node("h3",raw?"Imported RAW photos":"Angle "+(g+1)+" · "+indices.length+" photos"));
+   let photos=node("div",undefined,"photos");
+   for(let i of indices){
+     let card=node("div",undefined,"photo"),im=node("img");im.loading="lazy";im.src="api/"+project+"/thumb/"+i;im.alt=info.names?.[a.images[i]]||a.images[i];card.append(im,node("small",im.alt));
+     let ex=a.metadata[i].exposure,t=ex.shutter_seconds;
+     card.append(node("small",t?(t<1?"1/"+Math.round(1/t):t)+" s · ISO "+(ex.iso??"?")+" · f/"+(ex.f_number??"?"):"Exposure metadata unavailable"));
+     if(!raw){let sel=node("select");sel.setAttribute("aria-label","Angle for "+im.alt);for(let j=0;j<groupCount;j++)sel.append(new Option("Angle "+(j+1),j));sel.value=g;sel.onchange=()=>{assignments[i]=Number(sel.value);renderGroups();};card.append(sel);}
+     photos.append(card);
+   }
+   section.append(photos);root.append(section);
+ }
+}
+function syncGroups(data){
+ let a=data.analysis;if(!a)return;
+ let key=project+":"+JSON.stringify(a.metadata.map(r=>r.sha256))+":"+JSON.stringify(data.review);
+ if(key===revision)return;revision=key;let groups=data.review||a.groups;groupCount=groups.length;assignments=Array(a.images.length).fill(0);
+ groups.forEach((g,i)=>g.forEach(n=>assignments[n]=i));renderGroups();
+}
+function renderResult(){
+ let files=info.artifacts||[], pngs=files.filter(f=>f.endsWith(".png")&&f!=="preview.png"), preferred=info.preview_file&&files.includes(info.preview_file)?info.preview_file:files.includes("preview.png")?"preview.png":pngs.at(-1);
+ let key=project+":"+info.attempt+":"+preferred;
+ if(key!==previewKey){previewKey=key;$("preview").hidden=!preferred;$("nopreview").hidden=!!preferred;if(preferred)$("preview").src=routeFile(preferred);}
+ let list=$("downloads");list.replaceChildren();
+ for(let file of files){let link=node("a","Download "+file);link.href=routeFile(file,true);list.append(link);}
+}
+function renderInfo(data,initial=false){
+ let prior=info?.status;info=data;$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
+ $("files").disabled=data.status!=="import"||uploading;$("analyze").disabled=data.count===0||uploading||active.has(data.status);
+ syncGroups(data);
+ if(active.has(data.status)){
+   show("task");$("tasktitle").textContent={analyzing:"Analyzing photos",rendering:"Rendering panorama",exporting:"Creating export"}[data.status];
+   $("taskdesc").textContent="Keep Termux running. Completed JPEG angle merges can be reused.";
+   $("log").textContent=data.log||"Starting…";let lines=(data.log||"").trim().split("\n");$("stage").textContent=lines.at(-1)||"Starting…";
+   $("cancel").hidden=false;$("cancel").disabled=false;$("retry").hidden=true;return;
+ }
+ if(["failed","cancelled","interrupted"].includes(data.status)&&(initial||prior!==data.status)){
+   show("task");$("tasktitle").textContent=data.status==="failed"?"Processing failed":"Task "+data.status;$("taskdesc").textContent="Inspect the log, then return to the workflow. Existing originals are safe.";$("log").textContent=data.log||"";$("stage").textContent="";$("cancel").hidden=true;$("retry").hidden=false;return;
+ }
+ if(initial||prior!==data.status){
+   if(data.status==="review")show("review");
+   else if(data.status==="result"){show("result");renderResult();}
+   else if(data.status==="import")show("import");
+ }else if(screen==="result")renderResult();
+ if(screen==="import")show("import");
+}
+async function refresh(){
+ if(polling||uploading||changing||!project)return;polling=true;let id=project;
+ try{let data=await api(id);if(id===project)renderInfo(data);}catch(e){error(e);}finally{polling=false;}
+}
+async function action(name,payload){
+ if(!project||changing)return;changing=true;clearError();
+ try{let data=await api(project+"/"+name,payload);if(data.id)renderInfo(data);return data;}catch(e){error(e);return null;}finally{changing=false;}
+}
+async function saveGroups(){
+ if(info.settings.mode==="raw")return true;
+ let groups=Array.from({length:groupCount},(_,g)=>assignments.map((v,i)=>v===g?i:-1).filter(i=>i>=0)).filter(g=>g.length);
+ return !!await action("review",{groups});
+}
+$("new").onclick=async()=>{if(uploading||changing)return;let name=prompt("Project name","My panorama");if(name===null)return;try{let p=await api("projects",{name:name.trim()||"My panorama"});await openProject(p.id);}catch(e){error(e);}};
+$("projects").onchange=()=>openProject($("projects").value).catch(error);
+$("files").onchange=async()=>{
+ if(!project||uploading||info.status!=="import")return;let files=Array.from($("files").files);if(!files.length)return;uploading=true;clearError();
+ $("files").disabled=true;$("analyze").disabled=true;$("new").disabled=true;$("projects").disabled=true;
+ let progress=$("uploadprogress");progress.hidden=false;progress.max=files.length;progress.value=0;
+ try{for(let i=0;i<files.length;i++){let file=files[i];$("uploadstatus").textContent="Importing "+(i+1)+" of "+files.length+": "+file.name;
+   let r=await fetch("api/"+project+"/upload",{method:"POST",headers:{"X-Filename":encodeURIComponent(file.name),"Content-Type":"application/octet-stream"},body:file});
+   let v=await r.json();if(!r.ok)throw Error(v.error);progress.value=i+1;$("count").textContent=v.count+" imported photos";}
+   $("uploadstatus").textContent="Import complete. Ready to analyze.";if(files.every(f=>/\.(dng|cr2|cr3|nef|arw|raf|orf|rw2|pef)$/i.test(f.name)))$("mode").value="raw";
+ }catch(e){error(e);}finally{uploading=false;$("files").value="";$("files").disabled=false;$("new").disabled=false;$("projects").disabled=false;progress.hidden=true;await refresh();}
+};
+$("analyze").onclick=()=>action("analyze",settings());
+$("addgroup").onclick=()=>{groupCount++;renderGroups();};
+$("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent="Groups saved";};
+$("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
+$("render").onclick=()=>action("render",settings());
+$("cancel").onclick=async()=>{let r=await action("cancel",{});if(r)$("cancel").disabled=true;};
+$("retry").onclick=()=>show(info.last_task==="analyze"?"import":info.last_task==="export"&&allowed("result")?"result":"settings");
+$("rerender").onclick=()=>show("settings");
+$("zoom").oninput=()=>{$("preview").style.width=$("zoom").value+"%";$("zoomvalue").textContent=$("zoom").value+"%";};
+$("ev").oninput=()=>{$("evvalue").textContent=$("ev").value+" EV";};
+$("export").onclick=()=>action("export",{format:$("format").value,ev:Number($("ev").value)});
+$("previewexport").onclick=()=>action("export",{format:"png",ev:Number($("ev").value),preview:true});
+for(let b of document.querySelectorAll("#steps button"))b.onclick=()=>{if(allowed(b.dataset.step))show(b.dataset.step);};
+(async()=>{try{await projects();let id=$("projects").options[1]?.value;if(id)await openProject(id);else show("import");}catch(e){error(e);}})();
+setInterval(refresh,1700);
