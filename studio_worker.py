@@ -58,6 +58,8 @@ def analyze_project(source, root, mode):
 def export(master, dest, ev=0.):
     master=Path(master);dest=Path(dest)
     if dest.exists(): raise ValueError("Export exists")
+    if master.suffix.lower()==".png":
+        return export_sdr(master,dest,ev)
     if dest.suffix.lower()==".hdr":
         tmp=dest.with_name("."+dest.stem+".tmp.hdr")
         try:
@@ -91,6 +93,29 @@ def export(master, dest, ev=0.):
     try:
         if not cv.imwrite(str(tmp),output,[cv.IMWRITE_JPEG_QUALITY,95] if ext==".jpg" else []):
             raise ValueError("Codec unavailable or export failed")
+        os.replace(tmp,dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def export_sdr(master,dest,ev):
+    if dest.suffix.lower() not in (".png",".tiff",".jpg") or not -4<=ev<=4:
+        raise ValueError("SDR photos export as PNG, TIFF or JPEG, not HDR/EXR")
+    im=cv.imread(str(master),cv.IMREAD_UNCHANGED)
+    if im is None or im.dtype!=np.uint16 or im.ndim!=3 or im.shape[2]!=3:
+        raise ValueError("Cannot decode 16-bit SDR master")
+    output=np.empty(im.shape,np.uint8 if dest.suffix==".jpg" else np.uint16)
+    for y in range(0,im.shape[0],128):
+        x=im[y:y+128].astype(np.float32)/65535
+        if ev:
+            lin=np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)*2**ev
+            lin=np.clip(lin,0,1)
+            x=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
+        output[y:y+128]=np.round(x*(255 if dest.suffix==".jpg" else 65535)).astype(output.dtype)
+    tmp=dest.with_name("."+dest.stem+".tmp"+dest.suffix)
+    try:
+        if not cv.imwrite(str(tmp),output,[cv.IMWRITE_JPEG_QUALITY,95] if dest.suffix==".jpg" else []):
+            raise ValueError("SDR export failed")
         os.replace(tmp,dest)
     finally:
         tmp.unlink(missing_ok=True)
