@@ -125,7 +125,41 @@ function renderResources(r){
  $("diskdetail").textContent=valid?bytes(r.disk_free_bytes)+" free of "+bytes(r.disk_total_bytes):"Volume reading unavailable";
  setMeter("diskmeter",valid?100*(1-r.disk_free_bytes/r.disk_total_bytes):null);
 }
+let liveKey="",liveLoaded="",liveProject="";
+function renderLivePreview(data){
+ const v=data.live_preview;
+ if(liveProject!==data.id){
+   liveProject=data.id;liveKey="";liveLoaded="";
+   $("liveimage").hidden=true;$("liveimage").removeAttribute("src");
+   $("liveempty").hidden=false;$("livecompare").hidden=true;
+ }
+ if(!v||!/^live-[0-9a-f]{16}\.jpg$/.test(v.file)){
+   liveKey="";liveLoaded="";
+   $("liveimage").hidden=true;$("liveimage").removeAttribute("src");
+   $("liveempty").hidden=false;$("livecompare").hidden=true;
+   $("livetitle").textContent="No preview yet";$("livedetail").textContent="";
+   $("liveage").textContent="Waiting for image";return;
+ }
+ const key=data.id+":"+v.file;
+ if(key!==liveKey){
+   liveKey=key;
+   const image=new Image();
+   image.onload=()=>{
+     if(liveKey!==key)return;
+     $("liveimage").src=image.src;$("liveimage").hidden=false;
+     $("liveempty").hidden=true;$("livecompare").hidden=!v.comparison;
+     $("livetitle").textContent=v.title;
+     $("livedetail").textContent=[v.detail,v.width+" × "+v.height+" px source"].filter(Boolean).join(" · ");
+     liveLoaded=key;
+   };
+   image.onerror=()=>{if(liveKey===key){liveKey="";$("liveage").textContent="Preview temporarily unavailable";}};
+   image.src="api/"+data.id+"/live-preview/"+encodeURIComponent(v.file);
+ }
+ if(liveLoaded===key)$("liveage").textContent="Updated "+duration(Math.max(0,Date.now()/1000-v.updated_at))+" ago";
+ else $("liveage").textContent="Loading snapshot…";
+}
 function renderProgress(data,running){
+ renderLivePreview(data);
  const p=data.progress||{},measured=Number.isFinite(p.done)&&Number.isFinite(p.total)&&p.total>0;
  const overall=$("renderprogress"),stage=$("stageprogress");
  $("taskspinner").hidden=!running;
