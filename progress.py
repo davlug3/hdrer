@@ -67,6 +67,14 @@ def scope(name,start,end,detail=""):
         _ranges.pop()
 
 
+def restart(detail):
+    """Begin a recovery pass; preserve elapsed time but reset the progress scale."""
+    global _highwater,_stage_key
+    _highwater=0.
+    _stage_key=None
+    phase("Retry processing",0,1,detail)
+
+
 def phase(name,start,end,detail=""):
     """Set a top-level phase for sequential worker code."""
     _ranges[:]=[(0.,1.,""),(start,end,name)]
