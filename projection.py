@@ -16,6 +16,10 @@ def solve(images, sizes, mode, level=False):
         raise ValueError("Rotational projection requires at least two views")
     if mode not in ("spherical","cylindrical"):
         raise ValueError("Unknown rotational projection")
+    detail=getattr(cv,"detail",None)
+    required=("computeImageFeatures2","BestOf2NearestMatcher_create","HomographyBasedEstimator","BundleAdjusterRay")
+    if not hasattr(cv,"PyRotationWarper") or any(not hasattr(detail,name) for name in required):
+        raise ValueError("Rotational projection is unavailable in this OpenCV build. Select Planar projection.")
     finder=cv.SIFT_create(nfeatures=4000)
     features=[cv.detail.computeImageFeatures2(finder,im) for im in images]
     # OpenCV's default upper confidence cutoff can suppress very strong matches.
