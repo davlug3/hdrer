@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Conservative same-angle grouping; report, not a render manifest."""
+import argparse
+import itertools
+import json
+from pathlib import Path
+import sys
+
+import cv2 as cv
+import numpy as np
+
+
+def features(path):
+    im = cv.imread(str(path), cv.IMREAD_COLOR)
+    if im is None:
+        raise ValueError("Cannot decode image")
+    h, w = im.shape[:2]
+    s = min(1., 1000 / max(h, w))
+    im = cv.resize(im, (max(1, round(w*s)), max(1, round(h*s))),
+                   interpolation=cv.INTER_AREA)
+    gray = cv.cvtColor(im, cv.COLOR_BGR2GRAY)
+    gray = cv.createCLAHE(clipLimit=2., tileGridSize=(8, 8)).apply(gray)
+    k, d = cv.SIFT_create(nfeatures=2500).detectAndCompute(gray, None)
+    return k, d, gray.shape
+
+
+def matches(a, b):
+    if a is None or b is None or len(a) < 2 or len(b) < 2:
+        return {}
+    pairs = cv.BFMatcher(cv.NORM_L2).knnMatch(a, b, k=2)
+    return {p[0].queryIdx: p[0].trainIdx for p in pairs
+            if len(p) == 2 and p[0].distance < .78*p[1].distance}
+
+
+def compare(a, b):
+    ka, da, (ha, wa) = a
+    kb, db, (hb, wb) = b
+    ab, ba = matches(da, db), matches(db, da)
+    m = [(i, j) for i, j in ab.items() if ba.get(j) == i]
+    result = {"matches": len(m), "relation": "unverified"}
+    if len(m) < 16:
+        return result
+    src = np.float32([ka[i].pt for i, j in m])
+    dst = np.float32([kb[j].pt for i, j in m])
+    H, mask = cv.findHomography(src, dst, cv.RANSAC, 3.)
+    if H is None or mask is None or not np.isfinite(H).all():
+        return result
+    keep = mask.ravel().astype(bool)
+    if keep.sum() < 14 or keep.mean() < .55:
+        return result
+    hull_a = cv.contourArea(cv.convexHull(src[keep])) / (wa*ha)
+    hull_b = cv.contourArea(cv.convexHull(dst[keep])) / (wb*hb)
+    if min(hull_a, hull_b) < .08:
+        return result
+
+    def metrics(H, w, h, tw, th):
+        corners = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+        target = np.float32([[0, 0], [tw, 0], [tw, th], [0, th]])
+        den = corners @ H[2, :2] + H[2, 2]
+        if not (np.all(den > 1e-8) or np.all(den < -1e-8)):
+            raise ValueError("Perspective horizon")
+        poly = cv.perspectiveTransform(corners[None], H)[0]
+        if not np.isfinite(poly).all() or not cv.isContourConvex(poly):
+            raise ValueError("Invalid projected polygon")
+        area = cv.contourArea(poly)
+        if area < 1:
+            raise ValueError("Degenerate polygon")
+        intersection, _ = cv.intersectConvexConvex(poly, target)
+        overlap = min(intersection/area, intersection/(tw*th))
+        center = cv.perspectiveTransform(np.float32([[[w/2, h/2]]]), H)[0,0]
+        displacement = np.linalg.norm((center - [tw/2, th/2]) / [tw, th])
+        return float(overlap), float(displacement), float(area/(tw*th))
+
+    try:
+        f = metrics(H, wa, ha, wb, hb)
+        r = metrics(np.linalg.inv(H), wb, hb, wa, ha)
+    except (ValueError, np.linalg.LinAlgError, cv.error):
+        return result
+    overlap = min(f[0], r[0])
+    center = max(f[1], r[1])
+    result.update(inliers=int(keep.sum()), inlier_ratio=float(keep.mean()),
+                  overlap=overlap, center_shift=center,
+                  coverage=float(min(hull_a,hull_b)))
+    # Provisional conservative thresholds, not calibrated on handheld datasets.
+    if overlap >= .78 and center <= .13 and all(.75 <= x[2] <= 1.33 for x in (f,r)):
+        result["relation"] = "same-angle-candidate"
+    elif overlap >= .15:
+        result["relation"] = "panorama-overlap"
+    return result
+
+
+def cluster(n, pairs):
+    # Complete-link grouping prevents A~B~C from implying A~C.
+    groups = [{i} for i in range(n)]
+    candidates = sorted((p for p in pairs if p["relation"] == "same-angle-candidate"),
+                        key=lambda p: (-p["overlap"], p["center_shift"], p["a"], p["b"]))
+    edges = {tuple(sorted((p["a"], p["b"]))) for p in candidates}
+    for p in candidates:
+        a = next(g for g in groups if p["a"] in g)
+        b = next(g for g in groups if p["b"] in g)
+        if a is b:
+            continue
+        if all(tuple(sorted((i,j))) in edges for i in a for j in b):
+            groups.remove(a)
+            groups.remove(b)
+            groups.append(a | b)
+    return sorted([sorted(g) for g in groups])
+
+
+def analyze(folder):
+    paths = sorted(p for p in Path(folder).iterdir()
+                   if p.is_file() and p.suffix.lower() in {".jpg",".jpeg",".png"})
+    if not paths:
+        raise ValueError("No JPEG or PNG inputs found")
+    images, feats, errors = [], [], []
+    for path in paths:
+        try:
+            feats.append(features(path))
+            images.append(str(path.resolve()))
+        except (ValueError, cv.error) as exc:
+            errors.append({"path":str(path), "reason":str(exc)})
+    pairs = []
+    for i, j in itertools.combinations(range(len(images)), 2):
+        pairs.append({"a":i, "b":j, **compare(feats[i], feats[j])})
+    groups = cluster(len(images), pairs)
+    membership = {i: k for k,g in enumerate(groups) for i in g}
+    ambiguous = [p for p in pairs if p["relation"] == "same-angle-candidate"
+                 and membership[p["a"]] != membership[p["b"]]]
+    return {"status":"candidate-analysis-only",
+            "images":images, "groups":groups, "pairs":pairs, "ambiguous":ambiguous,
+            "rejected":errors, "warnings":["Provisional thresholds; inspect groups.",
+            "EXIF, exposure inference, duplicate detection and rendering not implemented."]}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("folder")
+    p.add_argument("-o", "--output", required=True)
+    a = p.parse_args()
+    cv.setNumThreads(2)
+    try:
+        report = analyze(a.folder)
+        with Path(a.output).open("x") as f:
+            json.dump(report, f, indent=2, allow_nan=False)
+        print(f"{len(report['images'])} images; {len(report['groups'])} candidate groups")
+        return 0
+    except (ValueError, OSError, cv.error) as exc:
+        print(f"hdrer analyze: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
