@@ -10,7 +10,7 @@ import cv2 as cv
 import numpy as np
 
 from metadata import inventory, group_exposure
-from registration import rootsift
+from registration import rootsift, phase_estimate
 
 
 def features(path):
@@ -24,7 +24,9 @@ def features(path):
     gray = cv.cvtColor(im, cv.COLOR_BGR2GRAY)
     gray = cv.createCLAHE(clipLimit=2., tileGridSize=(8, 8)).apply(gray)
     k, d = cv.SIFT_create(nfeatures=3500,contrastThreshold=.025).detectAndCompute(gray, None)
-    return k, rootsift(d), gray.shape
+    factor=min(1.,480/max(gray.shape))
+    low=cv.resize(gray,(max(1,round(gray.shape[1]*factor)),max(1,round(gray.shape[0]*factor))),interpolation=cv.INTER_AREA) if factor<1 else gray
+    return k, rootsift(d), gray.shape, low
 
 
 def matches(a, b):
@@ -36,8 +38,8 @@ def matches(a, b):
 
 
 def compare(a, b):
-    ka, da, (ha, wa) = a
-    kb, db, (hb, wb) = b
+    ka, da, (ha, wa) = a[:3]
+    kb, db, (hb, wb) = b[:3]
     ab, ba = matches(da, db), matches(db, da)
     m = [(i, j) for i, j in ab.items() if ba.get(j) == i]
     result = {"matches": len(m), "relation": "unverified"}
@@ -92,6 +94,27 @@ def compare(a, b):
     return result
 
 
+def compare_with_fallback(a,b,allow_phase=True):
+    result=compare(a,b)
+    if result["relation"]!="unverified" or not allow_phase:
+        return result
+    if len(a)<4 or len(b)<4 or a[3].shape!=b[3].shape:
+        return result
+    try:
+        H,info=phase_estimate(a[3],b[3])
+        h,w=b[3].shape
+        dx,dy=abs(H[0,2]),abs(H[1,2])
+        overlap=max(0.,1-dx/w)*max(0.,1-dy/h)
+        center=float(np.hypot(dx/w,dy/h))
+        if overlap>=.78 and center<=.13:
+            result.update(relation="same-angle-candidate",overlap=float(overlap),
+                          center_shift=center,method="verified-phase-correlation",
+                          spatial_correlation=info["spatial_correlation"])
+    except (ValueError,cv.error,np.linalg.LinAlgError):
+        pass
+    return result
+
+
 def cluster(n, pairs):
     # Complete-link grouping prevents A~B~C from implying A~C.
     groups = [{i} for i in range(n)]
@@ -133,7 +156,7 @@ def analyze(folder):
             errors.append({"path": path, "reason": str(exc)})
     pairs = []
     for i, j in itertools.combinations(range(len(images)), 2):
-        pairs.append({"a":i, "b":j, **compare(feats[i], feats[j])})
+        pairs.append({"a":i, "b":j, **compare_with_fallback(feats[i], feats[j], allow_phase=len(images)<=24)})
     groups = cluster(len(images), pairs)
     membership = {i: k for k,g in enumerate(groups) for i in g}
     ambiguous = [p for p in pairs if p["relation"] == "same-angle-candidate"
