@@ -1,5 +1,5 @@
 """Photo workflow selection; never silently label SDR as reconstructed HDR."""
-WORKFLOWS=("auto","photo_stitch","hdr_merge","hdr_stitch","denoise")
+WORKFLOWS=("auto","photo_stitch","hdr_merge","hdr_stitch","stack_merge","denoise")
 
 
 def infer(report, groups=None):
@@ -24,9 +24,9 @@ def infer(report, groups=None):
     if repeated:
         levels=[[report["metadata"][i]["exposure"].get("log2_relative_signal_proxy") for i in g] for g in repeated]
         if all(all(x is not None for x in row) and max(row)-min(row)<=.35 for row in levels):
-            return {"workflow":"denoise","reason":"Repeated similar-exposure frames within angles; clean each stack before stitching"}
+            return {"workflow":"stack_merge","reason":"Repeated similar-exposure frames within angles; merge each stack before stitching"}
     if uncertain:
-        return {"workflow":None,"reason":"Similar views lack clear exposure variation; choose Noise Reduction, Photo Stitching or HDR Merge"}
+        return {"workflow":None,"reason":"Similar views lack clear exposure variation; choose Stack Merge, Photo Stitching or HDR Merge"}
     return {"workflow":"photo_stitch" if len(groups)>1 else None,
             "reason":"Separate overlapping views with no bracket groups" if len(groups)>1 else "At least two photos are needed"}
 
@@ -36,7 +36,7 @@ def choose(requested, input_type, report, groups=None):
         raise ValueError("Invalid workflow")
     if input_type=="raw":
         if requested=="photo_stitch":
-            raise ValueError("Ordinary Photo Stitching currently supports JPEG/PNG; RAW Noise Reduction can combine repeated RAW angles")
+            raise ValueError("Ordinary Photo Stitching currently supports JPEG/PNG; RAW Stack Merge can combine repeated RAW angles")
         return "raw_auto" if requested=="auto" else requested
     groups=report["groups"] if groups is None else groups
     if requested=="auto":
@@ -47,9 +47,9 @@ def choose(requested, input_type, report, groups=None):
     if requested=="photo_stitch":
         if len(report["images"])<2:
             raise ValueError("Photo stitching requires at least two overlapping photos")
-    elif requested=="denoise":
+    elif requested in ("denoise","stack_merge"):
         if not any(len(g)>1 for g in groups):
-            raise ValueError("Noise Reduction needs at least one repeated viewing angle")
+            raise ValueError("Stack Merge needs at least one repeated viewing angle")
     elif requested=="hdr_merge":
         if len(groups)!=1 or len(groups[0])<2:
             raise ValueError("This workflow requires one reviewed angle with at least two photos")
