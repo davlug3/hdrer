@@ -4,6 +4,8 @@ RGBE has shared-exponent quantization, not lossless float storage. Standard
 -Y +X orientation; reject unsupported formats instead of guessing.
 """
 import os
+import errno
+import shutil
 from pathlib import Path
 import tempfile
 import numpy as np
@@ -53,10 +55,37 @@ def write(path,image):
                 else:
                     f.write(row.tobytes())
             f.flush()
-        # Atomic publication; do not overwrite another existing output.
-        os.link(tmp,path)
+        _publish(tmp,path)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def _publish(tmp,path):
+    """Publish without replacing an existing file, even without hard links."""
+    link=getattr(os,"link",None)
+    if link is not None:
+        try:
+            link(tmp,path)
+            return
+        except FileExistsError:
+            raise ValueError("Output already exists") from None
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSYS,errno.EOPNOTSUPP,errno.EPERM,errno.EXDEV,errno.EACCES):
+                raise
+    # Android Python may omit os.link. Exclusive creation protects existing
+    # outputs. Copy the finished temporary file in bounded chunks; an abrupt
+    # process kill can leave a partial new file but never replace an old one.
+    try:
+        dest=Path(path).open("xb")
+    except FileExistsError:
+        raise ValueError("Output already exists") from None
+    try:
+        with dest,Path(tmp).open("rb") as source:
+            shutil.copyfileobj(source,dest,length=1024*1024)
+            dest.flush()
+    except BaseException:
+        Path(path).unlink(missing_ok=True)
+        raise
 
 
 def _exact(f,n):
