@@ -72,7 +72,8 @@ def validate_settings(data):
         raise ValueError("Output limit must be 0 (automatic) or 1–200 MP")
     return {"mode":mode,"workflow":workflow,"stack_purpose":purpose,"projection":projection,"quality":quality,"mp":mp,
             "crop":data.get("crop",True) is not False,
-            "partial":data.get("partial") is True}
+            "partial":data.get("partial") is True,
+            "fit_output":data.get("fit_output") is True}
 
 
 def prompt_browser(url):
@@ -148,6 +149,10 @@ def serve(root,port):
         env["HDRER_LIVE_PREVIEW_DIR"]=str(previews)
         env["HDRER_PROGRESS_FILE"]=str(progress_file)
         env["PYTHONUNBUFFERED"]="1"
+        # Fit is an explicit output-stage choice, never an implicit fallback.
+        env.pop("HDRER_FIT_OUTPUT",None)
+        if task=="render" and s["settings"].get("fit_output") and s["settings"]["mode"]=="jpeg" and s["settings"]["projection"]=="planar" and s.get("resolved_workflow")=="hdr_stitch":
+            env["HDRER_FIT_OUTPUT"]="1"
         with (path/"task.log").open("wb") as log:
             proc=subprocess.Popen([sys.executable,*map(str,cmd)],stdout=log,
                                   stderr=subprocess.STDOUT,start_new_session=True,env=env)
