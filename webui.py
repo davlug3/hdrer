@@ -140,7 +140,12 @@ def serve(root,port):
         progress_file=path/"task-progress.json"
         progress_file.unlink(missing_ok=True)
         progress_file.with_suffix(".tmp").unlink(missing_ok=True)
+        previews=path/"live-preview"
+        previews.mkdir(exist_ok=True)
+        for file in previews.iterdir():
+            if file.is_file():file.unlink()
         env=worker_environment()
+        env["HDRER_LIVE_PREVIEW_DIR"]=str(previews)
         env["HDRER_PROGRESS_FILE"]=str(progress_file)
         env["PYTHONUNBUFFERED"]="1"
         with (path/"task.log").open("wb") as log:
@@ -187,10 +192,16 @@ def serve(root,port):
         if not task_active and s.get("exit_code")==0 and s["status"] in ("review","result"):
             telemetry["overall"]=100
         telemetry["cancel_requested"]=bool(jobs.get(path.name,{}).get("cancelled"))
+        try:
+            visual=read_json(path/"live-preview/current.json")
+            if not re.fullmatch(r"live-[0-9a-f]{16}\.jpg",visual.get("file","")):
+                visual=None
+        except (OSError,ValueError,TypeError):
+            visual=None
         worker=jobs.get(path.name)
         usage=resource_monitor.sample(path,worker["proc"].pid if worker else None)
         return {**s,"id":path.name,"count":len(list((path/"input").iterdir())),
-                "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage}
+                "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage,"live_preview":visual}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -247,6 +258,8 @@ def serve(root,port):
                     if len(parts)==2:return self.send(200,describe(p))
                     if len(parts)==4 and parts[2]=="thumb" and re.fullmatch(r"[0-9]+",parts[3]):
                         file=p/"thumbs"/(parts[3]+".jpg");attachment=False
+                    elif len(parts)==4 and parts[2]=="live-preview" and re.fullmatch(r"live-[0-9a-f]{16}\.jpg",parts[3]):
+                        file=p/"live-preview"/parts[3];attachment=False
                     elif len(parts)==4 and parts[2] in ("file","download"):
                         info=describe(p)
                         if parts[3] not in info["artifacts"]:raise ValueError("Unknown result file")
