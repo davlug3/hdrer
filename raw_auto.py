@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -62,6 +63,7 @@ def merge_linear(aligned,times,ref,ghost_stops=.75,store=None):
     ordered=sorted(aligned,key=lambda x:x[0]!=ref)
     for y in range(0,h,rows):
         sl=slice(y,min(h,y+rows))
+        progress.update('Reconstruct linear radiance',y,h,'Image rows')
         shape=out[sl].shape
         num=np.zeros(shape,np.float32)
         den=np.zeros(shape,np.float32)
@@ -121,7 +123,9 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
             paths=[]
             # Store originals as disk-backed uint16 arrays; grouping uses native-size
             # geometry via reduced proxies produced inside analyze.
+            progress.phase('Develop RAW images',0,.12)
             for i,r in enumerate(records):
+                progress.update('Decode RAW frame',i,len(records),f'Frame {i+1} of {len(records)}')
                 print(f"Decode RAW {i+1}/{len(records)}",file=sys.stderr)
                 im=decode(r["path"],decoder,root)
                 if frame_store.memory_budget()<im.nbytes:print("Large RAW frame decoded; subsequent processing uses disk-backed buffers",file=sys.stderr)
@@ -132,6 +136,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 if not cv.imwrite(str(proxies/f"{i:08}.png"),p):
                     raise ValueError("Cannot write grouping proxy")
                 del im,p
+            progress.phase('Group viewing angles',.12,.20)
             analysis=analyze.analyze(proxies)
             if not analysis["groups"]:
                 raise ValueError("No RAW angle groups")
@@ -149,15 +154,20 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
             report["workflow"]=workflow or "raw_auto"
             files=[]; features=[]; camera_proxies=[]
             for k,g in enumerate(groups):
+                progress.phase(f'Angle {k+1} of {len(groups)}',.20+.52*k/len(groups),.20+.52*(k+1)/len(groups),f'{len(g)} RAW frames')
+                progress.segment('Load source frames',0,.15)
                 scratch=tempfile.TemporaryDirectory(prefix="angle-",dir=root)
                 store=frame_store.Store(scratch.name)
                 ims=store.load([proxies/f"{i:08}.png" for i in g],hdrer.read_image)
+                progress.segment('Match features and choose reference',.15,.35)
                 ref_idx,transforms,failures=registration.plan(ims)
                 ref=g[ref_idx]
                 h,w=ims[ref_idx].shape[:2]
                 aligned=[]; rejected=[{"index":g[row["index"]],"reason":row["reason"]} for row in failures]
                 registration_info=[]
-                for local_idx,(H,details) in sorted(transforms.items()):
+                progress.segment('Align RAW exposure frames',.35,.80)
+                for idx,(local_idx,(H,details)) in enumerate(sorted(transforms.items())):
+                    progress.step(f'Frame {idx+1} of {len(transforms)}',idx/len(transforms),(idx+1)/len(transforms))
                     i,im=g[local_idx],ims[local_idx]
                     linear=np.load(paths[i],mmap_mode="r")
                     try:
@@ -178,7 +188,9 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                         rejected.append({"index":i,"reason":str(exc)})
                 if rejected and not allow_partial:
                     raise ValueError("RAW registration rejected a frame")
+                progress.segment('Merge linear RAW radiance',.80,.96)
                 merged,valid,info=merge_linear(aligned,times,ref,store=store)
+                progress.segment('Save merged angle',.96,1)
                 file=root/f"view-{k}.npz"
                 frame_store.require_disk(root,merged.nbytes+valid.nbytes)
                 np.savez(file,hdr=merged,mask=valid);files.append(file)
@@ -189,17 +201,22 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 report["groups"].append({"sources":g,"reference":ref,"rejected":rejected,"registration":registration_info,"resources":store.report(),**info})
                 del ims,aligned,merged,valid
                 scratch.cleanup()
+            progress.phase('Solve panorama geometry',.72,.80,mode)
             if mode=="planar" or len(files)==1:
                 transforms,loops=auto.geometry(features)
                 if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
                     raise ValueError("Inconsistent planar geometry")
                 report["geometry"]={"mode":"planar","loops":loops}
+                progress.phase('Blend panorama',.80,.94)
                 hdr,mask=tiles.compose(files,features,transforms,max_mp,root,tile=frame_store.tile_size())
             else:
                 solution=projection.solve(camera_proxies,[f[3] for f in features],mode)
+                progress.phase('Project and blend panorama',.80,.94)
                 hdr,mask=projection.compose(files,solution,max_mp,root,seam_mode="graphcut",tile_size=frame_store.tile_size())
                 report["geometry"]=solution[-1]
+            progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
             hdrer.output(output,hdr,True)
+            progress.phase('Generate preview and report',.98,.99)
             if preview and not cv.imwrite(str(preview),auto.tone_map(hdr,mask,frame_store.Store(root/'preview'))):
                 raise ValueError("Cannot write RAW preview")
             report.update(status="completed",dimensions=[hdr.shape[1],hdr.shape[0]],
