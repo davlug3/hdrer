@@ -118,7 +118,7 @@ sh start.sh
 sh start.sh --port 8766
 ```
 
-Open the complete private localhost URL printed by the server. Keep Termux running during rendering. Native Android installation is still awaiting device verification; desktop CI checks script logic, not Android package availability.
+Open the complete private localhost URL printed by the server. Keep Termux running during rendering. The setup and launcher set the Termux library search path for their own process tree, and Studio explicitly passes it to processing workers. Restart any previously running server after upgrading. For manual troubleshooting, use `LD_LIBRARY_PATH="$PREFIX/lib" python webui.py`. Native Android installation is still awaiting device verification; desktop CI checks script logic, not Android package availability.
 
 ## Commands (initial baseline)
 
