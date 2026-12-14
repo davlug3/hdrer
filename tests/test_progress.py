@@ -35,6 +35,17 @@ class ProgressTests(unittest.TestCase):
                 self.assertFalse(target.with_suffix(".tmp").exists())
         importlib.reload(progress)
 
+    def test_recovery_restarts_percentage(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"HDRER_PROGRESS_FILE":str(Path(tmp)/"progress.json")}):
+            importlib.reload(progress)
+            progress.phase("Initial projection",.72,.8)
+            progress.update("Solve",9,10)
+            progress.restart("Planar recovery")
+            progress.phase("Analyze",0,.12)
+            progress.update("Extract",1,2)
+            self.assertEqual(json.loads((Path(tmp)/"progress.json").read_text())["overall"],6)
+        importlib.reload(progress)
+
     def test_verbose_cli_without_destination(self):
         with patch.dict(os.environ,{"HDRER_VERBOSE":"1"},clear=True):
             importlib.reload(progress)
