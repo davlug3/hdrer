@@ -12,7 +12,22 @@ import cv2 as cv
 import numpy as np
 
 
+class GeometryError(ValueError):
+    """Rotational camera estimation rejected; a different projection may help."""
+
+
 def solve(images, sizes, mode, level=False):
+    try:
+        return _solve(images,sizes,mode,level)
+    except cv.error as exc:
+        if getattr(exc,"code",None)==-4:
+            raise
+        raise GeometryError(f"Rotational geometry: OpenCV camera solver failed: {exc}") from exc
+    except (ValueError,np.linalg.LinAlgError) as exc:
+        raise GeometryError(f"Rotational geometry: {exc}") from exc
+
+
+def _solve(images, sizes, mode, level=False):
     if len(images)<2 or len(images)!=len(sizes):
         raise ValueError("Rotational projection requires at least two views")
     if mode not in ("spherical","cylindrical"):
@@ -22,12 +37,16 @@ def solve(images, sizes, mode, level=False):
     if not hasattr(cv,"PyRotationWarper") or any(not hasattr(detail,name) for name in required):
         raise ValueError("Rotational projection is unavailable in this OpenCV build. Select Planar projection.")
     finder=cv.SIFT_create(nfeatures=4000)
-    features=[cv.detail.computeImageFeatures2(finder,im) for im in images]
+    features=[]
+    for i,im in enumerate(images):
+        progress.update("Extract rotational camera features",i,len(images),f"View {i+1} of {len(images)}")
+        features.append(cv.detail.computeImageFeatures2(finder,im))
     # OpenCV's default upper confidence cutoff can suppress very strong matches.
     try:
         matcher=cv.detail.BestOf2NearestMatcher_create(False,.3,6,6,10.)
     except (TypeError,cv.error):
         matcher=cv.detail.BestOf2NearestMatcher_create(False,.3)
+    progress.update('Match overlapping camera views',detail=f'{len(images)} views')
     pairs=matcher.apply2(features)
     matcher.collectGarbage()
     edges=[(m.src_img_idx,m.dst_img_idx) for m in pairs
@@ -40,6 +59,7 @@ def solve(images, sizes, mode, level=False):
         seen=expanded
     if len(seen)!=len(images):
         raise ValueError("Disconnected rotational camera graph")
+    progress.update('Initialize camera orientations',detail=f'{len(edges)//2} verified overlap edges')
     ok,cameras=cv.detail.HomographyBasedEstimator().apply(features,pairs,None)
     if not ok:
         raise ValueError("Camera initialization failed")
@@ -50,6 +70,7 @@ def solve(images, sizes, mode, level=False):
     refinement=np.zeros((3,3),np.uint8)
     refinement[0,0]=1
     adjust.setRefinementMask(refinement)
+    progress.update('Optimize camera focal lengths and orientations',detail='Global bundle adjustment')
     ok,cameras=adjust.apply(features,pairs,cameras)
     if not ok:
         raise ValueError("Global camera bundle adjustment failed")
@@ -58,12 +79,15 @@ def solve(images, sizes, mode, level=False):
         rotations=cv.detail.waveCorrect(rotations,cv.detail.WAVE_CORRECT_HORIZ)
     intrinsics=[]
     focals=[]
-    for camera,im,(w,h),R in zip(cameras,images,sizes,rotations):
+    for i,(camera,im,(w,h),R) in enumerate(zip(cameras,images,sizes,rotations)):
         K=camera.K().astype(np.float32)
         K[0,:]*=w/im.shape[1]
         K[1,:]*=h/im.shape[0]
         if not np.isfinite(K).all() or not np.isfinite(R).all() or not .15*w<K[0,0]<20*w:
-            raise ValueError("Implausible camera focal length or rotation")
+            raise ValueError(f"Implausible camera focal length or rotation in view {i+1}: "
+                             f"focal={K[0,0]:.3g}px, width={w}px, "
+                             f"finite_rotation={bool(np.isfinite(R).all())}; expected focal between "
+                             f"{.15*w:.0f} and {20*w:.0f}px")
         intrinsics.append(K)
         focals.append(float(K[0,0]))
     scale=float(np.median(focals))
