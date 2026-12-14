@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -165,6 +166,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
         raise ValueError("Master must use .hdr or .exr")
     if preview and Path(preview).suffix.lower() not in (".png",".tif",".tiff"):
         raise ValueError("Preview requires 16-bit PNG or TIFF")
+    progress.phase('Inspect source photos',0,.12)
     report=analyze.analyze(folder)
     if review_path:
         import review
@@ -196,6 +198,8 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
             crf=None
             files=[]
             for group in ordered:
+                angle=len(files);n=len(ordered)
+                progress.phase(f'Angle {angle+1} of {n}',.12+.60*angle/n,.12+.60*(angle+1)/n,f'{len(group)} exposure frames')
                 cached=checkpoint.load(cache,len(files),group)
                 if cached is not None:
                     merged,mask,reference,cached_crf,entry=cached
@@ -204,23 +208,29 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     crf=cached_crf
                     entry["checkpoint_reused"]=True
                     report["checkpoint"]["reused_angles"]+=1
+                    progress.update('Reuse completed checkpoint',1,1)
                     print(f"Reuse angle {len(files)+1}/{len(ordered)}",file=sys.stderr)
                     report["render_groups"].append(entry)
                 else:
                     print(f"Registering angle {len(files)+1}/{len(ordered)}",file=sys.stderr)
                     scratch=tempfile.TemporaryDirectory(prefix="angle-",dir=tmp)
                     store=frame_store.Store(scratch.name)
+                    progress.segment('Load source frames',0,.15,f'Working RAM target {store.budget//frame_store.MiB} MiB')
                     ims=store.load([report["images"][i] for i in group],hdrer.read_image)
                     times=all_times[group]
+                    progress.segment('Choose reference and match features',.15,.35)
                     ref,transforms,rejected=registration.plan(ims)
                     aligned=[]
-                    for i,(H,info) in sorted(transforms.items()):
+                    progress.segment('Align exposure frames',.35,.75)
+                    for k,(i,(H,info)) in enumerate(sorted(transforms.items())):
+                        progress.step(f'Frame {k+1} of {len(transforms)}',k/len(transforms),(k+1)/len(transforms),f'Source {group[i]+1}')
                         try:
                             if i==ref:
                                 warped,valid=ims[i],store.mask(ims[ref].shape[:2])
                             else:
                                 warped,valid=store.warp(ims[i],ims[ref],H)
                                 if local_refine:
+                                    progress.update('Refine local geometry',detail='Mesh and optical-flow verification')
                                     warped,valid,details=store.refine(warped,ims[ref],valid)
                                     info={**info,**details}
                             aligned.append((i,warped,valid,{**info,"valid_fraction":float(valid.mean())}))
@@ -232,6 +242,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     report["render_groups"].append(entry)
                     if rejected and not allow_partial:
                         raise ValueError("Bracket registration rejected source(s); inspect report or explicitly allow partial")
+                    progress.segment('Calibrate camera response',.75,.80)
                     if crf is None:
                         distinct={}
                         for item in aligned:
@@ -239,6 +250,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                         if len(distinct)<2:
                             raise ValueError("No usable first bracket for shared response calibration")
                         crf=radiance.calibrate(list(distinct.values()),times)
+                    progress.segment('Merge scene-linear HDR',.80,.96)
                     merged,mask,quality=radiance.merge(aligned,times,crf,ref,store=store)
                     entry['resources']=store.report()
                     entry.update(quality)
@@ -247,6 +259,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     if profile is not None:
                         merged,mask,reference,entry["lens"]=lens.correct(merged,mask,reference,profile)
                     checkpoint.save(cache,len(files),group,entry,merged,mask,reference,crf)
+                progress.segment('Save angle and extract panorama features',.96,1)
                 features.append(hdrer.proxy(reference) if len(ordered)>1 else
                                 (None,None,None,(reference.shape[1],reference.shape[0])))
                 if projection_mode!="planar":
@@ -259,11 +272,13 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 del merged,mask,reference,cached
                 if 'scratch' in locals():
                     scratch.cleanup();del scratch
+            progress.phase('Solve panorama geometry',.72,.80,projection_mode)
             if projection_mode=="planar" or len(features)==1:
                 transforms,loops=geometry(features)
                 report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
                 if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
                     raise ValueError("Inconsistent panorama loop geometry; global optimization required")
+                progress.phase('Blend panorama',.80,.94)
                 if seam_mode=="graphcut":
                     try:
                         files,report["seams"]=seams.optimize(files,features,transforms,tmp)
@@ -277,13 +292,16 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
             else:
                 solution=project.solve(camera_proxies,[f[3] for f in features],projection_mode,level)
                 report["geometry"]=solution[-1]
+                progress.phase('Project and blend panorama',.80,.94)
                 hdr,mask=project.compose(files,solution,max_mp,tmp,seam_mode=seam_mode,tile_size=tile_size,blend_mode=blend_mode,bands=bands)
                 if 'seams' in solution[-1]:
                     report['seams']=solution[-1]['seams']
                 report["rendering"]={"mode":"disk-backed-rotational-"+blend_mode,"tile_size":tile_size,"bands":bands if blend_mode=="multiband" else None}
             report["coverage_fraction"]=float(mask.mean())
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
+            progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
             hdrer.output(output,hdr,True)
+            progress.phase('Generate preview and report',.98,.99)
             if preview:
                 if not cv.imwrite(str(preview),tone_map(hdr,mask,frame_store.Store(Path(tmp)/'preview'))):
                     raise ValueError("Preview encoding failed")
