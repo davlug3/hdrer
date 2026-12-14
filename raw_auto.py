@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -169,6 +170,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 for idx,(local_idx,(H,details)) in enumerate(sorted(transforms.items())):
                     progress.step(f'Frame {idx+1} of {len(transforms)}',idx/len(transforms),(idx+1)/len(transforms))
                     i,im=g[local_idx],ims[local_idx]
+                    live_preview.publish(im,f'Angle {k+1}/{len(groups)} · RAW source {idx+1}',reference=ims[ref_idx],detail='Reference (left) · developed RAW (right)')
                     linear=np.load(paths[i],mmap_mode="r")
                     try:
                         if i==ref:
@@ -183,6 +185,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                             except (ValueError,cv.error,MemoryError) as exc:
                                 details={**details,"local_refinement":"global-fallback","local_reason":str(exc)}
                             aligned.append((i,warped,valid))
+                        live_preview.publish(aligned[-1][1],f'Angle {k+1}/{len(groups)} · aligned RAW {idx+1}',reference=ims[ref_idx],mask=aligned[-1][2],linear=True,detail='Reference (left) · registered linear RAW (right)')
                         registration_info.append({"source":i,**details,"valid_fraction":float(aligned[-1][2].mean())})
                     except (ValueError,cv.error) as exc:
                         rejected.append({"index":i,"reason":str(exc)})
@@ -190,6 +193,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                     raise ValueError("RAW registration rejected a frame")
                 progress.segment('Merge linear RAW radiance',.80,.96)
                 merged,valid,info=merge_linear(aligned,times,ref,store=store)
+                live_preview.publish(merged,f'Angle {k+1}/{len(groups)} · merged RAW HDR','Tone-mapped radiance',mask=valid,linear=True,force=True)
                 progress.segment('Save merged angle',.96,1)
                 file=root/f"view-{k}.npz"
                 frame_store.require_disk(root,merged.nbytes+valid.nbytes)
@@ -214,6 +218,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 progress.phase('Project and blend panorama',.80,.94)
                 hdr,mask=projection.compose(files,solution,max_mp,root,seam_mode="graphcut",tile_size=frame_store.tile_size())
                 report["geometry"]=solution[-1]
+            live_preview.publish(hdr,'Panorama · reconstructed RAW HDR',mask=mask,linear=True,force=True)
             progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
             hdrer.output(output,hdr,True)
             progress.phase('Generate preview and report',.98,.99)
