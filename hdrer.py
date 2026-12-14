@@ -197,6 +197,9 @@ def main():
     a.add_argument("--max-mp", type=float, default=48)
     a.add_argument("--tile", type=int, default=512)
     a.add_argument("--allow-estimated", action="store_true")
+    a.add_argument("--report")
+    a.add_argument("--preview")
+    a.add_argument("--allow-partial", action="store_true")
     args = p.parse_args()
     if args.threads < 1:
         p.error("--threads must be positive")
@@ -220,7 +223,14 @@ def main():
             import automatic
             if not math.isfinite(args.max_mp) or args.max_mp <= 0 or not 64 <= args.tile <= 2048:
                 raise ValueError("Invalid resource limits")
-            automatic.render(args.folder, args.output, args.max_mp, args.tile, args.allow_estimated)
+            if args.allow_estimated:
+                if args.preview or args.report or args.allow_partial:
+                    raise ValueError("Estimated mode writes its own report; preview and partial flags belong to strict mode")
+                automatic.render(args.folder, args.output, args.max_mp, args.tile, True)
+            else:
+                import auto
+                report = args.report or str(args.output) + ".json"
+                auto.run(args.folder, args.output, report, args.max_mp, args.preview, args.allow_partial)
         else:
             if not math.isfinite(args.max_mp) or args.max_mp <= 0:
                 raise ValueError("--max-mp must be positive and finite")
