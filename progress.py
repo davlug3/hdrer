@@ -40,6 +40,8 @@ def update(stage,done=None,total=None,detail="",fraction=None):
            "elapsed_seconds":round(now-_started,1),"stage_elapsed_seconds":round(elapsed,1),
            "stage_eta_seconds":round(eta,1) if eta is not None else None,
            "updated_at":time.time(),"history":list(_history)}
+    import performance
+    event["performance"]=performance.snapshot()
     if path:
         target=Path(path)
         tmp=target.with_suffix(".tmp")
