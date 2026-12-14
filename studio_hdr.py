@@ -40,7 +40,7 @@ def run(argv):
         report_path.rename(first)
         print(f"Automatic projection: spherical rejected ({reason}). "
               "Retrying planar geometry; completed angle checkpoints will be reused when valid.",flush=True)
-        progress.phase("Recover panorama geometry",.72,.80,"Spherical rejected; trying planar")
+        progress.restart("Spherical geometry rejected; retrying planar using completed angle checkpoints")
         retry=list(argv)
         index=retry.index("--projection")
         retry[index+1]="planar"
