@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -62,6 +63,7 @@ def crop_bounds(mask, crop):
 
 
 def compose_views(files,features,proxies,max_mp,mode,quality,root,report):
+    progress.phase('Solve panorama geometry',.72,.80,mode)
     print("Solve overlapping views and blend",flush=True)
     tile=frame_store.tile_size()
     if mode=="planar" or len(files)==1:
@@ -69,6 +71,7 @@ def compose_views(files,features,proxies,max_mp,mode,quality,root,report):
         if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
             raise ValueError("Inconsistent flat geometry; try cylindrical or spherical projection")
         report["geometry"]={"mode":"planar","loop_disagreement":loops}
+        progress.phase('Blend panorama',.80,.94)
         if quality=="best":
             try:files,report["seams"]=seams.optimize(files,features,transforms,root)
             except (ValueError,cv.error,MemoryError) as exc:report["warnings"].append("Seam fallback: "+str(exc))
@@ -77,6 +80,7 @@ def compose_views(files,features,proxies,max_mp,mode,quality,root,report):
             im,mask=tiles.compose(files,features,transforms,max_mp,root,tile=tile)
     else:
         solution=projection.solve(proxies,[f[3] for f in features],mode,False)
+        progress.phase('Project and blend panorama',.80,.94)
         im,mask=projection.compose(files,solution,max_mp,root,
             seam_mode="graphcut" if quality=="best" else "feather",
             blend_mode="multiband" if quality=="best" else "feather",tile_size=tile)
@@ -92,13 +96,16 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
         raise ValueError("SDR stitch master and preview must be PNG")
     report={"status":"rendering","workflow":"photo_stitch","radiance_model":"display-referred SDR, assumed sRGB","warnings":[]}
     try:
+        progress.phase('Inspect source photos',0,.20)
         inventory=analyze.analyze(folder)
         report.update(source_images=inventory["images"],duplicates=inventory["duplicates"],rejected=inventory["rejected"])
         if len(inventory["images"])<2 or (inventory["rejected"] and not partial):
             raise ValueError("Need at least two readable photos; inspect rejected files")
         with tempfile.TemporaryDirectory(prefix="hdrer-sdr-",dir=paths[0].parent) as tmp:
             root=Path(tmp);files=[];features=[];proxies=[]
+            progress.phase('Prepare source views',.20,.72)
             for i,path in enumerate(inventory["images"]):
+                progress.update('Decode and prepare image',i,len(inventory['images']),f'View {i+1}')
                 print(f"Prepare view {i+1}/{len(inventory['images'])}",flush=True)
                 im=hdrer.read_image(path)
                 h,w=im.shape[:2]
@@ -111,12 +118,16 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 np.savez(dst,hdr=linearize(im),mask=np.ones((h,w),bool))
                 files.append(dst)
             im,mask=compose_views(files,features,proxies,max_mp,mode,quality,root,report)
+            progress.phase('Crop and encode SDR result',.94,.98)
             x0,y0,x1,y1=crop_bounds(mask,crop)
             output16=frame_store.Store(root/"output").array((y1-y0,x1-x0,3),np.uint16)
             for y in range(y0,y1,128):
+                progress.update('Encode 16-bit image',y-y0,y1-y0,'Image rows')
                 end=min(y+128,y1)
                 output16[y-y0:end-y0]=encode(im[y:end,x0:x1])
+            progress.update('Write PNG master')
             if not cv.imwrite(str(paths[0]),output16):raise ValueError("Cannot encode SDR master")
+            progress.phase('Generate preview and report',.98,.99)
             h,w=output16.shape[:2]
             scale=min(1.,1600/max(h,w))
             small=cv.resize(output16,(max(1,round(w*scale)),max(1,round(h*scale))),interpolation=cv.INTER_AREA) if scale<1 else output16
