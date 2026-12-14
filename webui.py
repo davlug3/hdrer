@@ -2,6 +2,7 @@
 """Private localhost HDRer studio. One processing task at a time."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie, CookieError
 import json
 import mimetypes
 import os
@@ -74,7 +75,9 @@ def validate_settings(data):
 
 def serve(root,port):
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True)
-    prefix="/"+secrets.token_urlsafe(24)+"/"
+    session_token=secrets.token_urlsafe(32)
+    cookie_name=f"hdrer_session_{port}"
+    origin=f"http://127.0.0.1:{port}"
     lock=threading.RLock()
     jobs={}
 
@@ -169,12 +172,23 @@ def serve(root,port):
         def log_message(self,*args):pass
         def route(self):
             if self.headers.get("Host")!=f"127.0.0.1:{port}":return None
+            if self.headers.get("Sec-Fetch-Site") in ("cross-site","same-site"):return None
+            if self.headers.get("Origin") not in (None,origin):return None
             p=urllib.parse.urlsplit(self.path).path
-            return p[len(prefix):] if p.startswith(prefix) else None
+            return p[1:] if p.startswith("/") else None
+        def authorized(self):
+            try:
+                cookie=SimpleCookie(self.headers.get("Cookie",""))
+                return cookie_name in cookie and secrets.compare_digest(cookie[cookie_name].value,session_token)
+            except (CookieError,TypeError,ValueError):
+                return False
         def response_headers(self,status,kind,size):
             self.send_response(status);self.send_header("Content-Type",kind)
             self.send_header("Content-Length",str(size));self.send_header("Cache-Control","no-store")
             self.send_header("Referrer-Policy","no-referrer");self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Cross-Origin-Resource-Policy","same-origin")
+            if getattr(self,"issue_session",False):
+                self.send_header("Set-Cookie",f"{cookie_name}={session_token}; Path=/; HttpOnly; SameSite=Strict")
             self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         def send(self,status,data):
             data=json.dumps(data,allow_nan=False).encode()
@@ -191,8 +205,13 @@ def serve(root,port):
             return self.rfile.read(n)
         def do_GET(self):
             route=self.route()
-            if route in ("","studio.js","studio.css"):
-                return self.file(BASE/"ui"/(route or "index.html"))
+            if route=="":
+                self.issue_session=True
+                return self.file(BASE/"ui/index.html")
+            if route in ("studio.js","studio.css"):
+                return self.file(BASE/"ui"/route)
+            if route and route.startswith("api/") and not self.authorized():
+                return self.send(403,{"error":"Open the Studio home page to start a local session"})
             try:
                 with lock:
                     if route=="api/projects":
@@ -213,7 +232,7 @@ def serve(root,port):
             except (ValueError,OSError,KeyError,IndexError) as exc:self.send(400,{"error":str(exc)})
         def do_POST(self):
             route=self.route()
-            if not route or self.headers.get("Origin")!=f"http://127.0.0.1:{port}":
+            if not route or self.headers.get("Origin")!=origin or not self.authorized():
                 return self.send(403,{"error":"Forbidden"})
             try:
                 with lock:
@@ -333,7 +352,7 @@ def serve(root,port):
             except (ValueError,OSError,KeyError,IndexError,TypeError) as exc:self.send(400,{"error":str(exc)})
 
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
-    print(f"Open http://127.0.0.1:{port}{prefix}",flush=True)
+    print(f"Open {origin}/",flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
