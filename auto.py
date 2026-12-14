@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Conservative end-to-end planar HDR prototype, not a spherical renderer."""
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+
+import cv2 as cv
+import numpy as np
+
+import analyze
+import hdrer
+import registration
+import radiance
+
+
+def exposure_schedule(records):
+    """Only fixed camera/ISO/aperture; avoid pretending ISO gain is calibrated."""
+    settings=[]
+    times=[]
+    for record in records:
+        tags=record["tags"]
+        e=record["exposure"]
+        if not all(e[k] is not None for k in ("shutter_seconds","iso","f_number")):
+            raise ValueError("Missing exposure metadata; automatic radiance reconstruction is unsafe")
+        if not tags.get("Model") or not tags.get("Make"):
+            raise ValueError("Camera identity missing")
+        settings.append((tags.get("Make"),tags.get("Model"),tags.get("LensModel"),
+                         tags.get("FocalLength"),e["iso"],e["f_number"],
+                         tags.get("WhiteBalance"),tags.get("ColorSpace")))
+        times.append(e["shutter_seconds"])
+    if len(set(settings))!=1:
+        raise ValueError("Mixed camera/lens/ISO/aperture/WB/color settings require photometric calibration")
+    times=np.asarray(times,np.float32)
+    if not np.isfinite(times).all() or np.any(times<=0):
+        raise ValueError("Invalid exposure times")
+    return times
+
+
+def geometry(features):
+    """Maximum-confidence connected planar tree, with loop discrepancy report."""
+    n=len(features)
+    if n==1:
+        return [np.eye(3)],[]
+    edges=[]
+    for i in range(n):
+        for j in range(i+1,n):
+            try:
+                H=hdrer.relative(features[i],features[j])
+                # Reject transformations whose projected view exceeds plausible bounds.
+                lo,hi=hdrer.bounds(H,features[j][3])
+                w,h=features[i][3]
+                if np.any(hi-lo>np.array([w,h])*4):
+                    continue
+                inv=np.linalg.inv(H)
+                hdrer.bounds(inv,features[i][3])
+                # Prefer overlap using transformed view bounds, not capture order.
+                overlap=np.maximum(0,np.minimum(hi,[w,h])-np.maximum(lo,[0,0]))
+                confidence=float(np.prod(overlap)/(w*h))
+                if confidence<.08:
+                    continue
+                edges.append((confidence,i,j,H))
+            except (ValueError,cv.error,np.linalg.LinAlgError,OverflowError):
+                continue
+    transforms={0:np.eye(3)}
+    while len(transforms)<n:
+        candidates=[e for e in edges if (e[1] in transforms)!=(e[2] in transforms)]
+        if not candidates:
+            raise ValueError("Disconnected panorama graph; insufficient verified overlap")
+        _,i,j,H=max(candidates,key=lambda e:e[0])
+        if i in transforms:
+            T=transforms[i]@H
+            dest=j
+        else:
+            T=transforms[j]@np.linalg.inv(H)
+            dest=i
+        if not np.isfinite(T).all() or abs(T[2,2])<1e-12:
+            raise ValueError("Unstable global transform")
+        transforms[dest]=T/T[2,2]
+    loops=[]
+    for _,i,j,H in edges:
+        w,h=features[j][3]
+        pts=np.float32([[[w/2,h/2],[w*.25,h*.25],[w*.75,h*.75]]])
+        a=cv.perspectiveTransform(pts,transforms[i]@H)
+        b=cv.perspectiveTransform(pts,transforms[j])
+        err=float(np.max(np.linalg.norm(a-b,axis=2)))
+        loops.append({"a":i,"b":j,"max_disagreement_px":err})
+    return [transforms[i] for i in range(n)],loops
+
+
+def compose(files,features,transforms,max_mp):
+    boxes=[hdrer.bounds(H,f[3]) for H,f in zip(transforms,features)]
+    lo=np.min([a for a,b in boxes],axis=0)
+    hi=np.max([b for a,b in boxes],axis=0)
+    w,h=map(int,hi-lo)
+    if min(w,h)<=0 or max(w,h)>=32767 or w*h>max_mp*1_000_000:
+        raise ValueError(f"Canvas {w}x{h} exceeds limits; no silent rescale")
+    accum=np.zeros((h,w,3),np.float32)
+    weights=np.zeros((h,w),np.float32)
+    for path,H,(a,b) in zip(files,transforms,boxes):
+        with np.load(path) as data:
+            img,mask=data["hdr"],data["mask"]
+        rw,rh=map(int,b-a)
+        shift=np.array([[1.,0.,-float(a[0])],[0.,1.,-float(a[1])],[0.,0.,1.]])
+        T=shift@H
+        mask=mask.astype(np.float32)
+        coverage=cv.warpPerspective(mask,T,(rw,rh))
+        color=cv.warpPerspective(img*mask[...,None],T,(rw,rh))
+        # Normalize interpolation against coverage, never blend black invalid pixels.
+        color/=np.maximum(coverage,1e-8)[...,None]
+        valid=(coverage>.99).astype(np.uint8)
+        dist=cv.distanceTransform(np.pad(valid,1),cv.DIST_L2,3)[1:-1,1:-1]
+        weight=np.minimum(dist/64.,1.)
+        x,y=map(int,a-lo)
+        accum[y:y+rh,x:x+rw]+=color*weight[...,None]
+        weights[y:y+rh,x:x+rw]+=weight
+    np.divide(accum,np.maximum(weights,1e-12)[...,None],out=accum)
+    return accum,weights>0
+
+
+def tone_map(hdr,mask):
+    """Global luminance compression, sRGB encoding; no per-angle tone mapping."""
+    pixels=hdr[mask]
+    if not len(pixels):
+        raise ValueError("No valid output coverage")
+    luminance=hdr@np.array([.0722,.7152,.2126],np.float32)
+    key=max(float(np.percentile(luminance[mask],50)),1e-8)
+    l=luminance/key
+    compressed=l/(1+l)
+    linear=hdr*(compressed/np.maximum(luminance,1e-8))[...,None]
+    linear=np.clip(linear,0,1)
+    srgb=np.where(linear<=.0031308,12.92*linear,1.055*linear**(1/2.4)-.055)
+    return np.round(np.clip(srgb,0,1)*65535).astype(np.uint16)
+
+
+def run(folder,output,report_path,max_mp,preview=None,allow_partial=False):
+    paths=[Path(output),Path(report_path)]+([Path(preview)] if preview else [])
+    if len({p.resolve() for p in paths})!=len(paths) or any(p.exists() for p in paths):
+        raise ValueError("Output/report paths must be different and new")
+    if Path(output).suffix.lower() not in (".hdr",".exr"):
+        raise ValueError("Master must use .hdr or .exr")
+    if preview and Path(preview).suffix.lower() not in (".png",".tif",".tiff"):
+        raise ValueError("Preview requires 16-bit PNG or TIFF")
+    report=analyze.analyze(folder)
+    report["status"]="rendering"
+    report["render_groups"]=[]
+    try:
+        if not report["groups"]:
+            raise ValueError("No usable source images")
+        if (report["ambiguous"] or report["rejected"]) and not allow_partial:
+            raise ValueError("Ambiguous groups or unreadable inputs; inspect analysis or explicitly allow partial")
+        all_times=exposure_schedule(report["metadata"])
+        features=[]
+        with tempfile.TemporaryDirectory(prefix="hdrer-") as tmp:
+            # Calibrate once from the first usable multi-exposure angle.
+            # Process one angle at a time and keep radiance on disk.
+            ordered=sorted(report["groups"],key=lambda g:-len(set(all_times[g])))
+            crf=None
+            files=[]
+            for group in ordered:
+                print(f"Registering angle {len(files)+1}/{len(ordered)}",file=sys.stderr)
+                ims=[hdrer.read_image(report["images"][i]) for i in group]
+                # Conservative working-set guard; not a total process RSS guarantee.
+                pixels=sum(im.shape[0]*im.shape[1] for im in ims)
+                if pixels>max_mp*1_000_000*2:
+                    raise ValueError("Bracket working set exceeds configured pixel budget")
+                times=all_times[group]
+                ref,aligned,rejected=registration.register(ims)
+                entry={"sources":group,"reference":group[ref],"rejected":rejected,
+                       "registration":[{"source":group[i],**info} for i,_,_,info in aligned]}
+                report["render_groups"].append(entry)
+                if rejected and not allow_partial:
+                    raise ValueError("Bracket registration rejected source(s); inspect report or explicitly allow partial")
+                if crf is None:
+                    distinct={}
+                    for item in aligned:
+                        distinct.setdefault(float(times[item[0]]),item)
+                    if len(distinct)<2:
+                        raise ValueError("No usable first bracket for shared response calibration")
+                    crf=radiance.calibrate(list(distinct.values()),times)
+                merged,mask,quality=radiance.merge(aligned,times,crf,ref)
+                entry.update(quality)
+                features.append(hdrer.proxy(ims[ref]) if len(ordered)>1 else
+                                (None,None,None,(ims[ref].shape[1],ims[ref].shape[0])))
+                path=Path(tmp)/f"{len(files)}.npz"
+                np.savez(path,hdr=merged,mask=mask)
+                files.append(path)
+                del ims,aligned,merged,mask
+            transforms,loops=geometry(features)
+            report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
+            if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
+                raise ValueError("Inconsistent panorama loop geometry; global optimization required")
+            hdr,mask=compose(files,features,transforms,max_mp)
+            report["coverage_fraction"]=float(mask.mean())
+            report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
+            hdrer.output(output,hdr,True)
+            if preview:
+                if not cv.imwrite(str(preview),tone_map(hdr,mask)):
+                    raise ValueError("Preview encoding failed")
+            report["status"]="completed"
+            report["warnings"].append("Planar geometry, approximate encoded-camera calibration, feather blending and heuristic motion detection; not production quality.")
+    except Exception as exc:
+        report["status"]="failed"
+        report["error"]=str(exc)
+        raise
+    finally:
+        with Path(report_path).open("x") as f:
+            json.dump(report,f,indent=2,allow_nan=False)
+    return report
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("folder")
+    p.add_argument("-o","--output",required=True)
+    p.add_argument("--report",required=True)
+    p.add_argument("--preview")
+    p.add_argument("--max-mp",type=float,default=12)
+    p.add_argument("--allow-partial",action="store_true")
+    p.add_argument("--threads",type=int,default=2)
+    a=p.parse_args()
+    if not math.isfinite(a.max_mp) or a.max_mp<=0 or a.threads<1:
+        p.error("Positive finite pixel budget and thread count required")
+    cv.setNumThreads(a.threads)
+    try:
+        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial)
+        return 0
+    except (ValueError,OSError,cv.error,MemoryError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
+        print(f"hdrer auto: {exc}",file=sys.stderr)
+        return 1
+
+
+if __name__=="__main__":
+    sys.exit(main())
