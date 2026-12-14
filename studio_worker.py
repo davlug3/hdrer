@@ -1,6 +1,8 @@
 """Subprocess tasks for the local studio. No network access."""
 import argparse
 import json
+import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -56,6 +58,14 @@ def analyze_project(source, root, mode):
 def export(master, dest, ev=0.):
     master=Path(master);dest=Path(dest)
     if dest.exists(): raise ValueError("Export exists")
+    if dest.suffix.lower()==".hdr":
+        tmp=dest.with_name("."+dest.stem+".tmp.hdr")
+        try:
+            shutil.copyfile(master,tmp)
+            os.replace(tmp,dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return
     im=cv.imread(str(master),cv.IMREAD_UNCHANGED)
     if im is None or im.dtype!=np.float32 or im.ndim!=3 or im.shape[2]!=3:
         raise ValueError("Cannot decode float master")
@@ -77,8 +87,13 @@ def export(master, dest, ev=0.):
             lin=np.clip(block/(key+lum)[...,None],0,1)
             s=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
             output[y:y+128]=np.round(s*(255 if ext==".jpg" else 65535)).astype(output.dtype)
-    if not cv.imwrite(str(dest),output,[cv.IMWRITE_JPEG_QUALITY,95] if ext==".jpg" else []):
-        raise ValueError("Codec unavailable or export failed")
+    tmp=dest.with_name("."+dest.stem+".tmp"+ext)
+    try:
+        if not cv.imwrite(str(tmp),output,[cv.IMWRITE_JPEG_QUALITY,95] if ext==".jpg" else []):
+            raise ValueError("Codec unavailable or export failed")
+        os.replace(tmp,dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def main():
