@@ -163,9 +163,16 @@ def analyze(folder):
     progress.segment('Compare overlaps',.45,.95)
     pairs = []
     total=len(images)*(len(images)-1)//2
-    for i, j in itertools.combinations(range(len(images)), 2):
-        progress.update('Compare photo overlaps',len(pairs),total,f'Photo {i+1} vs {j+1}')
-        pairs.append({"a":i, "b":j, **compare_with_fallback(feats[i], feats[j], allow_phase=len(images)<=24)})
+    import frame_store
+    workers=performance.workers_for(frame_store.memory_budget(),32*1024**2)
+    def compare_pair(pair):
+        i,j=pair
+        return {"a":i,"b":j,**compare_with_fallback(feats[i],feats[j],allow_phase=len(images)<=24)}
+    progress.update("Schedule overlap comparisons",detail=f"{workers} parallel jobs; {total} pairs")
+    for result in performance.ordered_map(compare_pair,itertools.combinations(range(len(images)),2),workers):
+        pairs.append(result)
+        progress.update("Compare photo overlaps",len(pairs),total,
+                        f"Photo {result['a']+1} vs {result['b']+1}; {workers} workers")
     progress.segment('Finalize angle groups',.95,1)
     progress.update('Group viewing angles',detail=f'{len(pairs)} comparisons completed')
     groups = cluster(len(images), pairs)
