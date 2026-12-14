@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import progress
+import performance
 import live_preview
 import cv2 as cv
 import numpy as np
@@ -249,7 +250,7 @@ def main():
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0:
         p.error("Positive finite pixel limit required")
-    cv.setNumThreads(2)
+    performance.configure(cv)
     try:
         run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial,a.preview,a.workflow)
         return 0
