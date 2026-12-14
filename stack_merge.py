@@ -3,6 +3,7 @@
 Consensus cannot identify a person or guarantee that a persistent foreground is
 background. Only actual aligned observations contribute to the result.
 """
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -51,6 +52,7 @@ def merge(aligned,reference,purpose="noise_reduce",linear_input=False,strip=48,s
         strip=max(1,min(strip,store.budget//max(1,len(aligned)*512*128)))
     tile_w=max(1,min(512,1_000_000//max(1,len(aligned)*(strip+8))))
     for y in range(0,h,strip):
+        progress.update('Merge temporal consensus tiles',y,h,'Image rows')
         for x in range(0,w,tile_w):
             ye,xe=min(y+strip,h),min(x+tile_w,w)
             top,left=max(0,y-4),max(0,x-4)
