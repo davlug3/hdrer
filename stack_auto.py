@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -46,6 +47,7 @@ def raw_inventory(folder,root,decoder,max_mp,partial):
     proxy_dir=root/"raw-proxies";proxy_dir.mkdir()
     raw_paths=[]
     for i,r in enumerate(records):
+        progress.update('Develop RAW source',i,len(records),f'Frame {i+1} of {len(records)}')
         print(f"Develop RAW {i+1}/{len(records)}",flush=True)
         im=raw_auto.decode(r["path"],decoder,root)
         if frame_store.memory_budget()<im.nbytes:print('Large RAW frame decoded; subsequent processing uses disk-backed buffers',flush=True)
@@ -73,6 +75,7 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
             return group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose,frame_store.Store(tmp))
     records=[inventory["metadata"][i] for i in group]
     check_exposures(records)
+    progress.segment('Load source frames',0,.15)
     if raw_paths is not None:
         data=[np.load(raw_paths[i],mmap_mode="r") for i in group]
         # Geometry uses gamma-encoded proxies only; averaging remains linear.
@@ -80,11 +83,14 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
     else:
         ims=store.load([inventory['images'][i] for i in group],hdrer.read_image)
         data=ims
+    progress.segment('Choose reference and match features',.15,.35)
     ref,transforms,failures=registration.plan(ims)
     target=ims[ref]
     h,w=target.shape[:2]
     aligned=[];rejected=[{"source":group[row["index"]],"reason":row["reason"]} for row in failures]
-    for i,(H,info) in sorted(transforms.items()):
+    progress.segment('Align stack frames',.35,.80)
+    for k,(i,(H,info)) in enumerate(sorted(transforms.items())):
+        progress.step(f'Frame {k+1} of {len(transforms)}',k/len(transforms),(k+1)/len(transforms))
         im=ims[i]
         try:
             if i==ref:
@@ -113,6 +119,7 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
     if rejected and not partial:raise ValueError("Rejected stack frames: "+str(rejected))
     if len(group)>1 and len(aligned)<2 and not partial:
         raise ValueError("No usable repeated exposure")
+    progress.segment('Merge repeated observations',.80,.96,purpose)
     linear,stats=stack_merge.merge(aligned,ref,purpose,linear_input=raw_paths is not None,store=store)
     return linear,target,{"sources":group,"reference":group[ref],"rejected":rejected,
                           "registration":[{"source":group[i],**info} for i,im,mask,info in aligned],"resources":store.report(),**stats}
@@ -136,6 +143,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
     try:
         with tempfile.TemporaryDirectory(prefix="hdrer-stack-",dir=paths[0].parent) as tmp:
             root=Path(tmp);raw_paths=None
+            progress.phase('Inspect source photos',0,.20)
             if input_type=="raw":
                 inventory,raw_paths=raw_inventory(folder,root,decoder,max_mp,partial)
             else:
@@ -151,10 +159,12 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
             report["warnings"]+=inventory["warnings"]
             files=[];features=[];proxies=[]
             for i,group in enumerate(groups):
+                progress.phase(f'Angle {i+1} of {len(groups)}',.20+.52*i/len(groups),.20+.52*(i+1)/len(groups),f'{len(group)} frames')
                 print(f"Merge angle {i+1}/{len(groups)}",flush=True)
                 scratch=tempfile.TemporaryDirectory(prefix='angle-',dir=root)
                 store=frame_store.Store(scratch.name)
                 linear,target,stats=group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose,store)
+                progress.segment('Save merged angle',.96,1)
                 h,w=target.shape[:2]
                 report["groups"].append(stats)
                 if len(group)==1:report["warnings"].append(f"Angle {i+1} has one frame; no temporal merge")
@@ -175,12 +185,16 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 report["geometry"]={"mode":"single-angle"}
             else:
                 im,mask=stitch_auto.compose_views(files,features,proxies,max_mp,mode,quality,root,report)
+            progress.phase('Crop and encode SDR result',.94,.98)
             x0,y0,x1,y1=stitch_auto.crop_bounds(mask,crop)
             output16=frame_store.Store(root/"output").array((y1-y0,x1-x0,3),np.uint16)
             for y in range(y0,y1,128):
+                progress.update('Encode 16-bit image',y-y0,y1-y0,'Image rows')
                 end=min(y+128,y1)
                 output16[y-y0:end-y0]=stitch_auto.encode(im[y:end,x0:x1])
+            progress.update('Write PNG master')
             if not cv.imwrite(str(paths[0]),output16):raise ValueError("Cannot encode master")
+            progress.phase('Generate preview and report',.98,.99)
             h,w=output16.shape[:2]
             scale=min(1.,1600/max(h,w))
             small=cv.resize(output16,(max(1,round(w*scale)),max(1,round(h*scale))),interpolation=cv.INTER_AREA) if scale<1 else output16
