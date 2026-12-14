@@ -76,15 +76,17 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
     pixels=sum(im.shape[0]*im.shape[1] for im in ims)
     if any(im.shape[0]*im.shape[1]>max_mp*1e6 for im in ims):raise ValueError("Source exceeds pixel limit")
     if pixels>max_mp*2e6:raise ValueError("Angle stack exceeds pixel working-set budget")
-    ref=registration.choose_reference(ims)
+    ref,transforms,failures=registration.plan(ims)
     target=ims[ref]
     h,w=target.shape[:2]
-    aligned=[];rejected=[]
-    for i,im in enumerate(ims):
+    aligned=[];rejected=[{"source":group[row["index"]],"reason":row["reason"]} for row in failures]
+    for i,(H,info) in sorted(transforms.items()):
+        im=ims[i]
         try:
             if i==ref:
-                aligned.append((i,data[i],np.ones((h,w),bool),{'model':'reference','valid_fraction':1.}));continue
-            H,warped,mask,info=registration.align(im,target)
+                aligned.append((i,data[i],np.ones((h,w),bool),info));continue
+            warped,mask=registration.warp(im,target,H)
+            info={**info,'valid_fraction':float(mask.mean())}
             if not compatible(warped,target,mask):
                 raise ValueError("Exposure/color mismatch or insufficient comparable pixels")
             guidance=warped
