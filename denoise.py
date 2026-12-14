@@ -96,7 +96,7 @@ def run(folder,output,report_path,preview,max_mp=24,quality="best",partial=False
         compatible=[]
         for i,im,mask,info in aligned:
             if i==ref:compatible.append((i,im,mask,info));continue
-            valid=mask[::4,::4]
+            valid=mask[::4,::4].copy()
             a=im[::4,::4].astype(np.float32)
             b=target[::4,::4].astype(np.float32)
             valid &= (a.min(axis=2)>15)&(a.max(axis=2)<240)&(b.min(axis=2)>15)&(b.max(axis=2)<240)
