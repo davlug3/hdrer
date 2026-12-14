@@ -146,7 +146,7 @@ function renderLivePreview(data){
    const image=new Image();
    image.onload=()=>{
      if(liveKey!==key)return;
-     $("liveimage").src=image.src;$("liveimage").hidden=false;
+     image.id="liveimage";image.alt="Current processing preview";$("liveimage").replaceWith(image);
      $("liveempty").hidden=true;$("livecompare").hidden=!v.comparison;
      $("livetitle").textContent=v.title;
      $("livedetail").textContent=[v.detail,v.width+" × "+v.height+" px source"].filter(Boolean).join(" · ");
