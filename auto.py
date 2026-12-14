@@ -19,6 +19,7 @@ import seams
 import multiband
 import lens
 import checkpoint
+import frame_store
 import projection as project
 
 
@@ -169,6 +170,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
         report=review.load(report,review_path)
     report["status"]="rendering"
     report["render_groups"]=[]
+    report["resources"]={"output_limit_mp":max_mp,"memory_budget_mib":round(frame_store.memory_budget()/frame_store.MiB,1)}
     try:
         if workflow:
             from workflows import choose
@@ -185,7 +187,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
         report["checkpoint"]={"enabled":bool(checkpoint_dir),"key":cache_key,"reused_angles":0}
         features=[]
         camera_proxies=[]
-        with checkpoint.session(checkpoint_dir,cache_key) as cache, tempfile.TemporaryDirectory(prefix="hdrer-") as tmp:
+        with checkpoint.session(checkpoint_dir,cache_key) as cache, tempfile.TemporaryDirectory(prefix="hdrer-",dir=Path(output).resolve().parent) as tmp:
             # Calibrate once from the first usable multi-exposure angle.
             # Process one angle at a time and keep radiance on disk.
             ordered=sorted(report["groups"],key=lambda g:-len(set(all_times[g])))
@@ -204,12 +206,25 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     report["render_groups"].append(entry)
                 else:
                     print(f"Registering angle {len(files)+1}/{len(ordered)}",file=sys.stderr)
-                    ims=[hdrer.read_image(report["images"][i]) for i in group]
-                    pixels=sum(im.shape[0]*im.shape[1] for im in ims)
-                    if pixels>max_mp*1_000_000*2:
-                        raise ValueError("Bracket working set exceeds configured pixel budget")
+                    scratch=tempfile.TemporaryDirectory(prefix="angle-",dir=tmp)
+                    store=frame_store.Store(scratch.name)
+                    ims=store.load([report["images"][i] for i in group],hdrer.read_image)
                     times=all_times[group]
-                    ref,aligned,rejected=registration.register(ims,local_refine=local_refine)
+                    ref,transforms,rejected=registration.plan(ims)
+                    aligned=[]
+                    for i,(H,info) in sorted(transforms.items()):
+                        try:
+                            if i==ref:
+                                warped,valid=ims[i],store.mask(ims[ref].shape[:2])
+                            else:
+                                warped,valid=store.warp(ims[i],ims[ref],H)
+                                if local_refine:
+                                    warped,valid,details=store.refine(warped,ims[ref],valid)
+                                    info={**info,**details}
+                            aligned.append((i,warped,valid,{**info,"valid_fraction":float(valid.mean())}))
+                        except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
+                            rejected.append({"index":i,"reason":str(exc)})
+                    if not aligned:raise ValueError("No usable aligned exposures")
                     entry={"sources":group,"reference":group[ref],"rejected":rejected,
                            "registration":[{"source":group[i],**info} for i,_,_,info in aligned]}
                     report["render_groups"].append(entry)
@@ -222,7 +237,8 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                         if len(distinct)<2:
                             raise ValueError("No usable first bracket for shared response calibration")
                         crf=radiance.calibrate(list(distinct.values()),times)
-                    merged,mask,quality=radiance.merge(aligned,times,crf,ref)
+                    merged,mask,quality=radiance.merge(aligned,times,crf,ref,store=store)
+                    entry['resources']=store.report()
                     entry.update(quality)
                     reference=ims[ref]
                     del ims,aligned
@@ -238,6 +254,8 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 np.savez(path,hdr=merged,mask=mask)
                 files.append(path)
                 del merged,mask,reference,cached
+                if 'scratch' in locals():
+                    scratch.cleanup();del scratch
             if projection_mode=="planar" or len(features)==1:
                 transforms,loops=geometry(features)
                 report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
