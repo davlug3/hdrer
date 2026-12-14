@@ -21,9 +21,9 @@ function allowed(step){
  return false;
 }
 function routeFile(name,download=false){return "api/"+project+"/"+(download?"download":"file")+"/"+encodeURIComponent(name);}
-function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked,fit_output:$("fitoutput").checked&&!$("fitoutputrow").hidden};}
+function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked,fit_output:$("fitoutput").checked&&!$("fitoutputrow").hidden,performance:$("performance").value};}
 function fillSettings(s){
- $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;$("fitoutput").checked=!!s.fit_output;
+ $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;$("fitoutput").checked=!!s.fit_output;$("performance").value=s.performance||"adaptive";
  $("quality").disabled=s.mode==="raw";
  $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
 }
@@ -162,7 +162,12 @@ function renderLivePreview(data){
 }
 function renderProgress(data,running){
  renderLivePreview(data);
- const p=data.progress||{},measured=Number.isFinite(p.done)&&Number.isFinite(p.total)&&p.total>0;
+ const p=data.progress||{};
+ if(p.performance){
+   const perf=p.performance;
+   $("performancehint").textContent=perf.profile+" · "+perf.threads+" OpenCV threads / "+perf.cores+" cores"+(perf.parallel_workers?" · "+perf.parallel_workers+" parallel jobs":"")+(Number.isFinite(perf.temperature_c)?" · "+perf.temperature_c+" °C at setup":"");
+ }else $("performancehint").textContent="Adjusts processing threads for the next task. Image quality is unchanged.";
+ const measured=Number.isFinite(p.done)&&Number.isFinite(p.total)&&p.total>0;
  const overall=$("renderprogress"),stage=$("stageprogress");
  $("taskspinner").hidden=!running;
  $("overallpercent").textContent=Number.isFinite(p.overall)?p.overall.toFixed(1)+"%":"Starting…";
