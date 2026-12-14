@@ -9,7 +9,7 @@ python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png
 python webui.py --port 8765
 ```
 
-The default renderer uses compatible EXIF exposures and a shared calibrated response, conservative registration, planar graph geometry, motion-aware merging and tiled float compositing. A diagnostic JSON report accompanies the master. The web launcher uses this strict mode and prints a private localhost session URL.
+The default strict renderer uses compatible EXIF exposures and a shared calibrated response, conservative registration, planar graph geometry, motion-aware merging and tiled float compositing. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. A diagnostic JSON report accompanies the master. The web launcher uses this strict mode and prints a private localhost session URL.
 
 For missing or incompatible exposure metadata, explicitly opt into the separate approximate photometry prototype:
 
@@ -19,7 +19,7 @@ python hdrer.py auto /path/to/photos -o estimated.hdr --allow-estimated
 
 This mode can estimate relative exposure from unsaturated aligned pixels with an assumed sRGB response. It is not guaranteed to recover true scene radiance from processed JPEGs. Review its separate diagnostic report, rejected frames and coverage. This path is experimental and does not yet share all strict-mode safeguards or preview options.
 
-Both engines currently use planar geometry, not spherical bundle adjustment or full parallax correction. Local Commander / native Android tests are deferred by request. Desktop CI does not establish Termux compatibility.
+The strict engine also supports rotational bundle adjustment and partial spherical/cylindrical projection. The estimated-photometry engine remains planar. Neither implements full 360 seam closure or local parallax correction yet. Local Commander devices are offline; desktop CI does not establish Termux compatibility.
 
 ## Primary workflow
 
@@ -33,7 +33,7 @@ The first grouping prototype can be run with:
 python analyze.py ~/storage/shared/DCIM/YourPhotos -o groups.json
 ```
 
-It reports candidate groups and pair diagnostics using exposure-normalized feature matching and conservative geometry constraints. It reads EXIF using ExifTool when installed, reports nominal exposure differences, and identifies exact duplicate files. It does not yet infer missing exposure ratios or automatically render these groups. Thresholds require real-data calibration.
+It reports candidate groups and pair diagnostics using exposure-normalized feature matching and conservative geometry constraints. It reads EXIF using ExifTool when installed, reports nominal exposure differences, and identifies exact duplicate files. The strict and estimated automatic render commands consume these candidate groups; grouping alone does not infer missing exposure ratios. Thresholds require real-data calibration.
 
 ## Status
 
@@ -61,7 +61,7 @@ python hdrer.py stitch -o panorama.jpg left.jpg center.jpg right.jpg
 python hdrer.py hdr-panorama project.json -o panorama.hdr
 ```
 
-Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. Automatic candidate grouping is available separately; integration with rendering is pending. Outputs .hdr or .exr (EXR depends on the OpenCV build). Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
+Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. This manual command is retained as a baseline; use the automatic commands above for unordered photo groups. Outputs .hdr or .exr (EXR depends on the OpenCV build). Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
 
 Project JSON example:
 
