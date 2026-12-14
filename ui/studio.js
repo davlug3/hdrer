@@ -17,13 +17,13 @@ function allowed(step){
  if(!info)return step==="import";
  if(step==="import")return info.status==="import"||(!info.analysis&&!active.has(info.status));
  if(step==="review"||step==="settings")return !!info.analysis;
- if(step==="result")return info.artifacts?.includes("panorama.hdr");
+ if(step==="result")return info.artifacts?.some(f=>f==="panorama.hdr"||f==="stitched.png");
  return false;
 }
 function routeFile(name,download=false){return "api/"+project+"/"+(download?"download":"file")+"/"+encodeURIComponent(name);}
-function settings(){return {mode:$("mode").value,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked};}
+function settings(){return {mode:$("mode").value,workflow:$("workflow").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked};}
 function fillSettings(s){
- $("mode").value=s.mode;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;
+ $("mode").value=s.mode;$("workflow").value=s.workflow||"auto";$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;
  $("quality").disabled=s.mode==="raw";
  $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
 }
@@ -34,6 +34,21 @@ async function projects(){
 async function openProject(id){
  if(!id||uploading||changing)return;clearError();project=id;info=null;revision="";previewKey="";let data=await api(id);if(project!==id)return;
  fillSettings(data.settings);renderInfo(data,true);await projects();
+}
+function workflowUI(){
+ let selected=$("workflow").value;
+ let raw=$("mode").value==="raw";
+ for(let option of $("workflow").options)option.disabled=raw&&["photo_stitch","denoise"].includes(option.value);
+ if(raw&&["photo_stitch","denoise"].includes(selected)){$("workflow").value="auto";selected="auto";}
+ let suggestion=info?.analysis?.suggestion;
+ let resolved=selected==="auto"?suggestion?.workflow:selected;
+ const labels={photo_stitch:"Photo Stitching",hdr_merge:"HDR Merge",hdr_stitch:"HDR Stitching",denoise:"Noise Reduction"};
+ const help={photo_stitch:"Combine ordinary overlapping photographs, with no exposure metadata required.",hdr_merge:"Merge different exposures of one viewing angle.",hdr_stitch:"Combine exposure brackets across multiple angles.",denoise:"Average aligned repeated shots while preserving the reference in inconsistent moving regions."};
+ $("workflowhint").textContent=selected==="auto"?(suggestion?.workflow?"Suggested: "+labels[resolved]+". "+suggestion.reason:suggestion?.reason||"The engine will inspect the angle groups."):(help[selected]||"");
+ $("projectionrow").hidden=["hdr_merge","denoise"].includes(resolved);
+ $("croprow").hidden=resolved!=="photo_stitch";
+ $("quality").disabled=raw;
+ $("modehint").textContent=raw?"RAW uses automatic bracket grouping and the native decoder.":resolved==="photo_stitch"||resolved==="denoise"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
 }
 function renderGroups(){
  let root=$("groups");root.replaceChildren();
@@ -66,21 +81,27 @@ function syncGroups(data){
  groups.forEach((g,i)=>g.forEach(n=>assignments[n]=i));renderGroups();
 }
 function renderResult(){
- let files=info.artifacts||[], pngs=files.filter(f=>f.endsWith(".png")&&f!=="preview.png"), preferred=info.preview_file&&files.includes(info.preview_file)?info.preview_file:files.includes("preview.png")?"preview.png":pngs.at(-1);
+ let files=info.artifacts||[];
+ let sdr=files.includes("stitched.png");
+ for(let opt of $("format").options)opt.disabled=sdr&&["hdr","exr"].includes(opt.value);
+ if(sdr&&["hdr","exr"].includes($("format").value))$("format").value="png";
+ $("resultdesc").textContent=sdr?"16-bit SDR image. Export as PNG, TIFF or JPEG.":"Tone-mapped preview of the reconstructed HDR master.";
+ let pngs=files.filter(f=>f.endsWith(".png")&&f!=="preview.png"), preferred=info.preview_file&&files.includes(info.preview_file)?info.preview_file:files.includes("preview.png")?"preview.png":pngs.at(-1);
  let key=project+":"+info.attempt+":"+preferred;
  if(key!==previewKey){previewKey=key;$("preview").hidden=!preferred;$("nopreview").hidden=!!preferred;if(preferred)$("preview").src=routeFile(preferred);}
  let list=$("downloads");list.replaceChildren();
- for(let file of files){let link=node("a",file==="panorama.hdr"?"Download HDR master":file==="preview.png"?"Download 16-bit PNG preview":file.endsWith(".json")?"Download diagnostic report":"Download "+file);link.href=routeFile(file,true);list.append(link);}
+ for(let file of files){let link=node("a",file==="panorama.hdr"?"Download HDR master":file==="stitched.png"?"Download 16-bit SDR master":file==="preview.png"?"Download 16-bit PNG preview":file.endsWith(".json")?"Download diagnostic report":"Download "+file);link.href=routeFile(file,true);list.append(link);}
 }
 function renderInfo(data,initial=false){
  let prior=info?.status;info=data;$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
  $("files").disabled=data.status!=="import"||uploading;$("analyze").disabled=data.count===0||uploading||active.has(data.status);
  syncGroups(data);
+ workflowUI();
  if(active.has(data.status)){
-   show("task");$("tasktitle").textContent={analyzing:"Analyzing photos",rendering:"Rendering panorama",exporting:"Creating export"}[data.status];
+   show("task");$("tasktitle").textContent={analyzing:"Analyzing photos",rendering:"Combining photos",exporting:"Creating export"}[data.status];
    $("taskdesc").textContent="Keep Termux running. Completed JPEG angle merges can be reused.";
    $("log").textContent=data.log||"Starting…";let lines=(data.log||"").trim().split("\n");$("stage").textContent=lines.at(-1)||"Starting…";
-   let match=(lines.at(-1)||"").match(/(\\d+)\\/(\\d+)/);let progress=$("renderprogress");if(match&&Number(match[2])>0){progress.max=Number(match[2]);progress.value=Number(match[1]);}else progress.removeAttribute("value");
+   let match=(lines.at(-1)||"").match(/(\d+)\/(\d+)/);let progress=$("renderprogress");if(match&&Number(match[2])>0){progress.max=Number(match[2]);progress.value=Number(match[1]);}else progress.removeAttribute("value");
    $("cancel").hidden=false;$("cancel").disabled=false;$("retry").hidden=true;return;
  }
  if(["failed","cancelled","interrupted"].includes(data.status)&&(initial||prior!==data.status)){
@@ -122,7 +143,9 @@ $("analyze").onclick=()=>action("analyze",settings());
 $("addgroup").onclick=()=>{groupCount++;renderGroups();};
 $("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent="Groups saved";};
 $("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
-$("render").onclick=()=>action("render",settings());
+$("render").onclick=async()=>{if(info.settings.mode==="jpeg"&&$("workflow").value!=="photo_stitch"&&!await saveGroups())return;await action("render",settings());};
+$("workflow").onchange=workflowUI;
+$("mode").onchange=workflowUI;
 $("cancel").onclick=async()=>{let r=await action("cancel",{});if(r)$("cancel").disabled=true;};
 $("retry").onclick=()=>{let target=info.last_task==="analyze"?"import":info.last_task==="export"&&allowed("result")?"result":"settings";show(target);if(target==="result")renderResult();};
 $("rerender").onclick=()=>show("settings");
