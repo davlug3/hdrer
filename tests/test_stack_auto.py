@@ -70,7 +70,7 @@ class StackTests(unittest.TestCase):
     def test_multi_angle_auto_inference(self):
         r={"images":["a","b","c"],"groups":[[0,1],[2]],
            "metadata":[{"exposure":{"log2_relative_signal_proxy":x}} for x in (1,1,2)]}
-        self.assertEqual(workflows.infer(r)["workflow"],"denoise")
+        self.assertEqual(workflows.infer(r)["workflow"],"stack_merge")
         self.assertEqual(workflows.choose("denoise","raw",r),"denoise")
         self.assertEqual(workflows.choose("denoise","jpeg",r),"denoise")
         with self.assertRaises(ValueError):
