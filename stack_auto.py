@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -92,6 +93,7 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
     for k,(i,(H,info)) in enumerate(sorted(transforms.items())):
         progress.step(f'Frame {k+1} of {len(transforms)}',k/len(transforms),(k+1)/len(transforms))
         im=ims[i]
+        live_preview.publish(im,f'Stack · source frame {k+1}/{len(transforms)}',reference=target,detail='Reference (left) · input (right)')
         try:
             if i==ref:
                 aligned.append((i,data[i],store.mask((h,w)),info));continue
@@ -113,6 +115,7 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
                 # Foreground removal relies on temporal disagreement. Do not use
                 # unconstrained local flow that could align moving people.
                 info["local_refinement"]="disabled-to-preserve-motion-evidence"
+            live_preview.publish(warped,f'Stack · aligned frame {k+1}/{len(transforms)}',reference=target,mask=mask,linear=raw_paths is not None,detail='Reference (left) · registered frame (right)')
             aligned.append((i,warped,mask,info))
         except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
             rejected.append({"source":group[i],"reason":str(exc)})
@@ -164,6 +167,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 scratch=tempfile.TemporaryDirectory(prefix='angle-',dir=root)
                 store=frame_store.Store(scratch.name)
                 linear,target,stats=group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose,store)
+                live_preview.publish(linear,f'Angle {i+1}/{len(groups)} · merged stack',linear=True,force=True)
                 progress.segment('Save merged angle',.96,1)
                 h,w=target.shape[:2]
                 report["groups"].append(stats)
@@ -192,6 +196,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 progress.update('Encode 16-bit image',y-y0,y1-y0,'Image rows')
                 end=min(y+128,y1)
                 output16[y-y0:end-y0]=stitch_auto.encode(im[y:end,x0:x1])
+            live_preview.publish(output16,'Merged stack · final SDR preview',force=True)
             progress.update('Write PNG master')
             if not cv.imwrite(str(paths[0]),output16):raise ValueError("Cannot encode master")
             progress.phase('Generate preview and report',.98,.99)
