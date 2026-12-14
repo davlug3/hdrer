@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -124,6 +125,7 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512,bl
                 raise ValueError("Projection mask and color mismatch")
             col/=np.maximum(cov,1e-8)[...,None]
             valid=cov>.99
+            live_preview.publish(col,f'Rotational projection · view {i+1}/{len(files)}',mask=valid,linear=True)
             path=root/f"rotation-seam-{i}.npz"
             np.savez(path,hdr=col,mask=valid)
             projected.append(path)
@@ -168,6 +170,8 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512,bl
         rows=slice(y,min(y+256,h))
         output[rows]=accum[rows]/np.maximum(weights[rows],1e-12)[...,None]
         mask[rows]=weights[rows]>0
+        live_preview.publish(output,'Panorama · rotational blending',f'{rows.stop}/{h} canvas rows finished',mask=mask,linear=True,rows=rows.stop)
+    live_preview.publish(output,'Panorama · blend complete',mask=mask,linear=True,force=True)
     output.flush()
     mask.flush()
     return output,mask
