@@ -83,6 +83,9 @@ class StudioTests(unittest.TestCase):
                         if state["status"]!="analyzing":break
                         time.sleep(.1)
                     self.assertEqual(state["status"],"review",state["log"])
+                    self.assertEqual(state["progress"]["overall"],100)
+                    self.assertIn("Generate thumbnails",state["progress"]["path"])
+                    self.assertGreaterEqual(state["progress"]["elapsed_seconds"],0)
                     self.assertEqual(state["analysis"]["groups"],[[0]])
                     self.assertGreater(len(req(f"api/{project}/thumb/0")),100)
                     result=json.loads(req(f"api/{project}/review",{"groups":[[0]]}))
@@ -111,6 +114,10 @@ class StudioTests(unittest.TestCase):
                         if st["status"]!="rendering":break
                         time.sleep(.1)
                     self.assertEqual(st["status"],"result",st["log"])
+                    self.assertEqual(st["progress"]["overall"],100)
+                    self.assertIn("Generate preview and report",st["progress"]["path"])
+                    self.assertTrue(st["progress"]["history"])
+                    self.assertIn("Merge",st["log"])
                     self.assertIn("stitched.png",st["artifacts"])
                     self.assertNotIn("panorama.hdr",st["artifacts"])
                     self.assertGreater(len(req(f"api/{pid}/download/stitched.png")),100)
