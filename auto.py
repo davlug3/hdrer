@@ -127,14 +127,25 @@ def tone_map(hdr,mask):
     """Global luminance compression, sRGB encoding; no per-angle tone mapping."""
     if not np.any(mask):
         raise ValueError("No valid output coverage")
-    luminance=hdr@np.array([.0722,.7152,.2126],np.float32)
-    key=max(float(np.percentile(luminance[mask],50)),1e-8)
-    l=luminance/key
-    compressed=l/(1+l)
-    linear=hdr*(compressed/np.maximum(luminance,1e-8))[...,None]
-    linear=np.clip(linear,0,1)
-    srgb=np.where(linear<=.0031308,12.92*linear,1.055*linear**(1/2.4)-.055)
-    return np.round(np.clip(srgb,0,1)*65535).astype(np.uint16)
+    coeff=np.array([.0722,.7152,.2126],np.float32)
+    stride=max(1,int(np.sqrt(mask.size/250000)))
+    sample_mask=mask[::stride,::stride]
+    sample=(hdr[::stride,::stride]@coeff)[sample_mask]
+    if not sample.size:
+        sample=np.array([1.],np.float32)
+    key=max(float(np.median(sample)),1e-8)
+    result=np.empty(hdr.shape,np.uint16)
+    for y in range(0,hdr.shape[0],256):
+        sl=slice(y,min(y+256,hdr.shape[0]))
+        block=hdr[sl]
+        luminance=block@coeff
+        l=luminance/key
+        compressed=l/(1+l)
+        linear=block*(compressed/np.maximum(luminance,1e-8))[...,None]
+        linear=np.clip(linear,0,1)
+        srgb=np.where(linear<=.0031308,12.92*linear,1.055*linear**(1/2.4)-.055)
+        result[sl]=np.round(np.clip(srgb,0,1)*65535).astype(np.uint16)
+    return result
 
 
 def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False,
