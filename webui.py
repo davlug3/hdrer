@@ -23,6 +23,17 @@ MAX_FILE=256*1024**2
 MAX_FILES=250
 
 
+def worker_environment():
+    """Native Termux linker path must be present before worker Python starts."""
+    env=os.environ.copy()
+    prefix=env.get("PREFIX")
+    if prefix and (Path(prefix)/"bin/pkg").is_file() and (Path(prefix)/"lib").is_dir():
+        lib=str(Path(prefix)/"lib")
+        paths=[p for p in env.get("LD_LIBRARY_PATH","").split(":") if p and p!=lib]
+        env["LD_LIBRARY_PATH"]=":".join([lib,*paths])
+    return env
+
+
 def save_json(path,data):
     tmp=path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data,allow_nan=False))
@@ -100,7 +111,7 @@ def serve(root,port):
         if busy():raise ValueError("Another task is running")
         with (path/"task.log").open("wb") as log:
             proc=subprocess.Popen([sys.executable,*map(str,cmd)],stdout=log,
-                                  stderr=subprocess.STDOUT,start_new_session=True)
+                                  stderr=subprocess.STDOUT,start_new_session=True,env=worker_environment())
         jobs[path.name]={"proc":proc,"task":task}
         s["status"]={"analyze":"analyzing","render":"rendering","export":"exporting"}[task]
         s["last_task"]=task
