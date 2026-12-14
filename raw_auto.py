@@ -90,9 +90,11 @@ def merge_linear(aligned,times,ref,ghost_stops=.75):
     return out,mask,{"motion_fraction":moving/(h*w),"exposure_count":len(aligned)}
 
 
-def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False):
+def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,preview=None):
     output=Path(output).resolve()
     report_path=Path(str(output)+".json")
+    if preview and (Path(preview).exists() or Path(preview).suffix.lower()!=".png"):
+        raise ValueError("Use a new PNG preview path")
     if output.exists() or report_path.exists() or output.suffix.lower() not in {".hdr",".exr"}:
         raise ValueError("Use a new .hdr or .exr output")
     source=sorted(p.resolve() for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in EXT)
@@ -173,6 +175,8 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False):
                 hdr,mask=projection.compose(files,solution,max_mp,root,seam_mode="graphcut")
                 report["geometry"]=solution[-1]
             hdrer.output(output,hdr,True)
+            if preview and not cv.imwrite(str(preview),auto.tone_map(hdr,mask)):
+                raise ValueError("Cannot write RAW preview")
             report.update(status="completed",dimensions=[hdr.shape[1],hdr.shape[0]],
                           coverage_fraction=float(mask.mean()))
             report["warnings"].append("Developed RAW values may clip during color conversion; sensor-level calibration and real-camera validation pending.")
@@ -193,12 +197,13 @@ def main():
     p.add_argument("--max-mp",type=float,default=24)
     p.add_argument("--projection",choices=["planar","spherical","cylindrical"],default="spherical")
     p.add_argument("--allow-partial",action="store_true")
+    p.add_argument("--preview")
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0:
         p.error("Positive finite pixel limit required")
     cv.setNumThreads(2)
     try:
-        run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial)
+        run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial,a.preview)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,subprocess.TimeoutExpired,np.linalg.LinAlgError) as exc:
         print(f"hdrer raw: {exc}",file=sys.stderr)
