@@ -94,9 +94,9 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
                 # Preserve linear uint16 values; never average 8-bit proxies.
                 warped=cv.warpPerspective(data[i],H,(w,h),flags=cv.INTER_LINEAR)
             if quality=="best" and purpose=="noise_reduce":
-                import localwarp
+                import meshwarp
                 try:
-                    warped,mask,details=localwarp.refine(guidance,target,mask,payload=warped)
+                    warped,mask,details=meshwarp.best(guidance,target,mask,payload=warped)
                     info.update(details)
                 except (ValueError,cv.error,MemoryError) as exc:info.update(local_refinement="global-fallback",local_reason=str(exc))
             elif purpose!="noise_reduce":
