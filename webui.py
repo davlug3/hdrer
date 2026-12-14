@@ -74,6 +74,25 @@ def validate_settings(data):
             "partial":data.get("partial") is True}
 
 
+def prompt_browser(url):
+    """Open the selected localhost URL after Enter, without blocking the server."""
+    try:
+        input("Press Enter to open the browser (Ctrl+C to stop)... ")
+    except (EOFError, OSError):
+        return
+    try:
+        opener=shutil.which("termux-open-url")
+        if opener:
+            subprocess.run([opener,url],check=True,timeout=15)
+        else:
+            import webbrowser
+            if not webbrowser.open(url):
+                raise RuntimeError("No browser launcher available")
+        print("Browser launch requested. Keep this terminal running.",flush=True)
+    except (OSError,subprocess.SubprocessError,RuntimeError) as exc:
+        print(f"Could not launch browser: {exc}. Open {url} manually.",flush=True)
+
+
 def serve(root,port):
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True)
     session_token=secrets.token_urlsafe(32)
@@ -368,6 +387,8 @@ def serve(root,port):
     cookie_name=f"hdrer_session_{port}"
     origin=f"http://127.0.0.1:{port}"
     print(f"Open {origin}/",flush=True)
+    if sys.stdin.isatty():
+        threading.Thread(target=prompt_browser,args=(origin+"/",),daemon=True).start()
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
