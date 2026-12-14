@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import progress
+import performance
 import live_preview
 import cv2 as cv
 import numpy as np
@@ -148,7 +149,7 @@ def main():
     a=s.add_parser("analyze");a.add_argument("source");a.add_argument("root");a.add_argument("mode",choices=["jpeg","raw"])
     e=s.add_parser("export");e.add_argument("master");e.add_argument("dest");e.add_argument("--ev",type=float,default=0)
     args=p.parse_args()
-    cv.setNumThreads(2)
+    performance.configure(cv)
     try:
         if args.task=="analyze": analyze_project(args.source,args.root,args.mode)
         else: export(args.master,args.dest,args.ev)
