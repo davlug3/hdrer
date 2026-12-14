@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 import progress
+import performance
 import live_preview
 import cv2 as cv
 import numpy as np
@@ -151,7 +152,7 @@ def main():
     p.add_argument("--max-mp",type=int,default=24);p.add_argument("--projection",choices=["planar","cylindrical","spherical"],default="planar")
     p.add_argument("--quality",choices=["best","fast"],default="best")
     p.add_argument("--allow-partial",action="store_true");p.add_argument("--no-crop",action="store_true")
-    a=p.parse_args();cv.setNumThreads(2)
+    a=p.parse_args();performance.configure(cv)
     if not 1<=a.max_mp<=200:p.error("Invalid pixel limit")
     try:run(a.folder,a.output,a.report,a.preview,a.max_mp,a.projection,a.quality,a.allow_partial,not a.no_crop)
     except (ValueError,OSError,cv.error,MemoryError,np.linalg.LinAlgError) as exc:print(str(exc),file=sys.stderr);return 1
