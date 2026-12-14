@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 import progress
+import performance
 import live_preview
 import cv2 as cv
 import numpy as np
@@ -225,7 +226,7 @@ def main():
     p.add_argument("--allow-partial",action="store_true");p.add_argument("--no-crop",action="store_true")
     p.add_argument("--review")
     p.add_argument("--purpose",choices=stack_merge.PURPOSES,default="noise_reduce")
-    a=p.parse_args();cv.setNumThreads(2)
+    a=p.parse_args();performance.configure(cv)
     if not 1<=a.max_mp<=200:p.error("Invalid pixel limit")
     try:run(a.folder,a.output,a.report,a.preview,a.max_mp,a.projection,a.quality,a.allow_partial,
             not a.no_crop,a.review,a.input_type,a.decoder,a.purpose)
