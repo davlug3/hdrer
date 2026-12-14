@@ -1,4 +1,5 @@
 """Constrained residual optical flow; reject uncertain or non-improving warps."""
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -20,6 +21,7 @@ def refine(source,target,valid,limit=900,payload=None,store=None):
     a,b=gray(target),gray(source)
     m=cv.resize(valid.astype(np.uint8),(sw,sh),interpolation=cv.INTER_NEAREST)>0
     # Flow from target coordinates to source sampling coordinates.
+    progress.update('Estimate residual optical flow')
     f=cv.calcOpticalFlowFarneback(a,b,None,.5,3,21,4,7,1.5,0)
     back=cv.calcOpticalFlowFarneback(b,a,None,.5,3,21,4,7,1.5,0)
     yy,xx=np.mgrid[:sh,:sw].astype(np.float32)
@@ -55,6 +57,7 @@ def refine(source,target,valid,limit=900,payload=None,store=None):
     # Evaluate the proxy displacement field in strips, not a full-frame float map.
     for y in range(0,h,rows):
         end=min(y+rows,h)
+        progress.update('Apply residual optical flow',y,h,'Image rows')
         yy,xx=np.mgrid[y:end,:w].astype(np.float32)
         px=(xx+.5)*sw/w-.5
         py=(yy+.5)*sh/h-.5
