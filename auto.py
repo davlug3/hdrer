@@ -142,6 +142,7 @@ def tone_map(hdr,mask,store=None):
     result=store.array(hdr.shape,np.uint16) if store else np.empty(hdr.shape,np.uint16)
     rows=frame_store.strip_rows(hdr.shape[1],100,store.budget if store else None,256)
     for y in range(0,hdr.shape[0],rows):
+        progress.update('Tone map preview',y,hdr.shape[0],'Image rows')
         sl=slice(y,min(y+rows,hdr.shape[0]))
         block=hdr[sl]
         luminance=block@coeff
