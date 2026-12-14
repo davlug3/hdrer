@@ -3,6 +3,7 @@
 Uses independently verified overlapping patch translations; unsupported nodes
 fall back to the global alignment. No inferred pixels or unconstrained warps.
 """
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -92,6 +93,7 @@ def refine(source,target,valid,payload=None,store=None):
     pixels=source if payload is None else payload
     if pixels.shape!=source.shape or valid.shape!=source.shape[:2]:
         raise ValueError("Mesh payload geometry mismatch")
+    progress.update('Evaluate local mesh control points')
     grid,info=field(source,target,valid)
     if grid is None:return pixels,valid,info
     h,w=valid.shape
@@ -107,6 +109,7 @@ def refine(source,target,valid,payload=None,store=None):
         v=valid.astype(np.uint8)*255
     for y in range(0,h,rows):
         end=min(y+rows,h)
+        progress.update('Apply verified mesh correction',y,h,'Image rows')
         yy,xx=np.mgrid[y:end,:w].astype(np.float32)
         displacement=cv.remap(grid,xx*(nx-1)/max(1,w-1),yy*(ny-1)/max(1,h-1),
                               cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
@@ -129,7 +132,7 @@ def best(source,target,valid,payload=None,store=None):
         return out,mask,{**info,"local_refinement":"mesh"}
     import localwarp
     try:
-        out,mask,details=localwarp.refine(source,target,valid,payload=pixels)
+        out,mask,details=localwarp.refine(source,target,valid,payload=pixels,store=store)
         if mask.mean()<valid.mean()-.02:
             return pixels,valid,{**info,"local_refinement":"coverage-fallback"}
         return out,mask,{**info,**details}
