@@ -15,7 +15,7 @@ import review
 import stitch_auto
 
 
-def merge(aligned,reference,strip=96):
+def merge(aligned,reference,strip=96,linear_input=False,linear_output=False):
     """Robust temporal average; keep reference in inconsistent moving regions.
 
     Uses local smoothed differences to distinguish coherent scene changes from
@@ -23,14 +23,22 @@ def merge(aligned,reference,strip=96):
     """
     target=next(im for i,im,mask,info in aligned if i==reference)
     h,w=target.shape[:2]
-    out=np.empty((h,w,3),np.uint16)
+    out=np.empty((h,w,3),np.float32 if linear_output else np.uint16)
+    def signal(im):
+        return im.astype(np.float32)/(65535 if linear_input else 255)
+    def linear(im):
+        return signal(im) if linear_input else stitch_auto.linearize(im)
+    def compare(im):
+        # Perceptual comparison improves sensitivity to motion in RAW shadows.
+        x=signal(im)
+        return np.sqrt(x) if linear_input else x
     counts=0; possible=0
     # Estimate noise from high-pass residuals of aligned frame pairs on proxies.
     thresholds={}
     for i,im,mask,info in aligned:
         if i==reference:continue
-        a=im[::4,::4].astype(np.float32)/255
-        b=target[::4,::4].astype(np.float32)/255
+        a=compare(im[::4,::4])
+        b=compare(target[::4,::4])
         diff=a-b
         hp=diff-cv.GaussianBlur(diff,(5,5),1)
         values=hp[mask[::4,::4]]
@@ -39,12 +47,12 @@ def merge(aligned,reference,strip=96):
     for y in range(0,h,strip):
         end=min(y+strip,h)
         start=max(0,y-8);stop=min(h,end+8)
-        ref=target[start:stop].astype(np.float32)/255
-        total=stitch_auto.linearize(target[start:stop])
+        ref=compare(target[start:stop])
+        total=linear(target[start:stop])
         weight=np.ones(ref.shape[:2],np.float32)
         for i,im,mask,info in aligned:
             if i==reference:continue
-            current=im[start:stop].astype(np.float32)/255
+            current=compare(im[start:stop])
             delta=current-ref
             smooth=cv.GaussianBlur(delta,(9,9),2)
             error=np.max(np.abs(smooth),axis=2)
@@ -55,10 +63,11 @@ def merge(aligned,reference,strip=96):
             residual=np.max(np.abs(delta),axis=2)
             accept=~bad
             wt=np.where(accept,np.minimum(1.,(thresholds[i]*3/np.maximum(residual,1e-6))**2),0).astype(np.float32)
-            total+=stitch_auto.linearize(im[start:stop])*wt[...,None]
+            total+=linear(im[start:stop])*wt[...,None]
             weight+=wt
         core=slice(y-start,end-start)
-        out[y:end]=stitch_auto.encode((total/weight[...,None])[core])
+        merged=(total/weight[...,None])[core]
+        out[y:end]=merged if linear_output else stitch_auto.encode(merged)
         counts+=float(weight[core].sum())
         possible+=(end-y)*w
     return out,{"mean_effective_weighted_frames":counts/possible,
