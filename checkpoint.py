@@ -44,6 +44,8 @@ def session(directory,key):
 def save(root,index,group,entry,hdr,mask,reference,crf):
     if root is None:
         return
+    from frame_store import require_disk
+    require_disk(root,hdr.nbytes+mask.nbytes+reference.nbytes+crf.nbytes+65536)
     dest=root/f"angle-{index:06d}.npz"
     fd,name=tempfile.mkstemp(prefix=".angle-",suffix=".npz",dir=root)
     try:
