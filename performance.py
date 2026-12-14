@@ -20,13 +20,21 @@ def cores():
 
 
 def available_memory():
+    available=None
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemAvailable:"):
-                return int(line.split()[1])*1024
+                available=int(line.split()[1])*1024
+                break
     except (OSError,ValueError,IndexError):
         pass
-    return None
+    for limit,current in (("/sys/fs/cgroup/memory.max","/sys/fs/cgroup/memory.current"),
+                          ("/sys/fs/cgroup/memory/memory.limit_in_bytes","/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+        try:
+            free=max(0,int(Path(limit).read_text())-int(Path(current).read_text()))
+            available=free if available is None else min(available,free)
+        except (OSError,ValueError):pass
+    return available
 
 
 def temperature():
@@ -88,8 +96,11 @@ def snapshot():
 def workers_for(budget,bytes_per_job):
     if not _config:return 1
     threads=_config["threads"]
+    available=available_memory()
+    if available is not None:
+        budget=min(budget,max(0,available//3))
     if _config["profile"]=="adaptive" and _config["explicit_threads"] is None:
-        current=plan("adaptive",available=available_memory(),temp=temperature())
+        current=plan("adaptive",available=available,temp=temperature())
         threads=min(threads,current["threads"])
     return max(1,min(threads,int(budget)//max(1,int(bytes_per_job))))
 
