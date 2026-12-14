@@ -142,20 +142,30 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
             files=[]; features=[]; camera_proxies=[]
             for k,g in enumerate(groups):
                 ims=[cv.imread(str(proxies/f"{i:08}.png"),cv.IMREAD_COLOR) for i in g]
-                ref_idx=registration.choose_reference(ims)
+                ref_idx,transforms,failures=registration.plan(ims)
                 ref=g[ref_idx]
                 h,w=ims[ref_idx].shape[:2]
-                aligned=[]; rejected=[]
+                aligned=[]; rejected=[{"index":g[row["index"]],"reason":row["reason"]} for row in failures]
+                registration_info=[]
                 if sum(im.shape[0]*im.shape[1] for im in ims)>max_mp*2e6:
                     raise ValueError("RAW bracket exceeds working-set budget")
-                for i,im in zip(g,ims):
+                for k,(H,details) in sorted(transforms.items()):
+                    i,im=g[k],ims[k]
                     linear=np.load(paths[i],mmap_mode="r")
                     try:
                         if i==ref:
                             aligned.append((i,linear,np.ones((h,w),bool)))
                         else:
-                            H,_,valid,_=registration.align(im,ims[ref_idx])
-                            aligned.append((i,cv.warpPerspective(linear,H,(w,h)),valid))
+                            guidance,valid=registration.warp(im,ims[ref_idx],H)
+                            warped=cv.warpPerspective(linear,H,(w,h))
+                            import localwarp
+                            try:
+                                warped,valid,refinement=localwarp.refine(guidance,ims[ref_idx],valid,payload=warped)
+                                details={**details,**refinement}
+                            except (ValueError,cv.error,MemoryError) as exc:
+                                details={**details,"local_refinement":"global-fallback","local_reason":str(exc)}
+                            aligned.append((i,warped,valid))
+                        registration_info.append({"source":i,**details,"valid_fraction":float(aligned[-1][2].mean())})
                     except (ValueError,cv.error) as exc:
                         rejected.append({"index":i,"reason":str(exc)})
                 if rejected and not allow_partial:
@@ -167,7 +177,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                                 (None,None,None,(w,h)))
                 gray,_=registration.proxy(ims[ref_idx],1200)
                 camera_proxies.append(gray)
-                report["groups"].append({"sources":g,"reference":ref,"rejected":rejected,**info})
+                report["groups"].append({"sources":g,"reference":ref,"rejected":rejected,"registration":registration_info,**info})
                 del ims,aligned,merged,valid
             if mode=="planar" or len(files)==1:
                 transforms,loops=auto.geometry(features)
