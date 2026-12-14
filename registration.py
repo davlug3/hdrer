@@ -267,9 +267,9 @@ def register(images,local_refine=False):
                 warped,mask=warp(im,target,H)
                 info={**info,"valid_fraction":float(mask.mean())}
                 if local_refine:
-                    import localwarp
+                    import meshwarp
                     try:
-                        warped,mask,details=localwarp.refine(warped,target,mask)
+                        warped,mask,details=meshwarp.best(warped,target,mask)
                         info.update(details)
                     except (ValueError,cv.error,MemoryError) as exc:
                         info.update(local_refinement='global-fallback',local_reason=str(exc))
