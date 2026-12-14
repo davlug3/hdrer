@@ -1,0 +1,12 @@
+# Engineering rules
+
+- Native Termux ARM64 without root or a display is the primary runtime. Desktop Linux is secondary.
+- Prefer official Termux packages; never assume Linux manylinux wheels work on Android.
+- Preserve originals. No silent resampling, clipping, output overwrite or fallback from true HDR to SDR.
+- Maintain explicit masks, scene-linear float32 radiance, common camera response and exposure scale.
+- Separate registration proxies from full-resolution rendering. No independent per-view tone mapping before a true HDR stitch.
+- Distinguish planar prototype, spherical geometry, exposure fusion and true HDR in docs and CLI.
+- Report unsupported codecs and ambiguous exposure metadata, rather than guessing.
+- Run python -m unittest discover -s tests -v. Add synthetic and real-data regression coverage for every imaging change.
+- Measure peak memory and elapsed time on real Android hardware before claiming Termux compatibility or performance. Document known defects and limitations in README.
+- Keep processing offline and preserve user privacy. Avoid unnecessary packages, GUI runtimes and cloud services.
