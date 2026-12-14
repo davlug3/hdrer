@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import workflows
 
@@ -95,10 +96,12 @@ def serve(root,port):
                     s["preview_file"]=job["preview_file"]
                 s["last_task"]=task
                 s["exit_code"]=code
+                s["task_finished_at"]=time.time()
                 save_json(path/"state.json",s)
                 jobs.pop(path.name,None)
         elif s["status"] in ("analyzing","rendering","exporting"):
             s["status"]="interrupted"
+            s["task_finished_at"]=time.time()
             save_json(path/"state.json",s)
         return s
 
@@ -109,9 +112,18 @@ def serve(root,port):
 
     def start(path,s,task,cmd):
         if busy():raise ValueError("Another task is running")
+        progress_file=path/"task-progress.json"
+        progress_file.unlink(missing_ok=True)
+        progress_file.with_suffix(".tmp").unlink(missing_ok=True)
+        env=worker_environment()
+        env["HDRER_PROGRESS_FILE"]=str(progress_file)
+        env["PYTHONUNBUFFERED"]="1"
         with (path/"task.log").open("wb") as log:
             proc=subprocess.Popen([sys.executable,*map(str,cmd)],stdout=log,
-                                  stderr=subprocess.STDOUT,start_new_session=True,env=worker_environment())
+                                  stderr=subprocess.STDOUT,start_new_session=True,env=env)
+        s["task_started_at"]=time.time()
+        s.pop("task_finished_at",None)
+        s.pop("exit_code",None)
         jobs[path.name]={"proc":proc,"task":task}
         s["status"]={"analyze":"analyzing","render":"rendering","export":"exporting"}[task]
         s["last_task"]=task
@@ -137,8 +149,21 @@ def serve(root,port):
         artifacts=[]
         if out and out.is_dir() and s["status"] not in ("rendering","exporting"):
             artifacts=[p.name for p in sorted(out.iterdir()) if p.is_file() and re.fullmatch(r"(panorama\.hdr|stitched\.png|preview\.png|report\.json|panorama\.hdr\.json|export-[0-9a-f]{8}\.(hdr|exr|png|tiff|jpg))",p.name)]
+        telemetry={}
+        try:
+            telemetry=read_json(path/"task-progress.json")
+        except (OSError,ValueError):
+            pass
+        task_active=s["status"] in ("analyzing","rendering","exporting")
+        if s.get("task_started_at") is not None:
+            telemetry["elapsed_seconds"]=max(0,round((time.time() if task_active else s.get("task_finished_at",time.time()))-s["task_started_at"],1))
+        if telemetry.get("updated_at") is not None:
+            telemetry["update_age_seconds"]=max(0,round(time.time()-telemetry["updated_at"],1))
+        if not task_active and s.get("exit_code")==0 and s["status"] in ("review","result"):
+            telemetry["overall"]=100
+        telemetry["cancel_requested"]=bool(jobs.get(path.name,{}).get("cancelled"))
         return {**s,"id":path.name,"count":len(list((path/"input").iterdir())),
-                "analysis":report,"log":tail,"artifacts":artifacts}
+                "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
