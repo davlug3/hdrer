@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -225,6 +226,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     progress.segment('Align exposure frames',.35,.75)
                     for k,(i,(H,info)) in enumerate(sorted(transforms.items())):
                         progress.step(f'Frame {k+1} of {len(transforms)}',k/len(transforms),(k+1)/len(transforms),f'Source {group[i]+1}')
+                        live_preview.publish(ims[i],f'Angle {angle+1}/{n} · source frame {k+1}/{len(transforms)}',reference=ims[ref],detail='Reference (left) · input exposure (right)')
                         try:
                             if i==ref:
                                 warped,valid=ims[i],store.mask(ims[ref].shape[:2])
@@ -234,6 +236,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                                     progress.update('Refine local geometry',detail='Mesh and optical-flow verification')
                                     warped,valid,details=store.refine(warped,ims[ref],valid)
                                     info={**info,**details}
+                            live_preview.publish(warped,f'Angle {angle+1}/{n} · aligned frame {k+1}/{len(transforms)}',reference=ims[ref],mask=valid,detail='Reference (left) · registered exposure (right)')
                             aligned.append((i,warped,valid,{**info,"valid_fraction":float(valid.mean())}))
                         except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
                             rejected.append({"index":i,"reason":str(exc)})
@@ -260,6 +263,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     if profile is not None:
                         merged,mask,reference,entry["lens"]=lens.correct(merged,mask,reference,profile)
                     checkpoint.save(cache,len(files),group,entry,merged,mask,reference,crf)
+                live_preview.publish(merged,f'Angle {angle+1}/{n} · merged HDR','Tone-mapped scene-linear preview',mask=mask,linear=True,force=True)
                 progress.segment('Save angle and extract panorama features',.96,1)
                 features.append(hdrer.proxy(reference) if len(ordered)>1 else
                                 (None,None,None,(reference.shape[1],reference.shape[0])))
@@ -298,6 +302,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 if 'seams' in solution[-1]:
                     report['seams']=solution[-1]['seams']
                 report["rendering"]={"mode":"disk-backed-rotational-"+blend_mode,"tile_size":tile_size,"bands":bands if blend_mode=="multiband" else None}
+            live_preview.publish(hdr,'Panorama · reconstructed HDR','Tone-mapped preview before master encoding',mask=mask,linear=True,force=True)
             report["coverage_fraction"]=float(mask.mean())
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
             progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
