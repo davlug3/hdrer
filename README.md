@@ -29,15 +29,15 @@ The strict engine also supports rotational bundle adjustment and partial spheric
 - **Photo Stitching:** ordinary overlapping JPEG/PNG photos, including small mosaics and vertical captures. No exposure metadata required. Auto projection defaults to planar and optional rectangular crop uses only covered pixels. Exports SDR 16-bit PNG/TIFF or JPEG.
 - **HDR Merge:** multiple different exposures of one reviewed angle.
 - **HDR Stitching:** multiple viewing angles with brackets.
-- **Noise Reduction:** independently captured similar-exposure JPEG/PNG or RAW photos of one or more viewing angles. Each angle is aligned and averaged with motion rejection; the cleaned views are then stitched in float precision. Singleton angles are retained and reported. RAW uses native LibRaw developed linear 16-bit data and requires compatible camera/exposure metadata. No CFA-domain denoising, sensor noise calibration or fixed-pattern noise removal guarantee.
+- **Stack Merge:** repeated similar-exposure JPEG/PNG or RAW photos of one or more viewing angles. Choose Automatic (observed majority consensus), Noise Reduction (reference-preserving temporal average), Remove People / Moving Objects (majority background consensus), or Clean Plate (at least two-thirds agreement). Singleton angles are retained and reported. All modes align handheld frames geometrically and use valid coverage masks. Best-quality noise reduction also uses guarded local optical flow, including on developed linear RAW data; consensus modes deliberately avoid local flow that might erase motion evidence. For multiple angles, merge each angle before float stitching.
 
 ```sh
 python stitch_auto.py /path/to/photos -o stitched.png --preview preview.png --report report.json
-python stack_auto.py /path/to/repeated-shots -o clean.png --preview clean-preview.png --report clean-report.json
+python stack_auto.py /path/to/repeated-shots --purpose remove_people -o clean.png --preview clean-preview.png --report clean-report.json
 python stack_auto.py /path/to/raw-stacks --input-type raw -o clean-raw.png --preview raw-preview.png --report raw-report.json
 ```
 
-Both commands produce display-referred SDR and never claim HDR reconstruction. Noise reduction is best with multiple sharp, independently captured frames and the same camera settings. In the Studio, choose Noise Reduction for RAW projects explicitly (RAW Automatic retains its existing HDR path). For multi-angle denoising, choose planar, cylindrical or spherical projection. Exposure bracketing within an angle still requires an HDR workflow. RAW group editing, real-camera RAW tests and per-angle exposure compensation remain pending. The projection selector is independent of image dimensions.
+These commands produce display-referred SDR, not reconstructed HDR. For people removal, take at least three shots (preferably five or more) from the same position, with the background visible in a majority of frames at each location. The algorithm merges actual agreeing observations, not generated content; if evidence is insufficient, the reference remains. Persistent foreground may remain or be mistaken for background, and strong parallax may prevent reliable registration. In the Studio choose Stack Merge explicitly for RAW (RAW Automatic retains its HDR path). RAW requires compatible exposure metadata and LibRaw. For multiple angles choose planar, cylindrical or spherical projection. Existing denoise API/CLI defaults remain noise reduction for compatibility. Exposure bracketing within an angle requires HDR. RAW group editing, real-camera tests, calibrated sensor noise models and cross-angle exposure compensation remain pending. The projection selector is independent of image dimensions.
 
 ## HDRer Studio
 
