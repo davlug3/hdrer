@@ -29,14 +29,15 @@ The strict engine also supports rotational bundle adjustment and partial spheric
 - **Photo Stitching:** ordinary overlapping JPEG/PNG photos, including small mosaics and vertical captures. No exposure metadata required. Auto projection defaults to planar and optional rectangular crop uses only covered pixels. Exports SDR 16-bit PNG/TIFF or JPEG.
 - **HDR Merge:** multiple different exposures of one reviewed angle.
 - **HDR Stitching:** multiple viewing angles with brackets.
-- **Noise Reduction:** multiple independently captured, similar-exposure JPEG/PNG photos of one viewing angle. Motion-aware weighted averaging reduces random noise while retaining reference regions on disagreement. Does not guarantee removal of fixed-pattern noise, blur or compression artifacts. No RAW denoising or multi-angle denoise-before-stitch yet.
+- **Noise Reduction:** independently captured similar-exposure JPEG/PNG or RAW photos of one or more viewing angles. Each angle is aligned and averaged with motion rejection; the cleaned views are then stitched in float precision. Singleton angles are retained and reported. RAW uses native LibRaw developed linear 16-bit data and requires compatible camera/exposure metadata. No CFA-domain denoising, sensor noise calibration or fixed-pattern noise removal guarantee.
 
 ```sh
 python stitch_auto.py /path/to/photos -o stitched.png --preview preview.png --report report.json
-python denoise.py /path/to/repeated-shots -o clean.png --preview clean-preview.png --report clean-report.json
+python stack_auto.py /path/to/repeated-shots -o clean.png --preview clean-preview.png --report clean-report.json
+python stack_auto.py /path/to/raw-stacks --input-type raw -o clean-raw.png --preview raw-preview.png --report raw-report.json
 ```
 
-Both commands produce display-referred SDR and never claim HDR reconstruction. Noise reduction is best with multiple sharp, independently captured frames and the same camera settings. The projection selector is independent of image dimensions.
+Both commands produce display-referred SDR and never claim HDR reconstruction. Noise reduction is best with multiple sharp, independently captured frames and the same camera settings. In the Studio, choose Noise Reduction for RAW projects explicitly (RAW Automatic retains its existing HDR path). For multi-angle denoising, choose planar, cylindrical or spherical projection. Exposure bracketing within an angle still requires an HDR workflow. RAW group editing, real-camera RAW tests and per-angle exposure compensation remain pending. The projection selector is independent of image dimensions.
 
 ## HDRer Studio
 
