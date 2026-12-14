@@ -173,3 +173,7 @@ See [the professional quality roadmap](docs/roadmap.md) for P0–P8 deliverables
 - [Termux OpenCV package](https://github.com/termux/termux-packages/tree/master/x11-packages/opencv)
 - [OpenCV HDR tutorial](https://docs.opencv.org/4.12.0/d3/db7/tutorial_hdr_imaging.html)
 - [OpenCV stitching API](https://docs.opencv.org/4.x/d1/d46/group__stitching.html)
+
+### Live resource usage
+
+The Studio workspace displays current combined server/worker resident memory (RSS), sampled peak RSS, CPU utilization normalized to available logical cores, allocated project file storage, temporary scratch files and free space on the project filesystem. The values refresh with project polling; the directory scan is cached for five seconds. Summed RSS may count shared pages twice; CPU/RAM do not include independent decoder subprocesses, and the peak is sampled rather than a kernel high-water mark. Android may restrict access to process or device memory statistics; inaccessible readings are shown as unavailable. No root or additional packages are required.
