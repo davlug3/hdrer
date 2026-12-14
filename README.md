@@ -89,17 +89,36 @@ Experimental. Native Termux is the primary target; desktop Linux is a secondary 
 
 ## Installation (Termux)
 
+For a fresh checkout:
+
 ```sh
-pkg update
-pkg install git x11-repo
-pkg install python python-numpy opencv-python exiftool
+pkg install git
 git clone https://github.com/davlug3/hdrer.git
 cd hdrer
-python -c 'import cv2, numpy; print(cv2.__version__)'
-python hdrer.py --help
+sh setup.sh --storage --start
 ```
 
-If the Python binding package name changes, run `pkg search opencv` and install the package that provides cv2. Do not install desktop opencv-python wheels into Termux. For shared photos run `termux-setup-storage` and use ~/storage/shared. Termux device installation has not yet been verified.
+For an existing checkout or the missing `libdbus-1.so` error:
+
+```sh
+cd ~/hdrer
+git pull --ff-only
+sh setup.sh --repair --start
+```
+
+The bootstrap uses the official Termux apt packages and explicitly installs D-Bus (required by Qt6/OpenCV). It checks OpenCV imports, required registration functions, JPEG/PNG/HDR codecs and HDRer worker imports. If a normal install fails the runtime probe, it retries with a targeted package repair. It never installs desktop Python wheels or manually creates shared-library symlinks.
+
+Optional switches: `--raw` installs LibRaw and compiles/checks the native decoder; `--storage` requests shared-storage access; `--upgrade` explicitly opts into a Termux package upgrade; `--check` only verifies dependencies. For mismatched Termux package versions, try `sh setup.sh --upgrade --repair`. Failed probes print package and shared-library diagnostics.
+
+For subsequent launches:
+
+```sh
+sh start.sh
+# Or choose another port:
+sh start.sh --port 8766
+```
+
+Open the complete private localhost URL printed by the server. Keep Termux running during rendering. Native Android installation is still awaiting device verification; desktop CI checks script logic, not Android package availability.
 
 ## Commands (initial baseline)
 
