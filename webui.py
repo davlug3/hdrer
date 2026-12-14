@@ -173,7 +173,7 @@ def serve(root,port):
         out=path/"renders"/attempt if attempt else None
         artifacts=[]
         if out and out.is_dir() and s["status"] not in ("rendering","exporting"):
-            artifacts=[p.name for p in sorted(out.iterdir()) if p.is_file() and re.fullmatch(r"(panorama\.hdr|stitched\.png|preview\.png|report\.json|panorama\.hdr\.json|export-[0-9a-f]{8}\.(hdr|exr|png|tiff|jpg))",p.name)]
+            artifacts=[p.name for p in sorted(out.iterdir()) if p.is_file() and re.fullmatch(r"(panorama\.hdr|stitched\.png|preview\.png|report\.json|geometry-spherical\.json|panorama\.hdr\.json|export-[0-9a-f]{8}\.(hdr|exr|png|tiff|jpg))",p.name)]
         telemetry={}
         try:
             telemetry=read_json(path/"task-progress.json")
@@ -349,7 +349,7 @@ def serve(root,port):
                             cmd=[BASE/"raw_auto.py",*common,"--projection",projection,"--preview",out/"preview.png"]
                             if chosen!="raw_auto":cmd+=["--workflow",chosen]
                         else:
-                            cmd=[BASE/"auto.py",*common,"--projection",projection,"--workflow",chosen,
+                            cmd=[BASE/("studio_hdr.py" if settings["projection"]=="auto" and projection=="spherical" else "auto.py"),*common,"--projection",projection,"--workflow",chosen,
                                  "--report",out/"report.json","--preview",out/"preview.png",
                                  "--checkpoint-dir",p/"checkpoints"]
                             if settings["quality"]=="best":cmd+=["--local-refine","--blend","multiband","--seam","graphcut"]
