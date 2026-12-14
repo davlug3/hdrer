@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import progress
+import performance
 import live_preview
 import cv2 as cv
 import numpy as np
@@ -353,7 +354,7 @@ def main():
     p.add_argument("--allow-partial",action="store_true")
     p.add_argument("--projection",choices=["planar","spherical","cylindrical"],default="planar")
     p.add_argument("--level",action="store_true",help="Optional horizontal wave correction in rotational mode")
-    p.add_argument("--threads",type=int,default=2)
+    p.add_argument("--threads",type=int,default=None,help="Override automatic processing thread selection")
     p.add_argument("--seam",choices=["feather","graphcut"],default="feather")
     p.add_argument("--local-refine",action="store_true")
     p.add_argument("--tile",type=int,choices=[128,256,512,1024],default=512)
@@ -364,9 +365,9 @@ def main():
     p.add_argument("--review")
     p.add_argument("--workflow",choices=["hdr_merge","hdr_stitch"])
     a=p.parse_args()
-    if not math.isfinite(a.max_mp) or a.max_mp<=0 or a.threads<1:
+    if not math.isfinite(a.max_mp) or a.max_mp<=0 or (a.threads is not None and a.threads<1):
         p.error("Positive finite pixel budget and thread count required")
-    cv.setNumThreads(a.threads)
+    performance.configure(cv,a.threads)
     try:
         run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir,a.review,a.workflow)
         return 0
