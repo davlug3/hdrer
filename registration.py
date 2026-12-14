@@ -127,6 +127,7 @@ def agreement(a,b,H):
 
 def phase_estimate(a,b):
     """Verified translation fallback for low-feature but textured scenes."""
+    if not hasattr(cv,"phaseCorrelate"):raise ValueError("Phase correlation unavailable in this OpenCV build")
     if a.shape!=b.shape:raise ValueError("Translation fallback requires equal proxies")
     h,w=a.shape
     if min(h,w)<32:raise ValueError("Proxy too small")
@@ -148,6 +149,7 @@ def phase_estimate(a,b):
 
 def refine_ecc(a,b,H,info):
     """Subpixel global residual refinement, accepted only with independent gain."""
+    if not hasattr(cv,"findTransformECC"):return H,{**info,"ecc_refinement":"unavailable"}
     old,n,good=agreement(a,b,H)
     if n<6 or old<.25:return H,info
     h,w=b.shape
