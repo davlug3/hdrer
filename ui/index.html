@@ -20,6 +20,12 @@
 </aside>
 <main id="workspace" tabindex="-1">
 <div id="error" role="alert" hidden></div>
+<div class="resource-strip" aria-label="Local resource usage" id="resources" hidden>
+ <div class="resource-item"><span class="resource-label">HDRer RAM</span><strong id="ramused">—</strong><span id="ramdetail" class="resource-detail">Awaiting reading</span></div>
+ <div class="resource-item"><span class="resource-label">HDRer CPU</span><strong id="cpuused">—</strong><meter id="cpumeter" min="0" max="100" value="0" aria-label="HDRer CPU utilization" hidden></meter><span id="cpudetail" class="resource-detail"></span></div>
+ <div class="resource-item"><span class="resource-label">Project storage</span><strong id="storageused">—</strong><span id="storagedetail" class="resource-detail"></span></div>
+ <div class="resource-item"><span class="resource-label">Device storage</span><strong id="diskused">—</strong><meter id="diskmeter" min="0" max="100" value="0" aria-label="Used storage on project volume" hidden></meter><span id="diskdetail" class="resource-detail"></span></div>
+</div>
 <section id="import" class="panel">
 <div class="page-heading"><h1>Import photos</h1><p>Add overlapping views, exposure brackets or repeated shots in any order.</p></div><div class="import-layout"><div class="import-media">
 <label class="drop" for="files"><svg class="uploadicon" width="44" height="44" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="2"/><circle cx="11" cy="12" r="2.5"/><path d="m3 23 8-7 5 5 5-6 8 8"/></svg><strong>Select photos</strong><span>Choose files from your device</span></label>
