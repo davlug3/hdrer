@@ -18,7 +18,7 @@ _highwater=0.
 def update(stage,done=None,total=None,detail="",fraction=None):
     global _last,_last_write,_stage_started,_stage_key,_highwater
     path=os.environ.get("HDRER_PROGRESS_FILE")
-    if not path:return
+    if not path and os.environ.get("HDRER_VERBOSE")!="1":return
     now=time.monotonic()
     lo,hi,_=_ranges[-1]
     trail=[name for _,_,name in _ranges if name]
@@ -40,14 +40,15 @@ def update(stage,done=None,total=None,detail="",fraction=None):
            "elapsed_seconds":round(now-_started,1),"stage_elapsed_seconds":round(elapsed,1),
            "stage_eta_seconds":round(eta,1) if eta is not None else None,
            "updated_at":time.time(),"history":list(_history)}
-    target=Path(path)
-    tmp=target.with_suffix(".tmp")
-    try:
-        tmp.write_text(json.dumps(event,allow_nan=False))
-        os.replace(tmp,target)
-    except OSError:
-        # Telemetry must not abort a valid render.
-        return
+    if path:
+        target=Path(path)
+        tmp=target.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(event,allow_nan=False))
+            os.replace(tmp,target)
+        except OSError:
+            # Telemetry must not abort a valid render.
+            pass
     _last=event;_last_write=now
     units=f" [{done}/{total}]" if measurable else ""
     print(f"{event['overall']:5.1f}% | {' / '.join(key)}{units} | {detail}",flush=True)
