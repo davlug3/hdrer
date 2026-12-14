@@ -1,0 +1,114 @@
+"""Bound bracket RAM independently of output dimensions.
+
+Original resolution is retained; only alignment/statistics proxies are reduced.
+Memory estimates are conservative planning hints, not an Android RAM guarantee.
+"""
+from pathlib import Path
+import shutil
+import os
+import numpy as np
+import cv2 as cv
+
+MiB=1024**2
+
+
+def memory_budget():
+    available=512*MiB
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                available=int(line.split()[1])*1024
+                break
+    except (OSError,ValueError,IndexError):
+        pass
+    for limit,current in (("/sys/fs/cgroup/memory.max","/sys/fs/cgroup/memory.current"),
+                          ("/sys/fs/cgroup/memory/memory.limit_in_bytes","/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+        try:
+            available=min(available,max(0,int(Path(limit).read_text())-int(Path(current).read_text())))
+        except (OSError,ValueError):pass
+    return max(16*MiB,min(512*MiB,int(available*.35)))
+
+
+def strip_rows(width,bytes_per_pixel=160,budget=None,maximum=128):
+    return max(1,min(maximum,(memory_budget() if budget is None else budget)//max(1,width*bytes_per_pixel*4)))
+
+
+class Store:
+    def __init__(self,root,budget=None):
+        self.root=Path(root)
+        self.root.mkdir(parents=True,exist_ok=True)
+        self.budget=memory_budget() if budget is None else int(budget)
+        self.serial=0
+        self.bytes_written=0
+
+    def array(self,shape,dtype):
+        nbytes=int(np.prod(shape,dtype=np.int64))*np.dtype(dtype).itemsize
+        if shutil.disk_usage(self.root).free<nbytes+64*MiB:
+            raise ValueError(f"Insufficient temporary storage: need another {nbytes/MiB:.0f} MiB plus reserve")
+        self.serial+=1
+        path=self.root/f"frame-{self.serial:06d}.npy"
+        out=np.lib.format.open_memmap(path,mode="w+",dtype=dtype,shape=shape)
+        self.bytes_written+=nbytes
+        return out
+
+    def put(self,im):
+        out=self.array(im.shape,im.dtype)
+        for y in range(0,im.shape[0],128):out[y:y+128]=im[y:y+128]
+        out.flush()
+        return out
+
+    def load(self,paths,reader):
+        frames=[]
+        for path in paths:
+            im=reader(path)
+            frames.append(self.put(im))
+            del im
+        return frames
+
+    def mask(self,shape):
+        out=self.array(shape,np.bool_)
+        out[:]=True
+        return out
+
+    def warp(self,source,target,H):
+        """Strip-wise global warp with interpolation-safe source validity."""
+        h,w=target.shape[:2]
+        if max(*source.shape[:2],h,w)>=32767:
+            raise ValueError("Source dimensions exceed OpenCV warp limits")
+        out=self.array((h,w,3),source.dtype)
+        mask=self.array((h,w),np.bool_)
+        # Erosion equivalent to registration.warp, using a halo per strip.
+        source_mask=self.array(source.shape[:2],np.uint8)
+        source_mask[:]=255
+        rows=strip_rows(w,32,self.budget)
+        for y in range(0,h,rows):
+            end=min(h,y+rows)
+            top,bottom=max(0,y-1),min(h,end+1)
+            shift=np.array([[1.,0.,0.],[0.,1.,-top],[0.,0.,1.]])
+            T=shift@H
+            color=cv.warpPerspective(source,T,(w,bottom-top),flags=cv.INTER_LINEAR)
+            valid=cv.warpPerspective(source_mask,T,(w,bottom-top),flags=cv.INTER_NEAREST)
+            valid=cv.erode(valid,np.ones((3,3),np.uint8),borderType=cv.BORDER_CONSTANT,borderValue=0)>0
+            core=slice(y-top,end-top)
+            out[y:end]=color[core]
+            mask[y:end]=valid[core]
+        out.flush();mask.flush()
+        if mask.mean()<.65:raise ValueError("Insufficient common valid area for stack")
+        return out,mask
+
+    def refine(self,source,target,valid,payload=None):
+        # Local full-resolution remapping still has pair-sized allocations.
+        # Under pressure keep verified global geometry, explicitly reported.
+        pixels=source if payload is None else payload
+        if valid.size*32>self.budget:
+            return pixels,valid,{"local_refinement":"memory-budget-global-fallback"}
+        import meshwarp
+        out,mask,info=meshwarp.best(source,target,valid,payload=pixels)
+        if out is not pixels:out=self.put(out)
+        if mask is not valid:mask=self.put(mask)
+        return out,mask,info
+
+    def report(self):
+        return {"storage":"disk-backed-frames","memory_budget_mib":round(self.budget/MiB,1),
+                "temporary_arrays_mib":round(self.bytes_written/MiB,1),
+                "resolution_policy":"native-resolution; no implicit downsampling"}
