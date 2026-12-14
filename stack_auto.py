@@ -1,4 +1,4 @@
-"""Denoise one or more angle stacks, then optionally stitch the cleaned views."""
+"""Merge aligned repeated angle stacks, then optionally stitch the results."""
 import argparse
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ import numpy as np
 
 import analyze
 import auto
-import denoise
+import stack_merge
 import hdrer
 import metadata
 import raw_auto
@@ -63,7 +63,7 @@ def raw_inventory(folder,root,decoder,max_mp,partial):
     return inv,[raw_paths[i] for i in ids]
 
 
-def group_merge(inventory,group,raw_paths,quality,partial,max_mp):
+def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_reduce'):
     records=[inventory["metadata"][i] for i in group]
     check_exposures(records)
     if raw_paths is not None:
@@ -83,39 +83,48 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp):
     for i,im in enumerate(ims):
         try:
             if i==ref:
-                aligned.append((i,data[i],np.ones((h,w),bool),{}));continue
+                aligned.append((i,data[i],np.ones((h,w),bool),{'model':'reference','valid_fraction':1.}));continue
             H,warped,mask,info=registration.align(im,target)
             if not compatible(warped,target,mask):
                 raise ValueError("Exposure/color mismatch or insufficient comparable pixels")
+            guidance=warped
             if raw_paths is not None:
                 # Preserve linear uint16 values; never average 8-bit proxies.
                 warped=cv.warpPerspective(data[i],H,(w,h),flags=cv.INTER_LINEAR)
-            elif quality=="best":
+            if quality=="best" and purpose=="noise_reduce":
                 import localwarp
-                try:warped,mask,details=localwarp.refine(warped,target,mask);info.update(details)
+                try:
+                    warped,mask,details=localwarp.refine(guidance,target,mask,payload=warped)
+                    info.update(details)
                 except (ValueError,cv.error,MemoryError) as exc:info.update(local_refinement="global-fallback",local_reason=str(exc))
+            elif purpose!="noise_reduce":
+                # Foreground removal relies on temporal disagreement. Do not use
+                # unconstrained local flow that could align moving people.
+                info["local_refinement"]="disabled-to-preserve-motion-evidence"
             aligned.append((i,warped,mask,info))
         except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
             rejected.append({"source":group[i],"reason":str(exc)})
     if rejected and not partial:raise ValueError("Rejected stack frames: "+str(rejected))
     if len(group)>1 and len(aligned)<2 and not partial:
         raise ValueError("No usable repeated exposure")
-    linear,stats=denoise.merge(aligned,ref,linear_input=raw_paths is not None,linear_output=True)
-    return linear,target,{"sources":group,"reference":group[ref],"rejected":rejected,**stats}
+    linear,stats=stack_merge.merge(aligned,ref,purpose,linear_input=raw_paths is not None)
+    return linear,target,{"sources":group,"reference":group[ref],"rejected":rejected,
+                          "registration":[{"source":group[i],**info} for i,im,mask,info in aligned],**stats}
 
 
 def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best",
-        partial=False,crop=True,review_path=None,input_type="jpeg",decoder=None):
+        partial=False,crop=True,review_path=None,input_type="jpeg",decoder=None,purpose="noise_reduce"):
     paths=[Path(output),Path(report_path),Path(preview)]
     if len({p.resolve() for p in paths})!=3 or any(p.exists() for p in paths):
         raise ValueError("Use distinct new output paths")
     if paths[0].suffix.lower()!=".png" or paths[2].suffix.lower()!=".png":
-        raise ValueError("Denoising produces SDR PNG")
+        raise ValueError("Stack merging produces SDR PNG")
+    if purpose not in stack_merge.PURPOSES:raise ValueError("Invalid stack purpose")
     if input_type not in ("jpeg","raw") or mode not in ("planar","cylindrical","spherical") or quality not in ("best","fast") or not 1<=max_mp<=200:
         raise ValueError("Invalid stack processing settings")
     if decoder is None:decoder=Path(__file__).parent/"native/hdrer-raw-decode"
     if input_type=="raw" and review_path:raise ValueError("RAW group editing is not available")
-    report={"status":"rendering","workflow":"denoise","input_type":input_type,
+    report={"status":"rendering","workflow":"stack_merge","stack_purpose":purpose,"input_type":input_type,
             "radiance_model":"developed linear RAW to SDR" if input_type=="raw" else "assumed sRGB to SDR",
             "groups":[],"warnings":[]}
     try:
@@ -136,11 +145,11 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
             report["warnings"]+=inventory["warnings"]
             files=[];features=[];proxies=[]
             for i,group in enumerate(groups):
-                print(f"Denoise angle {i+1}/{len(groups)}",flush=True)
-                linear,target,stats=group_merge(inventory,group,raw_paths,quality,partial,max_mp)
+                print(f"Merge angle {i+1}/{len(groups)}",flush=True)
+                linear,target,stats=group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose)
                 h,w=target.shape[:2]
                 report["groups"].append(stats)
-                if len(group)==1:report["warnings"].append(f"Angle {i+1} has one frame; no temporal denoising")
+                if len(group)==1:report["warnings"].append(f"Angle {i+1} has one frame; no temporal merge")
                 path=root/f"view-{i}.npz"
                 np.savez(path,hdr=linear,mask=np.ones((h,w),bool))
                 files.append(path)
@@ -167,7 +176,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
             if not cv.imwrite(str(paths[2]),small):raise ValueError("Cannot encode preview")
             report.update(status="completed",dimensions=[w,h],crop=[x0,y0,x1,y1],
                           coverage_fraction=float(mask.mean()),output_coverage=float(mask[y0:y1,x0:x1].mean()))
-            report["warnings"].append("Motion rejection is heuristic; fixed-pattern noise and blur may remain. Per-angle exposure compensation is not applied.")
+            report["warnings"].append("Temporal consensus is heuristic; persistent foreground, fixed-pattern noise and blur may remain. Per-angle exposure compensation is not applied.")
     except Exception as exc:
         report.update(status="failed",error=str(exc));raise
     finally:paths[1].write_text(json.dumps(report,allow_nan=False,indent=2))
@@ -185,10 +194,11 @@ def main():
     p.add_argument("--decoder",default=str(Path(__file__).parent/"native/hdrer-raw-decode"))
     p.add_argument("--allow-partial",action="store_true");p.add_argument("--no-crop",action="store_true")
     p.add_argument("--review")
+    p.add_argument("--purpose",choices=stack_merge.PURPOSES,default="noise_reduce")
     a=p.parse_args();cv.setNumThreads(2)
     if not 1<=a.max_mp<=200:p.error("Invalid pixel limit")
     try:run(a.folder,a.output,a.report,a.preview,a.max_mp,a.projection,a.quality,a.allow_partial,
-            not a.no_crop,a.review,a.input_type,a.decoder)
+            not a.no_crop,a.review,a.input_type,a.decoder,a.purpose)
     except (ValueError,OSError,cv.error,MemoryError,np.linalg.LinAlgError) as exc:print(str(exc),file=sys.stderr);return 1
     return 0
 
