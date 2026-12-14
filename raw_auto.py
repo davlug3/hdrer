@@ -1,0 +1,209 @@
+"""Experimental native LibRaw automatic pipeline; fixed-camera shutter brackets."""
+import argparse
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+import cv2 as cv
+import numpy as np
+
+import analyze
+import auto
+import hdrer
+import metadata
+import projection
+import registration
+import seams
+import tiles
+
+EXT={".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
+
+
+def decode(path,decoder,workspace):
+    dest=Path(workspace)/"decode.ppm"
+    try:
+        proc=subprocess.run([str(Path(decoder).resolve()),str(path),str(dest)],
+                            capture_output=True,text=True,timeout=180)
+        if proc.returncode:
+            raise ValueError(f"LibRaw failed for {path}: {proc.stderr.strip()}")
+        im=cv.imread(str(dest),cv.IMREAD_UNCHANGED)
+        if im is None or im.dtype!=np.uint16 or im.ndim!=3 or im.shape[2]!=3:
+            raise ValueError("Decoder did not produce 16-bit RGB")
+        return im
+    finally:
+        dest.unlink(missing_ok=True)
+
+
+def proxy(im):
+    x=im.astype(np.float32)/65535
+    s=np.where(x<=.0031308,12.92*x,1.055*np.power(x,1/2.4)-.055)
+    return np.round(np.clip(s,0,1)*255).astype(np.uint8)
+
+
+def merge_linear(aligned,times,ref,ghost_stops=.75):
+    """Linear radiance from developed uint16 data, with conservative motion fallback."""
+    if not aligned:
+        raise ValueError("Empty RAW bracket")
+    h,w=aligned[0][1].shape[:2]
+    out=np.zeros((h,w,3),np.float32)
+    mask=np.zeros((h,w),bool)
+    moving=0
+    ordered=sorted(aligned,key=lambda x:x[0]!=ref)
+    for y in range(0,h,128):
+        sl=slice(y,min(h,y+128))
+        shape=out[sl].shape
+        num=np.zeros(shape,np.float32)
+        den=np.zeros(shape,np.float32)
+        anchor=np.zeros(shape,np.float32)
+        quality=np.full(shape[:2],-1.,np.float32)
+        anchor_usable=np.zeros(shape[:2],bool)
+        for i,im,valid in ordered:
+            x=im[sl].astype(np.float32)/65535
+            v=valid[sl]
+            radiance=x/times[i]
+            well=np.min(np.minimum(x,1-x),axis=2)
+            usable=v&(well>.015)
+            score=well+((1. if i==ref else 0.)*usable)
+            select=v&(score>quality)
+            anchor[select]=radiance[select]
+            quality[select]=score[select]
+            anchor_usable[select]=usable[select]
+            mask[sl]|=v
+        motion=np.zeros(shape[:2],bool)
+        for i,im,valid in ordered:
+            x=im[sl].astype(np.float32)/65535
+            r=x/times[i]
+            weight=np.minimum(x,1-x)*valid[sl,...,None]
+            usable=(weight.min(axis=2)>.015)&anchor_usable
+            err=np.max(np.abs(np.log2(np.maximum(r,1e-8)/np.maximum(anchor,1e-8))),axis=2)
+            motion|=usable&(err>ghost_stops)
+            num+=r*weight
+            den+=weight
+        merged=np.divide(num,den,out=anchor.copy(),where=den>1e-8)
+        merged[motion]=anchor[motion]
+        merged[~mask[sl]]=0
+        out[sl]=merged
+        moving+=int(motion.sum())
+    return out,mask,{"motion_fraction":moving/(h*w),"exposure_count":len(aligned)}
+
+
+def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False):
+    output=Path(output).resolve()
+    report_path=Path(str(output)+".json")
+    if output.exists() or report_path.exists() or output.suffix.lower() not in {".hdr",".exr"}:
+        raise ValueError("Use a new .hdr or .exr output")
+    source=sorted(p.resolve() for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in EXT)
+    if not source:
+        raise ValueError("No supported RAW files found")
+    records,warnings=metadata.inventory(source)
+    records=[r for r in records if not r.get("duplicate_of")]
+    if any(r.get("error") for r in records):
+        raise ValueError("Unable to inventory RAW inputs")
+    times=auto.exposure_schedule(records)
+    report={"status":"rendering","source_records":records,"warnings":warnings,
+            "radiance_model":"libraw-linear-developed-fixed-camera","groups":[]}
+    try:
+        with tempfile.TemporaryDirectory(prefix="hdrer-raw-",dir=output.parent) as tmp:
+            root=Path(tmp); proxies=root/"proxies";proxies.mkdir()
+            paths=[]
+            # Store originals as disk-backed uint16 arrays; grouping uses native-size
+            # geometry via reduced proxies produced inside analyze.
+            for i,r in enumerate(records):
+                print(f"Decode RAW {i+1}/{len(records)}",file=sys.stderr)
+                im=decode(r["path"],decoder,root)
+                if im.shape[0]*im.shape[1]>max_mp*1e6:
+                    raise ValueError("RAW frame exceeds configured megapixel budget")
+                path=root/f"linear-{i}.npy"
+                np.save(path,im);paths.append(path)
+                p=proxy(im)
+                if not cv.imwrite(str(proxies/f"{i:08}.png"),p):
+                    raise ValueError("Cannot write grouping proxy")
+                del im,p
+            analysis=analyze.analyze(proxies)
+            if not analysis["groups"]:
+                raise ValueError("No RAW angle groups")
+            if (analysis["rejected"] or analysis["ambiguous"]) and not allow_partial:
+                raise ValueError("RAW grouping ambiguous; inspect inputs or allow partial")
+            # Identical display proxies can correspond to different RAW inputs.
+            # Do not silently drop their exposure information.
+            if analysis["duplicates"]:
+                raise ValueError("Identical RAW display proxies; separate source evidence required")
+            groups=[[int(Path(analysis["images"][i]).stem) for i in g] for g in analysis["groups"]]
+            files=[]; features=[]; camera_proxies=[]
+            for k,g in enumerate(groups):
+                ims=[cv.imread(str(proxies/f"{i:08}.png"),cv.IMREAD_COLOR) for i in g]
+                ref_idx=registration.choose_reference(ims)
+                ref=g[ref_idx]
+                h,w=ims[ref_idx].shape[:2]
+                aligned=[]; rejected=[]
+                if sum(im.shape[0]*im.shape[1] for im in ims)>max_mp*2e6:
+                    raise ValueError("RAW bracket exceeds working-set budget")
+                for i,im in zip(g,ims):
+                    linear=np.load(paths[i],mmap_mode="r")
+                    try:
+                        if i==ref:
+                            aligned.append((i,linear,np.ones((h,w),bool)))
+                        else:
+                            H,_,valid,_=registration.align(im,ims[ref_idx])
+                            aligned.append((i,cv.warpPerspective(linear,H,(w,h)),valid))
+                    except (ValueError,cv.error) as exc:
+                        rejected.append({"index":i,"reason":str(exc)})
+                if rejected and not allow_partial:
+                    raise ValueError("RAW registration rejected a frame")
+                merged,valid,info=merge_linear(aligned,times,ref)
+                file=root/f"view-{k}.npz"
+                np.savez(file,hdr=merged,mask=valid);files.append(file)
+                features.append(hdrer.proxy(ims[ref_idx]) if len(groups)>1 else
+                                (None,None,None,(w,h)))
+                gray,_=registration.proxy(ims[ref_idx],1200)
+                camera_proxies.append(gray)
+                report["groups"].append({"sources":g,"reference":ref,"rejected":rejected,**info})
+                del ims,aligned,merged,valid
+            if mode=="planar" or len(files)==1:
+                transforms,loops=auto.geometry(features)
+                if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
+                    raise ValueError("Inconsistent planar geometry")
+                report["geometry"]={"mode":"planar","loops":loops}
+                hdr,mask=tiles.compose(files,features,transforms,max_mp,root)
+            else:
+                solution=projection.solve(camera_proxies,[f[3] for f in features],mode)
+                hdr,mask=projection.compose(files,solution,max_mp,root,seam_mode="graphcut")
+                report["geometry"]=solution[-1]
+            hdrer.output(output,hdr,True)
+            report.update(status="completed",dimensions=[hdr.shape[1],hdr.shape[0]],
+                          coverage_fraction=float(mask.mean()))
+            report["warnings"].append("Developed RAW values may clip during color conversion; sensor-level calibration and real-camera validation pending.")
+    except Exception as exc:
+        report.update(status="failed",error=str(exc))
+        raise
+    finally:
+        with report_path.open("x") as f:
+            json.dump(report,f,indent=2,allow_nan=False)
+    return report
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("folder")
+    p.add_argument("-o","--output",required=True)
+    p.add_argument("--decoder",default=str(Path(__file__).parent/"native/hdrer-raw-decode"))
+    p.add_argument("--max-mp",type=float,default=24)
+    p.add_argument("--projection",choices=["planar","spherical","cylindrical"],default="spherical")
+    p.add_argument("--allow-partial",action="store_true")
+    a=p.parse_args()
+    if not math.isfinite(a.max_mp) or a.max_mp<=0:
+        p.error("Positive finite pixel limit required")
+    cv.setNumThreads(2)
+    try:
+        run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial)
+        return 0
+    except (ValueError,OSError,cv.error,MemoryError,subprocess.TimeoutExpired,np.linalg.LinAlgError) as exc:
+        print(f"hdrer raw: {exc}",file=sys.stderr)
+        return 1
+
+
+if __name__=="__main__":
+    sys.exit(main())
