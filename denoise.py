@@ -15,7 +15,7 @@ import review
 import stitch_auto
 
 
-def merge(aligned,reference,strip=96,linear_input=False,linear_output=False):
+def merge(aligned,reference,strip=96,linear_input=False,linear_output=False,store=None):
     """Robust temporal average; keep reference in inconsistent moving regions.
 
     Uses local smoothed differences to distinguish coherent scene changes from
@@ -23,7 +23,11 @@ def merge(aligned,reference,strip=96,linear_input=False,linear_output=False):
     """
     target=next(im for i,im,mask,info in aligned if i==reference)
     h,w=target.shape[:2]
-    out=np.empty((h,w,3),np.float32 if linear_output else np.uint16)
+    dtype=np.float32 if linear_output else np.uint16
+    if store:
+        import frame_store
+        strip=frame_store.strip_rows(w,100,store.budget,strip)
+    out=store.array((h,w,3),dtype) if store else np.empty((h,w,3),dtype)
     def signal(im):
         return im.astype(np.float32)/(65535 if linear_input else 255)
     def linear(im):
@@ -35,13 +39,14 @@ def merge(aligned,reference,strip=96,linear_input=False,linear_output=False):
     counts=0; possible=0
     # Estimate noise from high-pass residuals of aligned frame pairs on proxies.
     thresholds={}
+    step=max(4,int(np.ceil(max(h,w)/800)))
     for i,im,mask,info in aligned:
         if i==reference:continue
-        a=compare(im[::4,::4])
-        b=compare(target[::4,::4])
+        a=compare(im[::step,::step])
+        b=compare(target[::step,::step])
         diff=a-b
         hp=diff-cv.GaussianBlur(diff,(5,5),1)
-        values=hp[mask[::4,::4]]
+        values=hp[mask[::step,::step]]
         sigma=float(np.median(np.abs(values-np.median(values))))*1.4826 if values.size else .03
         thresholds[i]=float(np.clip(3*sigma,.025,.14))
     for y in range(0,h,strip):
@@ -105,9 +110,9 @@ def run(folder,output,report_path,preview,max_mp=24,quality="best",partial=False
         compatible=[]
         for i,im,mask,info in aligned:
             if i==ref:compatible.append((i,im,mask,info));continue
-            valid=mask[::4,::4].copy()
-            a=im[::4,::4].astype(np.float32)
-            b=target[::4,::4].astype(np.float32)
+            valid=mask[::step,::step].copy()
+            a=im[::step,::step].astype(np.float32)
+            b=target[::step,::step].astype(np.float32)
             valid &= (a.min(axis=2)>15)&(a.max(axis=2)<240)&(b.min(axis=2)>15)&(b.max(axis=2)<240)
             if valid.sum()<32 or abs(float(np.median((a-b)[valid])))>8:
                 report.setdefault("photometric_rejected",[]).append(i)
