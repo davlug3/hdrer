@@ -57,7 +57,7 @@ def crop_bounds(mask, crop):
     if not area:
         raise ValueError("No fully covered crop; disable rectangular crop")
     a,b,c,d=best
-    return x0+a*step,y0+b*step,min(x1,x0+c*step),min(y1,y0+d*step)
+    return tuple(map(int,(x0+a*step,y0+b*step,min(x1,x0+c*step),min(y1,y0+d*step))))
 
 
 def compose_views(files,features,proxies,max_mp,mode,quality,root,report):
