@@ -33,6 +33,16 @@ def strip_rows(width,bytes_per_pixel=160,budget=None,maximum=128):
     return max(1,min(maximum,(memory_budget() if budget is None else budget)//max(1,width*bytes_per_pixel*4)))
 
 
+def tile_size(budget=None):
+    b=memory_budget() if budget is None else budget
+    return 128 if b<64*MiB else 256 if b<192*MiB else 512
+
+
+def require_disk(root,nbytes):
+    if shutil.disk_usage(root).free<nbytes+64*MiB:
+        raise ValueError(f'Insufficient temporary storage: need another {nbytes/MiB:.0f} MiB plus reserve')
+
+
 class Store:
     def __init__(self,root,budget=None):
         self.root=Path(root)
@@ -43,8 +53,7 @@ class Store:
 
     def array(self,shape,dtype):
         nbytes=int(np.prod(shape,dtype=np.int64))*np.dtype(dtype).itemsize
-        if shutil.disk_usage(self.root).free<nbytes+64*MiB:
-            raise ValueError(f"Insufficient temporary storage: need another {nbytes/MiB:.0f} MiB plus reserve")
+        require_disk(self.root,nbytes)
         self.serial+=1
         path=self.root/f"frame-{self.serial:06d}.npy"
         out=np.lib.format.open_memmap(path,mode="w+",dtype=dtype,shape=shape)
@@ -97,16 +106,8 @@ class Store:
         return out,mask
 
     def refine(self,source,target,valid,payload=None):
-        # Local full-resolution remapping still has pair-sized allocations.
-        # Under pressure keep verified global geometry, explicitly reported.
-        pixels=source if payload is None else payload
-        if valid.size*32>self.budget:
-            return pixels,valid,{"local_refinement":"memory-budget-global-fallback"}
         import meshwarp
-        out,mask,info=meshwarp.best(source,target,valid,payload=pixels)
-        if out is not pixels:out=self.put(out)
-        if mask is not valid:mask=self.put(mask)
-        return out,mask,info
+        return meshwarp.best(source,target,valid,payload=payload,store=self)
 
     def report(self):
         return {"storage":"disk-backed-frames","memory_budget_mib":round(self.budget/MiB,1),
