@@ -33,7 +33,7 @@ Primary objective: best defensible image quality from arbitrary handheld exposur
 - P4 partial: geometric checks, motion/coverage metrics and explicit rejection reports. Local-warp and graph-cut fallbacks are reported. Quantitative seam assessment and adaptive retries pending.
 - P5 partial: disk-backed tiled planar composition and disk-backed rotational accumulation. Strip-based local warp, RAW merge and tone mapping reduce intermediate allocations. Full-frame source decode/export still allocate RAM; atomic completed-angle cache available; full-render resume, cancellation and thermal controls pending.
 - P6 partial: Radiance/EXR master (codec dependent), 16-bit PNG/TIFF preview. Color-managed export, Ultra HDR and GPano pending.
-- P7 partial: token-protected localhost job launcher with logs, preview and diagnostic report. Best/fast presets and checkpoint reuse added. Native gallery picker, group editing, RAW UI and interactive panorama controls pending.
+- P7 partial: guided localhost studio with persistent projects, browser picker imports, JPEG group editing, RAW automatic launcher, task cancellation, JPEG angle cache reuse, zoom, SDR preview controls and export. Native HDR display, immersive 360 preview, RAW group editing and Android browser testing pending.
 - P8 partial: desktop regression CI; native Android validation, real photo datasets and quality/performance benchmarks pending.
 
 Next: real handheld bracket evaluation, exposure calibration and robust grouping, parallax-aware alignment/seams, full 360 closure, color management, automatic lens calibration and full-render resume. Keep quality claims tied to test evidence.
