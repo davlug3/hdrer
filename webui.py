@@ -23,7 +23,9 @@ p,small{color:#c1cbd0;line-height:1.5}pre{white-space:pre-wrap;overflow-wrap:any
 <label for="folder">Photo folder (Termux path)</label><input id="folder" name="folder" required placeholder="/data/data/com.termux/files/home/storage/shared/DCIM/Brackets">
 <label for="mp">Maximum output megapixels</label><input id="mp" name="mp" type="number" value="12" min="1" max="200">
 <label for="projection">Projection</label><select id="projection" name="projection"><option value="planar">Planar (experimental)</option><option value="cylindrical">Cylindrical</option><option value="spherical">Spherical (partial panorama)</option></select>
-<small>Limit is not a guarantee of peak RAM. EXIF and fixed camera/ISO/aperture required. Originals are never modified.</small>
+<label for="quality">Blending quality</label><select id="quality" name="quality"><option value="best">Multiband + graph-cut + local refinement</option><option value="fast">Feather blending (lower resource use)</option></select>
+<small>Completed angle merges are cached for reuse. Lens calibration is available via the CLI.</small>
+<br><small>Limit is not a guarantee of peak RAM. EXIF and fixed camera/ISO/aperture required. Originals are never modified.</small>
 <br><button type="submit">Analyze and render</button></form></section>
 <section><h2>Processing jobs</h2><div id="jobs" aria-live="polite">Loading…</div></section>
 <script>
@@ -117,6 +119,9 @@ def serve(root, port):
                 source=Path(fields["folder"][0]).expanduser().resolve()
                 mp=int(fields["mp"][0])
                 projection=fields["projection"][0]
+                quality=fields["quality"][0]
+                if quality not in ("best","fast"):
+                    raise ValueError("Invalid quality")
                 if projection not in ("planar","spherical","cylindrical"):
                     raise ValueError("Invalid projection")
                 if not source.is_dir() or not 1<=mp<=200:
@@ -131,7 +136,8 @@ def serve(root, port):
                         process=subprocess.Popen([sys.executable,str(script),str(source),
                             "-o",str(d/"panorama.hdr"),"--report",str(d/"report.json"),
                             "--preview",str(d/"preview.png"),"--max-mp",str(mp),
-                            "--projection",projection],
+                            "--projection",projection,"--checkpoint-dir",str(root/"checkpoints")]
+                            + (["--blend","multiband","--seam","graphcut","--local-refine"] if quality=="best" else []),
                             stdout=log,stderr=subprocess.STDOUT)
                     jobs[job_id]={"process":process,"dir":d}
                 self.send_response(303)
