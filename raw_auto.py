@@ -90,7 +90,7 @@ def merge_linear(aligned,times,ref,ghost_stops=.75):
     return out,mask,{"motion_fraction":moving/(h*w),"exposure_count":len(aligned)}
 
 
-def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,preview=None):
+def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,preview=None,workflow=None):
     output=Path(output).resolve()
     report_path=Path(str(output)+".json")
     if preview and (Path(preview).exists() or Path(preview).suffix.lower()!=".png"):
@@ -134,6 +134,11 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
             if analysis["duplicates"]:
                 raise ValueError("Identical RAW display proxies; separate source evidence required")
             groups=[[int(Path(analysis["images"][i]).stem) for i in g] for g in analysis["groups"]]
+            if workflow=="hdr_merge" and (len(groups)!=1 or len(groups[0])<2):
+                raise ValueError("HDR Merge requires one angle with multiple RAW exposures")
+            if workflow=="hdr_stitch" and len(groups)<2:
+                raise ValueError("HDR Stitching requires multiple angles; use HDR Merge")
+            report["workflow"]=workflow or "raw_auto"
             files=[]; features=[]; camera_proxies=[]
             for k,g in enumerate(groups):
                 ims=[cv.imread(str(proxies/f"{i:08}.png"),cv.IMREAD_COLOR) for i in g]
@@ -198,12 +203,13 @@ def main():
     p.add_argument("--projection",choices=["planar","spherical","cylindrical"],default="spherical")
     p.add_argument("--allow-partial",action="store_true")
     p.add_argument("--preview")
+    p.add_argument("--workflow",choices=["hdr_merge","hdr_stitch"])
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0:
         p.error("Positive finite pixel limit required")
     cv.setNumThreads(2)
     try:
-        run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial,a.preview)
+        run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial,a.preview,a.workflow)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,subprocess.TimeoutExpired,np.linalg.LinAlgError) as exc:
         print(f"hdrer raw: {exc}",file=sys.stderr)
