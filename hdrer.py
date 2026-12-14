@@ -82,8 +82,10 @@ def proxy(im):
     small = cv.resize(im, (max(1, round(w * scale)), max(1, round(h * scale))),
                       interpolation=cv.INTER_AREA) if scale < 1 else im
     s = np.diag([small.shape[1] / w, small.shape[0] / h, 1.0])
-    k, d = cv.SIFT_create(nfeatures=5000).detectAndCompute(
-        cv.cvtColor(small, cv.COLOR_BGR2GRAY), None)
+    from registration import rootsift
+    gray=cv.createCLAHE(2.,(8,8)).apply(cv.cvtColor(small,cv.COLOR_BGR2GRAY))
+    k, d = cv.SIFT_create(nfeatures=5000,contrastThreshold=.025).detectAndCompute(gray,None)
+    d=rootsift(d)
     if d is None or len(k) < 16:
         raise ValueError("Insufficient textured features in reference image")
     return k, d, s, (w, h)
@@ -93,13 +95,12 @@ def relative(a, b):
     # Map the current view b into the preceding view a.
     ka, da, sa, _ = a
     kb, db, sb, _ = b
-    matches = cv.BFMatcher(cv.NORM_L2).knnMatch(db, da, k=2)
-    good = [pair[0] for pair in matches if len(pair) == 2
-            and pair[0].distance < 0.72 * pair[1].distance]
-    if len(good) < 16:
+    from registration import mutual
+    good=mutual(db,da,cv.NORM_L2,.78)
+    if len(good)<16:
         raise ValueError("Insufficient overlap between adjacent views")
-    src = np.float32([kb[m.queryIdx].pt for m in good])
-    dst = np.float32([ka[m.trainIdx].pt for m in good])
+    src=np.float32([kb[i].pt for i,j in good])
+    dst=np.float32([ka[j].pt for i,j in good])
     H, mask = cv.findHomography(src, dst, cv.RANSAC, 3.0)
     if H is None or mask is None or mask.sum() < 12 or mask.mean() < 0.45:
         raise ValueError("Unreliable panorama homography")
