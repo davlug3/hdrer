@@ -1,0 +1,111 @@
+"""Rotational camera graph with global bundle adjustment and float HDR warping.
+
+Partial spherical/cylindrical panoramas only; 360 seam closure and parallax
+compensation are not implemented. OpenCV detail API capability is checked at runtime.
+"""
+import math
+from pathlib import Path
+import shutil
+
+import cv2 as cv
+import numpy as np
+
+
+def solve(images, sizes, mode, level=False):
+    if len(images)<2 or len(images)!=len(sizes):
+        raise ValueError("Rotational projection requires at least two views")
+    if mode not in ("spherical","cylindrical"):
+        raise ValueError("Unknown rotational projection")
+    finder=cv.SIFT_create(nfeatures=4000)
+    features=[cv.detail.computeImageFeatures2(finder,im) for im in images]
+    # OpenCV's default upper confidence cutoff can suppress very strong matches.
+    try:
+        matcher=cv.detail.BestOf2NearestMatcher_create(False,.3,6,6,10.)
+    except (TypeError,cv.error):
+        matcher=cv.detail.BestOf2NearestMatcher_create(False,.3)
+    pairs=matcher.apply2(features)
+    matcher.collectGarbage()
+    edges=[(m.src_img_idx,m.dst_img_idx) for m in pairs
+           if m.src_img_idx>=0 and m.dst_img_idx>=0 and m.confidence>.3 and m.num_inliers>=15]
+    seen={0}
+    while True:
+        expanded=seen|{j for i,j in edges if i in seen}|{i for i,j in edges if j in seen}
+        if expanded==seen:
+            break
+        seen=expanded
+    if len(seen)!=len(images):
+        raise ValueError("Disconnected rotational camera graph")
+    ok,cameras=cv.detail.HomographyBasedEstimator().apply(features,pairs,None)
+    if not ok:
+        raise ValueError("Camera initialization failed")
+    for camera in cameras:
+        camera.R=camera.R.astype(np.float32)
+    adjust=cv.detail.BundleAdjusterRay()
+    adjust.setConfThresh(.3)
+    refinement=np.zeros((3,3),np.uint8)
+    refinement[0,0]=1
+    adjust.setRefinementMask(refinement)
+    ok,cameras=adjust.apply(features,pairs,cameras)
+    if not ok:
+        raise ValueError("Global camera bundle adjustment failed")
+    rotations=[c.R.astype(np.float32) for c in cameras]
+    if level:
+        rotations=cv.detail.waveCorrect(rotations,cv.detail.WAVE_CORRECT_HORIZ)
+    intrinsics=[]
+    focals=[]
+    for camera,im,(w,h),R in zip(cameras,images,sizes,rotations):
+        K=camera.K().astype(np.float32)
+        K[0,:]*=w/im.shape[1]
+        K[1,:]*=h/im.shape[0]
+        if not np.isfinite(K).all() or not np.isfinite(R).all() or not .15*w<K[0,0]<20*w:
+            raise ValueError("Implausible camera focal length or rotation")
+        intrinsics.append(K)
+        focals.append(float(K[0,0]))
+    scale=float(np.median(focals))
+    warper=cv.PyRotationWarper(mode,scale)
+    rois=[warper.warpRoi(size,K,R) for size,K,R in zip(sizes,intrinsics,rotations)]
+    return warper,intrinsics,rotations,rois,{"mode":mode,"bundle_adjusted":True,
+        "warp_scale":scale,"verified_edges":len(edges)//2,"focal_lengths_px":focals,
+        "horizon_leveling":bool(level)}
+
+
+def compose(files,solution,max_mp,workspace):
+    warper,Ks,Rs,rois,info=solution
+    lo=np.min([[x,y] for x,y,w,h in rois],axis=0)
+    hi=np.max([[x+w,y+h] for x,y,w,h in rois],axis=0)
+    w,h=map(int,hi-lo)
+    if min(w,h)<=0 or max(w,h)>=32767 or w*h>max_mp*1_000_000:
+        raise ValueError(f"Rotational canvas {w}x{h} exceeds limits or crosses wrap seam")
+    if shutil.disk_usage(workspace).free<w*h*29:
+        raise ValueError("Insufficient working disk space")
+    root=Path(workspace)
+    accum=np.memmap(root/"projection-sum.f32",dtype=np.float32,mode="w+",shape=(h,w,3))
+    weights=np.memmap(root/"projection-weight.f32",dtype=np.float32,mode="w+",shape=(h,w))
+    accum[:]=0
+    weights[:]=0
+    for file,K,R in zip(files,Ks,Rs):
+        with np.load(file) as data:
+            im,mask=data["hdr"],data["mask"].astype(np.float32)
+        xy,coverage=warper.warp(mask,K,R,cv.INTER_LINEAR,cv.BORDER_CONSTANT)
+        xy2,color=warper.warp(im*mask[...,None],K,R,cv.INTER_LINEAR,cv.BORDER_CONSTANT)
+        if xy!=xy2 or coverage.shape!=color.shape[:2]:
+            raise ValueError("Projection mask and color mismatch")
+        color/=np.maximum(coverage,1e-8)[...,None]
+        valid=(coverage>.99).astype(np.uint8)
+        dist=cv.distanceTransform(np.pad(valid,1),cv.DIST_L2,3)[1:-1,1:-1]
+        weight=np.minimum(dist/64.,1.)
+        x,y=map(int,np.array(xy)-lo)
+        rh,rw=weight.shape
+        if min(x,y)<0 or x+rw>w or y+rh>h:
+            raise ValueError("Projection exceeded estimated bounds")
+        accum[y:y+rh,x:x+rw]+=color*weight[...,None]
+        weights[y:y+rh,x:x+rw]+=weight
+    output=np.memmap(root/"projection-output.f32",dtype=np.float32,mode="w+",shape=(h,w,3))
+    mask=np.memmap(root/"projection-mask.bool",dtype=np.bool_,mode="w+",shape=(h,w))
+    for y in range(0,h,256):
+        rows=slice(y,min(y+256,h))
+        output[rows]=accum[rows]/np.maximum(weights[rows],1e-12)[...,None]
+        mask[rows]=weights[rows]>0
+    output.flush()
+    mask.flush()
+    return output,mask
