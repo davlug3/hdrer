@@ -23,11 +23,26 @@ This mode can estimate relative exposure from unsaturated aligned pixels with an
 
 The strict engine also supports rotational bundle adjustment and partial spherical/cylindrical projection. The estimated-photometry engine remains planar. Guarded residual optical flow and graph-cut seam selection are opt-in. They can fall back to global alignment or feather blending with diagnostics. Neither engine guarantees full 360 seam closure or strong parallax correction. On-device tests are deferred by request; desktop CI does not establish Termux compatibility.
 
+## Photo workflows
+
+- **Automatic:** suggests a mode from viewing-angle groups and exposure metadata; ambiguous cases require a manual choice.
+- **Photo Stitching:** ordinary overlapping JPEG/PNG photos, including small mosaics and vertical captures. No exposure metadata required. Auto projection defaults to planar and optional rectangular crop uses only covered pixels. Exports SDR 16-bit PNG/TIFF or JPEG.
+- **HDR Merge:** multiple different exposures of one reviewed angle.
+- **HDR Stitching:** multiple viewing angles with brackets.
+- **Noise Reduction:** multiple independently captured, similar-exposure JPEG/PNG photos of one viewing angle. Motion-aware weighted averaging reduces random noise while retaining reference regions on disagreement. Does not guarantee removal of fixed-pattern noise, blur or compression artifacts. No RAW denoising or multi-angle denoise-before-stitch yet.
+
+```sh
+python stitch_auto.py /path/to/photos -o stitched.png --preview preview.png --report report.json
+python denoise.py /path/to/repeated-shots -o clean.png --preview clean-preview.png --report clean-report.json
+```
+
+Both commands produce display-referred SDR and never claim HDR reconstruction. Noise reduction is best with multiple sharp, independently captured frames and the same camera settings. The projection selector is independent of image dimensions.
+
 ## HDRer Studio
 
 Run `python webui.py` and open the private localhost URL printed in the terminal. Create a project, select photos from the Android browser file picker, and analyze. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
 
-Choose Best quality (multiband, graph-cut and local refinement for JPEG/PNG) or Fast, and choose the panorama shape. Render tasks show stage progress and logs. Cancel and retry to reuse cached completed JPEG angles. Projects, imported copies and results persist under the workspace. Final panorama composition restarts on retry; RAW jobs restart entirely.
+Choose a processing mode and Best quality or Fast. The automatic projection option defaults to planar for ordinary stitching and spherical for HDR stitching; single-angle jobs require no projection. Explicit projection and crop controls remain available. Render tasks show stage progress and logs. Cancel and retry to reuse cached completed JPEG angles. Projects, imported copies and results persist under the workspace. Final panorama composition restarts on retry; RAW jobs restart entirely.
 
 Inspect the tone-mapped panorama with zoom, adjust SDR exposure, and create PNG, TIFF, JPEG, Radiance HDR or codec-dependent OpenEXR exports. Download the diagnostic report. Imported photos are copied into the local workspace; monitor disk space. The preview is SDR, not a native HDR-display or immersive 360 viewer. Native Android browser/device validation is deferred.
 
