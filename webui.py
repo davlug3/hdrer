@@ -125,17 +125,17 @@ def serve(root,port):
             if self.headers.get("Host")!=f"127.0.0.1:{port}":return None
             p=urllib.parse.urlsplit(self.path).path
             return p[len(prefix):] if p.startswith(prefix) else None
-        def headers(self,status,kind,size):
+        def response_headers(self,status,kind,size):
             self.send_response(status);self.send_header("Content-Type",kind)
             self.send_header("Content-Length",str(size));self.send_header("Cache-Control","no-store")
             self.send_header("Referrer-Policy","no-referrer");self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         def send(self,status,data):
             data=json.dumps(data,allow_nan=False).encode()
-            self.headers(status,"application/json",len(data));self.end_headers();self.wfile.write(data)
+            self.response_headers(status,"application/json",len(data));self.end_headers();self.wfile.write(data)
         def file(self,path,attachment=False):
             if not path.is_file():return self.send(404,{"error":"File not found"})
-            self.headers(200,mimetypes.guess_type(path.name)[0] or "application/octet-stream",path.stat().st_size)
+            self.response_headers(200,mimetypes.guess_type(path.name)[0] or "application/octet-stream",path.stat().st_size)
             if attachment:self.send_header("Content-Disposition",'attachment; filename="'+path.name+'"')
             self.end_headers()
             with path.open("rb") as f:shutil.copyfileobj(f,self.wfile)
