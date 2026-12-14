@@ -15,6 +15,7 @@ import hdrer
 import registration
 import radiance
 import tiles
+import seams
 import projection as project
 
 
@@ -136,7 +137,8 @@ def tone_map(hdr,mask):
     return np.round(np.clip(srgb,0,1)*65535).astype(np.uint16)
 
 
-def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False):
+def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False,
+        seam_mode="feather",local_refine=False,tile_size=512):
     paths=[Path(output),Path(report_path)]+([Path(preview)] if preview else [])
     if len({p.resolve() for p in paths})!=len(paths) or any(p.exists() for p in paths):
         raise ValueError("Output/report paths must be different and new")
@@ -169,7 +171,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 if pixels>max_mp*1_000_000*2:
                     raise ValueError("Bracket working set exceeds configured pixel budget")
                 times=all_times[group]
-                ref,aligned,rejected=registration.register(ims)
+                ref,aligned,rejected=registration.register(ims,local_refine=local_refine)
                 entry={"sources":group,"reference":group[ref],"rejected":rejected,
                        "registration":[{"source":group[i],**info} for i,_,_,info in aligned]}
                 report["render_groups"].append(entry)
@@ -198,12 +200,19 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
                 if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
                     raise ValueError("Inconsistent panorama loop geometry; global optimization required")
-                hdr,mask=tiles.compose(files,features,transforms,max_mp,tmp)
-                report["rendering"]={"mode":"disk-backed-tiled-feather","tile_size":512}
+                if seam_mode=="graphcut":
+                    try:
+                        files,report["seams"]=seams.optimize(files,features,transforms,tmp)
+                    except (ValueError,cv.error,MemoryError) as exc:
+                        report["seams"]={"mode":"feather-fallback","reason":str(exc)}
+                hdr,mask=tiles.compose(files,features,transforms,max_mp,tmp,tile=tile_size)
+                report["rendering"]={"mode":"disk-backed-tiled-feather","tile_size":tile_size}
             else:
                 solution=project.solve(camera_proxies,[f[3] for f in features],projection_mode,level)
                 report["geometry"]=solution[-1]
-                hdr,mask=project.compose(files,solution,max_mp,tmp)
+                hdr,mask=project.compose(files,solution,max_mp,tmp,seam_mode=seam_mode,tile_size=tile_size)
+                if 'seams' in solution[-1]:
+                    report['seams']=solution[-1]['seams']
                 report["rendering"]={"mode":"disk-backed-rotational-feather"}
             report["coverage_fraction"]=float(mask.mean())
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
@@ -234,12 +243,15 @@ def main():
     p.add_argument("--projection",choices=["planar","spherical","cylindrical"],default="planar")
     p.add_argument("--level",action="store_true",help="Optional horizontal wave correction in rotational mode")
     p.add_argument("--threads",type=int,default=2)
+    p.add_argument("--seam",choices=["feather","graphcut"],default="feather")
+    p.add_argument("--local-refine",action="store_true")
+    p.add_argument("--tile",type=int,choices=[128,256,512,1024],default=512)
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0 or a.threads<1:
         p.error("Positive finite pixel budget and thread count required")
     cv.setNumThreads(a.threads)
     try:
-        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level)
+        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
         print(f"hdrer auto: {exc}",file=sys.stderr)
