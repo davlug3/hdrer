@@ -14,6 +14,7 @@ import analyze
 import hdrer
 import registration
 import radiance
+import tiles
 
 
 def exposure_schedule(records):
@@ -122,8 +123,7 @@ def compose(files,features,transforms,max_mp):
 
 def tone_map(hdr,mask):
     """Global luminance compression, sRGB encoding; no per-angle tone mapping."""
-    pixels=hdr[mask]
-    if not len(pixels):
+    if not np.any(mask):
         raise ValueError("No valid output coverage")
     luminance=hdr@np.array([.0722,.7152,.2126],np.float32)
     key=max(float(np.percentile(luminance[mask],50)),1e-8)
@@ -192,7 +192,8 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False):
             report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
             if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
                 raise ValueError("Inconsistent panorama loop geometry; global optimization required")
-            hdr,mask=compose(files,features,transforms,max_mp)
+            hdr,mask=tiles.compose(files,features,transforms,max_mp,tmp)
+            report["rendering"]={"mode":"disk-backed-tiled-feather","tile_size":512}
             report["coverage_fraction"]=float(mask.mean())
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
             hdrer.output(output,hdr,True)
