@@ -223,6 +223,11 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     progress.segment('Choose reference and match features',.15,.35)
                     ref,transforms,rejected=registration.plan(ims)
                     aligned=[]
+                    # Registration has already solved all source transforms.
+                    # Keep only pending inputs, the reference, and accepted aligned buffers.
+                    for i in range(len(ims)):
+                        if i not in transforms and i!=ref:ims[i]=None
+                    store.prune(ims)
                     progress.segment('Align exposure frames',.35,.75)
                     for k,(i,(H,info)) in enumerate(sorted(transforms.items())):
                         progress.step(f'Frame {k+1} of {len(transforms)}',k/len(transforms),(k+1)/len(transforms),f'Source {group[i]+1}')
@@ -240,6 +245,14 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                             aligned.append((i,warped,valid,{**info,"valid_fraction":float(valid.mean())}))
                         except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
                             rejected.append({"index":i,"reason":str(exc)})
+                        finally:
+                            if i!=ref:ims[i]=None
+                            warped=valid=None
+                            keep=[*ims,*(a for item in aligned for a in item[1:3])]
+                            reclaimed=store.prune(keep)
+                            del keep
+                            if reclaimed:
+                                progress.update('Release completed frame buffers',detail=f'{reclaimed/frame_store.MiB:.0f} MiB scratch files released')
                     if not aligned:raise ValueError("No usable aligned exposures")
                     entry={"sources":group,"reference":group[ref],"rejected":rejected,
                            "registration":[{"source":group[i],**info} for i,_,_,info in aligned]}
@@ -260,6 +273,8 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     entry.update(quality)
                     reference=ims[ref]
                     del ims,aligned
+                    distinct=None;item=None
+                    store.prune([merged,mask,reference])
                     if profile is not None:
                         merged,mask,reference,entry["lens"]=lens.correct(merged,mask,reference,profile)
                     checkpoint.save(cache,len(files),group,entry,merged,mask,reference,crf)
@@ -270,9 +285,14 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 if projection_mode!="planar":
                     gray,_=registration.proxy(reference,1200)
                     camera_proxies.append(gray)
-                path=Path(tmp)/f"{len(files)}.npz"
-                frame_store.require_disk(tmp,merged.nbytes+mask.nbytes)
-                np.savez(path,hdr=merged,mask=mask)
+                # The checkpoint already contains the exact hdr/mask members
+                # the compositors need. Avoid a second full-resolution copy.
+                if cache is not None:
+                    path=cache/f"angle-{len(files):06d}.npz"
+                else:
+                    path=Path(tmp)/f"{len(files)}.npz"
+                    frame_store.require_disk(tmp,merged.nbytes+mask.nbytes)
+                    np.savez(path,hdr=merged,mask=mask)
                 files.append(path)
                 del merged,mask,reference,cached
                 if 'scratch' in locals():
