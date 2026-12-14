@@ -100,20 +100,28 @@ for name in optional:
     if not hasattr(cv, name):
         print("WARNING: OpenCV lacks " + name + "; related advanced processing may be unavailable.", flush=True)
 img = np.full((16, 16, 3), 100, np.uint8)
-for ext, value in ((".jpg", img), (".png", img.astype(np.uint16)*257),
-                   (".hdr", img.astype(np.float32)/10)):
+for ext, value in ((".jpg", img), (".png", img.astype(np.uint16)*257)):
     try:
         ok, encoded = cv.imencode(ext, value)
         decoded = cv.imdecode(encoded, cv.IMREAD_UNCHANGED) if ok else None
         if decoded is None:
             raise ValueError("codec round-trip failed")
     except Exception as exc:
-        if ext == ".hdr":
-            print("WARNING: Radiance HDR codec unavailable; SDR workflows can still run:", exc, flush=True)
-            continue
         print("Required image codec failed: " + ext + ": " + str(exc), file=sys.stderr)
         raise SystemExit(3)
-print("HDRer core imports and SDR codecs: OK", flush=True)
+try:
+    import tempfile
+    from pathlib import Path
+    import rgbe
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/"probe.hdr"
+        linear=img.astype(np.float32)/10
+        rgbe.write(path,linear)
+        np.testing.assert_allclose(rgbe.read(path),linear,rtol=.01)
+except Exception as exc:
+    print("Native HDR codec check failed:", exc, file=sys.stderr)
+    raise SystemExit(3)
+print("HDRer core imports, SDR codecs and native Radiance HDR: OK", flush=True)
 PY
 }
 
