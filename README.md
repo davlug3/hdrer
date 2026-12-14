@@ -11,7 +11,7 @@ python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png \
 python webui.py --port 8765
 ```
 
-The default strict renderer uses compatible EXIF exposures and a shared calibrated response, conservative registration, planar graph geometry, motion-aware merging and tiled float compositing. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. A diagnostic JSON report accompanies the master. The web launcher uses this strict mode and prints a private localhost session URL.
+The default strict renderer uses compatible EXIF exposures and a shared calibrated response, conservative registration, planar graph geometry, motion-aware merging and tiled float compositing. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. A diagnostic JSON report accompanies the master. The web launcher uses this strict mode and prints the stable localhost address.
 
 For missing or incompatible exposure metadata, explicitly opt into the separate approximate photometry prototype:
 
@@ -41,7 +41,7 @@ These commands produce display-referred SDR, not reconstructed HDR. For people r
 
 ## HDRer Studio
 
-Run `python webui.py` and open the private localhost URL printed in the terminal. Create a project, select photos from the Android browser file picker, and analyze. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
+Run `python webui.py` and open `http://127.0.0.1:8765/`. Create a project, select photos from the Android browser file picker, and analyze. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
 
 Choose a processing mode and Best quality or Fast. The automatic projection option defaults to planar for ordinary stitching and spherical for HDR stitching; single-angle jobs require no projection. Explicit projection and crop controls remain available. Render, analysis and export tasks show estimated overall progress, measured frame/row/view counters, current operation, elapsed time, stage-only ETA when measurable, recent stage history and a copyable technical log. Native operations without a measurable counter display an indeterminate stage bar and time since the last report. Overall progress uses workflow stage weights, not predicted runtime; 100% is set only after the process exits successfully. Cancel and retry to reuse cached completed JPEG angles. Projects, imported copies and results persist under the workspace. Final panorama composition restarts on retry; RAW jobs restart entirely.
 
@@ -134,7 +134,7 @@ sh start.sh
 sh start.sh --port 8766
 ```
 
-Open the complete private localhost URL printed by the server. Keep Termux running during rendering. The setup and launcher set the Termux library search path for their own process tree, and Studio explicitly passes it to processing workers. Restart any previously running server after upgrading. For manual troubleshooting, use `LD_LIBRARY_PATH="$PREFIX/lib" python webui.py`. Native Android installation is still awaiting device verification; desktop CI checks script logic, not Android package availability.
+Open `http://127.0.0.1:8765/` (or the configured port). The home page issues a per-server HttpOnly SameSite session cookie; API access requires that cookie. After a server restart, reload the home page. Studio is bound to loopback and rejects foreign Host/Origin and cross-site requests. It is intended for a trusted local device, not public hosting. Keep Termux running during rendering. The setup and launcher set the Termux library search path for their own process tree, and Studio explicitly passes it to processing workers. Restart any previously running server after upgrading. For manual troubleshooting, use `LD_LIBRARY_PATH="$PREFIX/lib" python webui.py`. Native Android installation is still awaiting device verification; desktop CI checks script logic, not Android package availability.
 
 ## Commands (initial baseline)
 
