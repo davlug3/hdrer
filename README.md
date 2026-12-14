@@ -2,6 +2,25 @@
 
 Offline high-quality HDR merging and panorama stitching for Android/Termux.
 
+## Automatic handheld rendering (experimental)
+
+```sh
+python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png
+python webui.py --port 8765
+```
+
+The default renderer uses compatible EXIF exposures and a shared calibrated response, conservative registration, planar graph geometry, motion-aware merging and tiled float compositing. A diagnostic JSON report accompanies the master. The web launcher uses this strict mode and prints a private localhost session URL.
+
+For missing or incompatible exposure metadata, explicitly opt into the separate approximate photometry prototype:
+
+```sh
+python hdrer.py auto /path/to/photos -o estimated.hdr --allow-estimated
+```
+
+This mode can estimate relative exposure from unsaturated aligned pixels with an assumed sRGB response. It is not guaranteed to recover true scene radiance from processed JPEGs. Review its separate diagnostic report, rejected frames and coverage. This path is experimental and does not yet share all strict-mode safeguards or preview options.
+
+Both engines currently use planar geometry, not spherical bundle adjustment or full parallax correction. Local Commander / native Android tests are deferred by request. Desktop CI does not establish Termux compatibility.
+
 ## Primary workflow
 
 Capture in any camera app, with handheld auto bracketing or manual exposure variation. Import the unordered source folder. HDRer will group similar angles, align and deghost each group, merge scene-linear HDR per angle, then solve and blend the panorama globally. No fixed bracket count or tripod required by the target workflow.
