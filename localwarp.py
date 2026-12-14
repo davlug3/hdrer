@@ -37,13 +37,20 @@ def refine(source,target,valid,limit=900):
     for c in range(2):
         f[...,c]=cv.GaussianBlur(f[...,c]*good,(0,0),2)/np.maximum(weight,1e-5)
         f[...,c]*=np.clip((weight-.65)/.3,0,1)
-    flow=cv.resize(f,(w,h),interpolation=cv.INTER_LINEAR)
-    flow[...,0]*=w/sw
-    flow[...,1]*=h/sh
-    yy,xx=np.mgrid[:h,:w].astype(np.float32)
-    mx,my=xx+flow[...,0],yy+flow[...,1]
-    warped=cv.remap(source,mx,my,cv.INTER_LINEAR)
-    mask=cv.remap(valid.astype(np.float32),mx,my,cv.INTER_LINEAR)>.999
+    warped=np.empty_like(source)
+    mask=np.zeros_like(valid)
+    valid_u8=valid.astype(np.uint8)*255
+    # Evaluate the proxy displacement field in strips, not a full-frame float map.
+    for y in range(0,h,256):
+        end=min(y+256,h)
+        yy,xx=np.mgrid[y:end,:w].astype(np.float32)
+        px=(xx+.5)*sw/w-.5
+        py=(yy+.5)*sh/h-.5
+        flow=cv.remap(f,px,py,cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
+        mx=xx+flow[...,0]*(w/sw)
+        my=yy+flow[...,1]*(h/sh)
+        warped[y:end]=cv.remap(source,mx,my,cv.INTER_LINEAR)
+        mask[y:end]=cv.remap(valid_u8,mx,my,cv.INTER_LINEAR)==255
     return warped,mask,{"local_refinement":"accepted","trusted_proxy_fraction":float(good.mean()),
                        "proxy_error_before":float(before[support].mean()),
                        "proxy_error_after":float(after[support].mean())}
