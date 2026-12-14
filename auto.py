@@ -15,6 +15,7 @@ import hdrer
 import registration
 import radiance
 import tiles
+import projection as project
 
 
 def exposure_schedule(records):
@@ -135,7 +136,7 @@ def tone_map(hdr,mask):
     return np.round(np.clip(srgb,0,1)*65535).astype(np.uint16)
 
 
-def run(folder,output,report_path,max_mp,preview=None,allow_partial=False):
+def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False):
     paths=[Path(output),Path(report_path)]+([Path(preview)] if preview else [])
     if len({p.resolve() for p in paths})!=len(paths) or any(p.exists() for p in paths):
         raise ValueError("Output/report paths must be different and new")
@@ -153,6 +154,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False):
             raise ValueError("Ambiguous groups or unreadable inputs; inspect analysis or explicitly allow partial")
         all_times=exposure_schedule(report["metadata"])
         features=[]
+        camera_proxies=[]
         with tempfile.TemporaryDirectory(prefix="hdrer-") as tmp:
             # Calibrate once from the first usable multi-exposure angle.
             # Process one angle at a time and keep radiance on disk.
@@ -184,16 +186,25 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False):
                 entry.update(quality)
                 features.append(hdrer.proxy(ims[ref]) if len(ordered)>1 else
                                 (None,None,None,(ims[ref].shape[1],ims[ref].shape[0])))
+                if projection_mode!="planar":
+                    gray,_=registration.proxy(ims[ref],1200)
+                    camera_proxies.append(gray)
                 path=Path(tmp)/f"{len(files)}.npz"
                 np.savez(path,hdr=merged,mask=mask)
                 files.append(path)
                 del ims,aligned,merged,mask
-            transforms,loops=geometry(features)
-            report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
-            if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
-                raise ValueError("Inconsistent panorama loop geometry; global optimization required")
-            hdr,mask=tiles.compose(files,features,transforms,max_mp,tmp)
-            report["rendering"]={"mode":"disk-backed-tiled-feather","tile_size":512}
+            if projection_mode=="planar" or len(features)==1:
+                transforms,loops=geometry(features)
+                report["geometry"]={"mode":"planar-tree","loop_disagreement":loops}
+                if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
+                    raise ValueError("Inconsistent panorama loop geometry; global optimization required")
+                hdr,mask=tiles.compose(files,features,transforms,max_mp,tmp)
+                report["rendering"]={"mode":"disk-backed-tiled-feather","tile_size":512}
+            else:
+                solution=project.solve(camera_proxies,[f[3] for f in features],projection_mode,level)
+                report["geometry"]=solution[-1]
+                hdr,mask=project.compose(files,solution,max_mp,tmp)
+                report["rendering"]={"mode":"disk-backed-rotational-feather"}
             report["coverage_fraction"]=float(mask.mean())
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
             hdrer.output(output,hdr,True)
@@ -201,7 +212,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False):
                 if not cv.imwrite(str(preview),tone_map(hdr,mask)):
                     raise ValueError("Preview encoding failed")
             report["status"]="completed"
-            report["warnings"].append("Planar geometry, approximate encoded-camera calibration, feather blending and heuristic motion detection; not production quality.")
+            report["warnings"].append("Approximate encoded-camera calibration, feather blending and heuristic motion detection; rotational mode has no 360 closure or parallax correction; not production quality.")
     except Exception as exc:
         report["status"]="failed"
         report["error"]=str(exc)
@@ -220,13 +231,15 @@ def main():
     p.add_argument("--preview")
     p.add_argument("--max-mp",type=float,default=12)
     p.add_argument("--allow-partial",action="store_true")
+    p.add_argument("--projection",choices=["planar","spherical","cylindrical"],default="planar")
+    p.add_argument("--level",action="store_true",help="Optional horizontal wave correction in rotational mode")
     p.add_argument("--threads",type=int,default=2)
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0 or a.threads<1:
         p.error("Positive finite pixel budget and thread count required")
     cv.setNumThreads(a.threads)
     try:
-        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial)
+        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
         print(f"hdrer auto: {exc}",file=sys.stderr)
