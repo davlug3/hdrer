@@ -89,6 +89,31 @@ class StudioTests(unittest.TestCase):
                     self.assertEqual(result["review"],[[0]])
                     with self.assertRaises(urllib.error.HTTPError):
                         req(f"api/{project}/review",{"groups":[[0],[0]]})
+                    # Exercise actual SDR stack rendering through the browser API.
+                    pid=json.loads(req("api/projects",{"name":"Noise stack"}))["id"]
+                    rng=np.random.default_rng(42)
+                    scene=rng.integers(30,220,(200,280,3),np.uint8)
+                    for i in range(3):
+                        noisy=np.clip(scene.astype(float)+rng.normal(0,3,scene.shape),0,255).astype(np.uint8)
+                        ok,buf=cv.imencode(".png",noisy);self.assertTrue(ok)
+                        req(f"api/{pid}/upload",buf.tobytes(),{"X-Filename":f"frame{i}.png"})
+                    settings={"mode":"jpeg","workflow":"denoise","quality":"fast","mp":1,"projection":"auto"}
+                    req(f"api/{pid}/analyze",settings)
+                    for _ in range(100):
+                        st=json.loads(req(f"api/{pid}"))
+                        if st["status"]!="analyzing":break
+                        time.sleep(.1)
+                    self.assertEqual(st["status"],"review",st["log"])
+                    req(f"api/{pid}/review",{"groups":[[0,1,2]]})
+                    req(f"api/{pid}/render",settings)
+                    for _ in range(100):
+                        st=json.loads(req(f"api/{pid}"))
+                        if st["status"]!="rendering":break
+                        time.sleep(.1)
+                    self.assertEqual(st["status"],"result",st["log"])
+                    self.assertIn("stitched.png",st["artifacts"])
+                    self.assertNotIn("panorama.hdr",st["artifacts"])
+                    self.assertGreater(len(req(f"api/{pid}/download/stitched.png")),100)
                 finally:
                     p.terminate();p.wait(timeout=10)
 
