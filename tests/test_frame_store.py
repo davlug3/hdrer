@@ -93,6 +93,18 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(webui.validate_settings({"mp":24})["mp"],24)
         with self.assertRaises(ValueError):webui.validate_settings({"mp":201})
 
+    def test_prune_keeps_live_buffers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=frame_store.Store(tmp)
+            live=store.put(np.ones((20,30,3),np.uint8))
+            unused=store.put(np.zeros((20,30,3),np.uint8))
+            path=Path(unused.filename)
+            del unused
+            self.assertGreater(store.prune([live]),0)
+            self.assertFalse(path.exists())
+            self.assertTrue(Path(live.filename).exists())
+            np.testing.assert_array_equal(live,1)
+
     def test_memory_and_disk_guards(self):
         self.assertLess(frame_store.strip_rows(6000,budget=16*1024**2),
                         frame_store.strip_rows(6000,budget=512*1024**2))
