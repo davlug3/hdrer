@@ -1,164 +1,275 @@
 #!/usr/bin/env python3
-"""Local-only browser front end for the experimental automatic pipeline."""
+"""Private localhost HDRer studio. One processing task at a time."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import html
 import json
+import mimetypes
+import os
 from pathlib import Path
+import re
 import secrets
+import shutil
+import signal
 import subprocess
 import sys
 import threading
 import urllib.parse
 
-PAGE="""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HDRer</title><style>
-*{box-sizing:border-box}body{font:16px system-ui;background:#141719;color:#eef2f3;margin:0}
-main{max-width:780px;margin:auto;padding:24px}section{background:#22272b;border:1px solid #394147;border-radius:14px;padding:20px;margin:16px 0}
-h1{font-size:30px}h2{font-size:20px}label{display:block;margin:14px 0 5px}input,select,button{font:inherit;padding:12px;border-radius:8px}input,select{width:100%;color:inherit;background:#15191b;border:1px solid #646c72}button{background:#b6e5ce;border:0;color:#14251e;font-weight:700;margin-top:16px}
-p,small{color:#c1cbd0;line-height:1.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}img{width:100%;border-radius:8px}a{color:#b6e5ce}
-</style><main><h1>HDRer</h1><p>Offline handheld HDR panorama · experimental engine</p>
-<section><h2>Import photos</h2><form method="post" action="start">
-<label for="folder">Photo folder (Termux path)</label><input id="folder" name="folder" required placeholder="/data/data/com.termux/files/home/storage/shared/DCIM/Brackets">
-<label for="mp">Maximum output megapixels</label><input id="mp" name="mp" type="number" value="12" min="1" max="200">
-<label for="projection">Projection</label><select id="projection" name="projection"><option value="planar">Planar (experimental)</option><option value="cylindrical">Cylindrical</option><option value="spherical">Spherical (partial panorama)</option></select>
-<label for="quality">Blending quality</label><select id="quality" name="quality"><option value="best">Multiband + graph-cut + local refinement</option><option value="fast">Feather blending (lower resource use)</option></select>
-<small>Completed angle merges are cached for reuse. Lens calibration is available via the CLI.</small>
-<br><small>Limit is not a guarantee of peak RAM. EXIF and fixed camera/ISO/aperture required. Originals are never modified.</small>
-<br><button type="submit">Analyze and render</button></form></section>
-<section><h2>Processing jobs</h2><div id="jobs" aria-live="polite">Loading…</div></section>
-<script>
-async function refresh(){try{let res=await fetch('jobs',{cache:'no-store'});let data=await res.json();let root=document.getElementById('jobs');root.replaceChildren();if(!data.length){root.textContent='No jobs yet.';return;}
-for(let j of data){let div=document.createElement('section');let heading=document.createElement('h2');heading.textContent=j.id+' · '+j.status;div.append(heading);let log=document.createElement('pre');log.textContent=j.log;div.append(log);if(j.preview){let im=document.createElement('img');im.src='preview/'+j.id;im.alt='Tone-mapped panorama preview';div.append(im);}if(j.report){let a=document.createElement('a');a.href='report/'+j.id;a.textContent='View diagnostic report';div.append(a);}root.append(div);}}catch(e){document.getElementById('jobs').textContent='Unable to read job status.';}}
-refresh();setInterval(refresh,2000);
-</script></main></html>"""
+BASE=Path(__file__).resolve().parent
+EXT={".jpg",".jpeg",".png",".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
+ENCODED={".jpg",".jpeg",".png"}
+MAX_FILE=256*1024**2
+MAX_FILES=250
 
 
-def serve(root, port):
-    root=Path(root).resolve()
-    root.mkdir(parents=True,exist_ok=True)
-    token=secrets.token_urlsafe(24)
-    prefix="/"+token+"/"
+def save_json(path,data):
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data,allow_nan=False))
+    os.replace(tmp,path)
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def project_path(root,pid):
+    if not re.fullmatch(r"[0-9a-f]{16}",pid):
+        raise ValueError("Invalid project")
+    path=root/pid
+    if not path.is_dir() or not (path/"state.json").is_file():
+        raise ValueError("Unknown project")
+    return path
+
+
+def validate_settings(data):
+    mode=data.get("mode","jpeg")
+    projection=data.get("projection","spherical")
+    quality=data.get("quality","best")
+    mp=data.get("mp",24)
+    if mode not in ("jpeg","raw") or projection not in ("planar","cylindrical","spherical") or quality not in ("best","fast"):
+        raise ValueError("Invalid processing settings")
+    if type(mp) is not int or not 1<=mp<=200:
+        raise ValueError("Pixel limit must be 1–200 MP")
+    return {"mode":mode,"projection":projection,"quality":quality,"mp":mp,
+            "partial":data.get("partial") is True}
+
+
+def serve(root,port):
+    root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True)
+    prefix="/"+secrets.token_urlsafe(24)+"/"
+    lock=threading.RLock()
     jobs={}
-    lock=threading.Lock()
-    script=Path(__file__).resolve().with_name("auto.py")
+
+    def state(path):
+        s=read_json(path/"state.json")
+        job=jobs.get(path.name)
+        if job is not None:
+            code=job["proc"].poll()
+            if code is not None:
+                task=job["task"]
+                s["status"]="cancelled" if job.get("cancelled") else "failed" if code else {
+                    "analyze":"review","render":"result","export":"result"}[task]
+                if code==0 and task=="analyze":
+                    s["review"]=None
+                s["last_task"]=task
+                s["exit_code"]=code
+                save_json(path/"state.json",s)
+                jobs.pop(path.name,None)
+        elif s["status"] in ("analyzing","rendering","exporting"):
+            s["status"]="interrupted"
+            save_json(path/"state.json",s)
+        return s
+
+    def busy():
+        for pid in list(jobs):
+            state(root/pid)
+        return bool(jobs)
+
+    def start(path,s,task,cmd):
+        if busy():raise ValueError("Another task is running")
+        with (path/"task.log").open("wb") as log:
+            proc=subprocess.Popen([sys.executable,*map(str,cmd)],stdout=log,
+                                  stderr=subprocess.STDOUT,start_new_session=True)
+        jobs[path.name]={"proc":proc,"task":task}
+        s["status"]={"analyze":"analyzing","render":"rendering","export":"exporting"}[task]
+        s["last_task"]=task
+        save_json(path/"state.json",s)
+
+    def describe(path):
+        s=state(path)
+        a=path/"analysis.json"
+        log=path/"task.log"
+        tail=""
+        if log.exists():
+            with log.open("rb") as f:
+                f.seek(max(0,log.stat().st_size-16000));tail=f.read().decode(errors="replace")
+        report=read_json(a) if a.exists() and s["status"]!="analyzing" else None
+        if report:
+            report=dict(report)
+            report["images"]=[Path(p).name for p in report["images"]]
+            report["metadata"]=[{"sha256":r["sha256"],"exposure":r["exposure"],"tags":r["tags"]} for r in report["metadata"]]
+        attempt=s.get("attempt")
+        out=path/"renders"/attempt if attempt else None
+        artifacts=[]
+        if out and out.is_dir() and s["status"] not in ("rendering","exporting"):
+            artifacts=[p.name for p in sorted(out.iterdir()) if p.is_file() and re.fullmatch(r"(panorama\.hdr|preview\.png|report\.json|panorama\.hdr\.json|export-[0-9a-f]{8}\.(hdr|exr|png|tiff|jpg))",p.name)]
+        return {**s,"id":path.name,"count":len(list((path/"input").iterdir())),
+                "analysis":report,"log":tail,"artifacts":artifacts}
 
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self,fmt,*args):
-            # Keep the session token out of request logs.
-            pass
-
-        def send(self,status,data,content_type):
-            if isinstance(data,str):
-                data=data.encode()
-            self.send_response(status)
-            self.send_header("Content-Type",content_type)
-            self.send_header("Content-Length",str(len(data)))
-            self.send_header("Cache-Control","no-store")
-            self.send_header("Referrer-Policy","no-referrer")
-            self.send_header("X-Content-Type-Options","nosniff")
-            self.send_header("Content-Security-Policy","default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
-            self.end_headers()
-            self.wfile.write(data)
-
+        def log_message(self,*args):pass
         def route(self):
-            if self.headers.get("Host")!=f"127.0.0.1:{port}":
-                return None
-            path=urllib.parse.urlsplit(self.path).path
-            return path[len(prefix):] if path.startswith(prefix) else None
-
+            if self.headers.get("Host")!=f"127.0.0.1:{port}":return None
+            p=urllib.parse.urlsplit(self.path).path
+            return p[len(prefix):] if p.startswith(prefix) else None
+        def headers(self,status,kind,size):
+            self.send_response(status);self.send_header("Content-Type",kind)
+            self.send_header("Content-Length",str(size));self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer");self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        def send(self,status,data):
+            data=json.dumps(data,allow_nan=False).encode()
+            self.headers(status,"application/json",len(data));self.end_headers();self.wfile.write(data)
+        def file(self,path,attachment=False):
+            if not path.is_file():return self.send(404,{"error":"File not found"})
+            self.headers(200,mimetypes.guess_type(path.name)[0] or "application/octet-stream",path.stat().st_size)
+            if attachment:self.send_header("Content-Disposition",'attachment; filename="'+path.name+'"')
+            self.end_headers()
+            with path.open("rb") as f:shutil.copyfileobj(f,self.wfile)
+        def body(self,limit=1024*1024):
+            n=int(self.headers.get("Content-Length","0"))
+            if n<0 or n>limit:raise ValueError("Request too large")
+            return self.rfile.read(n)
         def do_GET(self):
             route=self.route()
-            if route=="":
-                return self.send(200,PAGE,"text/html; charset=utf-8")
-            if route=="jobs":
-                with lock:
-                    result=[]
-                    for job_id,job in reversed(list(jobs.items())):
-                        code=job["process"].poll()
-                        d=job["dir"]
-                        log=d/"render.log"
-                        with log.open("rb") as f:
-                            f.seek(max(0,log.stat().st_size-8192))
-                            content=f.read().decode(errors="replace")
-                        result.append({"id":job_id,"status":"running" if code is None else
-                                       "completed" if code==0 else "failed",
-                                       "log":content,"preview":(d/"preview.png").is_file() and code==0,
-                                       "report":(d/"report.json").is_file() and code is not None})
-                return self.send(200,json.dumps(result),"application/json")
-            if route and route.startswith(("preview/","report/")):
-                kind,job_id=route.split("/",1)
-                with lock:
-                    job=jobs.get(job_id)
-                if job and job["process"].poll() is not None:
-                    path=job["dir"]/("preview.png" if kind=="preview" else "report.json")
-                    if path.is_file():
-                        # Stream large previews without reading the whole file into RAM.
-                        self.send_response(200)
-                        self.send_header("Content-Type","image/png" if kind=="preview" else "application/json")
-                        self.send_header("Content-Length",str(path.stat().st_size))
-                        self.send_header("Cache-Control","no-store")
-                        self.send_header("X-Content-Type-Options","nosniff")
-                        self.send_header("Referrer-Policy","no-referrer")
-                        self.end_headers()
-                        with path.open("rb") as f:
-                            import shutil
-                            shutil.copyfileobj(f,self.wfile)
-                        return
-            self.send(404,"Not found","text/plain")
-
-        def do_POST(self):
-            if self.route()!="start" or self.headers.get("Origin")!=f"http://127.0.0.1:{port}":
-                return self.send(403,"Forbidden","text/plain")
+            if route in ("","studio.js","studio.css"):
+                return self.file(BASE/"ui"/(route or "index.html"))
             try:
-                size=int(self.headers.get("Content-Length","0"))
-                if not 0<size<=8192:
-                    raise ValueError("Invalid request size")
-                fields=urllib.parse.parse_qs(self.rfile.read(size).decode(),strict_parsing=True)
-                source=Path(fields["folder"][0]).expanduser().resolve()
-                mp=int(fields["mp"][0])
-                projection=fields["projection"][0]
-                quality=fields["quality"][0]
-                if quality not in ("best","fast"):
-                    raise ValueError("Invalid quality")
-                if projection not in ("planar","spherical","cylindrical"):
-                    raise ValueError("Invalid projection")
-                if not source.is_dir() or not 1<=mp<=200:
-                    raise ValueError("Invalid folder or pixel limit")
                 with lock:
-                    if any(j["process"].poll() is None for j in jobs.values()):
-                        raise ValueError("Only one render job at a time")
-                    job_id=secrets.token_hex(6)
-                    d=root/job_id
-                    d.mkdir()
-                    with (d/"render.log").open("wb") as log:
-                        process=subprocess.Popen([sys.executable,str(script),str(source),
-                            "-o",str(d/"panorama.hdr"),"--report",str(d/"report.json"),
-                            "--preview",str(d/"preview.png"),"--max-mp",str(mp),
-                            "--projection",projection,"--checkpoint-dir",str(root/"checkpoints")]
-                            + (["--blend","multiband","--seam","graphcut","--local-refine"] if quality=="best" else []),
-                            stdout=log,stderr=subprocess.STDOUT)
-                    jobs[job_id]={"process":process,"dir":d}
-                self.send_response(303)
-                self.send_header("Location",prefix)
-                self.end_headers()
-            except (OSError,ValueError,KeyError,IndexError) as exc:
-                self.send(400,str(exc),"text/plain")
+                    if route=="api/projects":
+                        return self.send(200,[{"id":p.name,**state(p)} for p in sorted(root.iterdir(),reverse=True)
+                            if p.is_dir() and re.fullmatch(r"[0-9a-f]{16}",p.name) and (p/"state.json").exists()])
+                    if not route or not route.startswith("api/"):return self.send(404,{"error":"Not found"})
+                    parts=route.split("/")
+                    p=project_path(root,parts[1])
+                    if len(parts)==2:return self.send(200,describe(p))
+                    if len(parts)==4 and parts[2]=="thumb" and re.fullmatch(r"[0-9]+",parts[3]):
+                        file=p/"thumbs"/(parts[3]+".jpg");attachment=False
+                    elif len(parts)==4 and parts[2] in ("file","download"):
+                        info=describe(p)
+                        if parts[3] not in info["artifacts"]:raise ValueError("Unknown result file")
+                        file=p/"renders"/info["attempt"]/parts[3];attachment=parts[2]=="download"
+                    else:return self.send(404,{"error":"Not found"})
+                return self.file(file,attachment)
+            except (ValueError,OSError,KeyError,IndexError) as exc:self.send(400,{"error":str(exc)})
+        def do_POST(self):
+            route=self.route()
+            if not route or self.headers.get("Origin")!=f"http://127.0.0.1:{port}":
+                return self.send(403,{"error":"Forbidden"})
+            try:
+                with lock:
+                    if route=="api/projects":
+                        data=json.loads(self.body() or b"{}")
+                        pid=secrets.token_hex(8);p=root/pid;p.mkdir();(p/"input").mkdir()
+                        s={"name":str(data.get("name","Untitled panorama"))[:100],"status":"import",
+                           "settings":validate_settings({}),"attempt":None}
+                        save_json(p/"state.json",s)
+                        return self.send(201,{"id":pid,**s})
+                    parts=route.split("/")
+                    if len(parts)!=3 or parts[0]!="api":raise ValueError("Invalid action")
+                    p=project_path(root,parts[1]);s=state(p);action=parts[2]
+                    if action=="upload":
+                        if s["status"]!="import":raise ValueError("Import is locked after analysis; create a new project to add photos")
+                        filename=Path(urllib.parse.unquote(self.headers.get("X-Filename",""))).name
+                        ext=Path(filename).suffix.lower()
+                        if ext not in EXT:raise ValueError("Unsupported photo type")
+                        count=len(list((p/"input").iterdir()))
+                        if count>=MAX_FILES:raise ValueError("Maximum 250 files per project")
+                        n=int(self.headers.get("Content-Length","0"))
+                        if not 0<n<=MAX_FILE or shutil.disk_usage(p).free<n+32*1024**2:raise ValueError("File too large or insufficient disk")
+                        dst=p/"input"/(f"{count:04d}-"+secrets.token_hex(3)+ext)
+                        try:
+                            with dst.open("xb") as f:
+                                remaining=n
+                                while remaining:
+                                    chunk=self.rfile.read(min(1024*1024,remaining))
+                                    if not chunk:raise ValueError("Incomplete upload")
+                                    f.write(chunk);remaining-=len(chunk)
+                            names=s.setdefault("names",{});names[dst.name]=filename[:240]
+                            save_json(p/"state.json",s)
+                        except Exception:
+                            dst.unlink(missing_ok=True);raise
+                        return self.send(200,{"count":count+1})
+                    data=json.loads(self.body() or b"{}")
+                    if action=="cancel":
+                        job=jobs.get(p.name)
+                        if job:
+                            job["cancelled"]=True
+                            try:os.killpg(job["proc"].pid,signal.SIGTERM)
+                            except ProcessLookupError:pass
+                        return self.send(200,{"status":"cancelling"})
+                    if p.name in jobs:raise ValueError("Project is busy")
+                    if action=="analyze":
+                        if busy():raise ValueError("Another task is running")
+                        settings=validate_settings(data);s["settings"]=settings
+                        inputs=list((p/"input").iterdir())
+                        if not inputs:raise ValueError("Import photos first")
+                        ext={x.suffix.lower() for x in inputs}
+                        if (settings["mode"]=="jpeg" and not ext<=ENCODED) or (settings["mode"]=="raw" and ext&ENCODED):
+                            raise ValueError("Use a JPEG/PNG-only or RAW-only project")
+                        (p/"analysis.json").unlink(missing_ok=True)
+                        start(p,s,"analyze",[BASE/"studio_worker.py","analyze",p/"input",p,settings["mode"]])
+                    elif action=="review":
+                        if s["settings"]["mode"]!="jpeg":raise ValueError("RAW grouping is automatic only")
+                        import review
+                        report=read_json(p/"analysis.json")
+                        payload={"hashes":[r["sha256"] for r in report["metadata"]],"groups":data.get("groups")}
+                        review.apply(report,payload)
+                        save_json(p/"review.json",payload);s["review"]=payload["groups"];save_json(p/"state.json",s)
+                    elif action=="render":
+                        if busy():raise ValueError("Another task is running")
+                        if not (p/"analysis.json").exists():raise ValueError("Analyze photos first")
+                        settings=validate_settings(data)
+                        if settings["mode"]!=s["settings"]["mode"]:raise ValueError("Analyze again to change input mode")
+                        s["settings"]=settings
+                        attempt=secrets.token_hex(8);out=p/"renders"/attempt;out.mkdir(parents=True)
+                        s["attempt"]=attempt
+                        common=[p/"input","-o",out/"panorama.hdr","--projection",settings["projection"],"--max-mp",settings["mp"]]
+                        if settings["mode"]=="raw":
+                            cmd=[BASE/"raw_auto.py",*common]
+                        else:
+                            cmd=[BASE/"auto.py",*common,"--report",out/"report.json","--preview",out/"preview.png",
+                                 "--checkpoint-dir",p/"checkpoints"]
+                            if settings["quality"]=="best":cmd+=["--local-refine","--blend","multiband","--seam","graphcut"]
+                            if settings["projection"]!="planar":cmd+=["--level"]
+                            if s.get("review") is not None:cmd+=["--review",p/"review.json"]
+                        if settings["partial"]:cmd+=["--allow-partial"]
+                        start(p,s,"render",cmd)
+                    elif action=="export":
+                        if not s.get("attempt"):raise ValueError("Render first")
+                        out=p/"renders"/s["attempt"]
+                        ext=data.get("format")
+                        ev=data.get("ev",0)
+                        if ext not in ("hdr","exr","png","tiff","jpg") or type(ev) not in (int,float) or not -4<=ev<=4:
+                            raise ValueError("Invalid export settings")
+                        if not (out/"panorama.hdr").is_file():raise ValueError("No HDR master")
+                        start(p,s,"export",[BASE/"studio_worker.py","export",out/"panorama.hdr",
+                              out/("export-"+secrets.token_hex(4)+"."+ext),"--ev",ev])
+                    else:raise ValueError("Unknown action")
+                    return self.send(200,describe(p))
+            except (ValueError,OSError,KeyError,IndexError,TypeError) as exc:self.send(400,{"error":str(exc)})
 
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     print(f"Open http://127.0.0.1:{port}{prefix}",flush=True)
-    print(f"Outputs: {root}",flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
+    try:server.serve_forever()
+    except KeyboardInterrupt:pass
     finally:
         server.server_close()
         with lock:
             for job in jobs.values():
-                if job["process"].poll() is None:
-                    job["process"].terminate()
+                if job["proc"].poll() is None:
+                    try:os.killpg(job["proc"].pid,signal.SIGTERM)
+                    except ProcessLookupError:pass
 
 
 if __name__=="__main__":
@@ -166,6 +277,5 @@ if __name__=="__main__":
     p.add_argument("--workspace",default="hdrer-jobs")
     p.add_argument("--port",type=int,default=8765)
     a=p.parse_args()
-    if not 1024<=a.port<=65535:
-        p.error("Port must be 1024–65535")
+    if not 1024<=a.port<=65535:p.error("Port must be 1024–65535")
     serve(a.workspace,a.port)
