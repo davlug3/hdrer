@@ -15,7 +15,8 @@ def proxy(im, limit=1400):
 
 def score(im):
     gray,_ = proxy(im, 900)
-    raw = cv.cvtColor(im,cv.COLOR_BGR2GRAY)
+    step=max(1,int(np.ceil(max(im.shape[:2])/900)))
+    raw = cv.cvtColor(np.ascontiguousarray(im[::step,::step]),cv.COLOR_BGR2GRAY)
     valid = float(np.mean((raw>12)&(raw<243)))
     # Mild smoothing makes the sharpness score less sensitive to sensor noise.
     sharp = float(cv.Laplacian(cv.GaussianBlur(gray,(3,3),.6),cv.CV_32F).var())
