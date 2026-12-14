@@ -26,6 +26,8 @@ Primary objective: best defensible image quality from arbitrary handheld exposur
 
 ## Current status
 
+- Shared handheld alignment: RootSIFT, AKAZE fallback, independently verified phase translation, similarity/affine/homography selection, bounded ECC refinement, alternate references and verified intermediary recovery. RAW and JPEG stack/HDR engines share retry planning. Real handheld calibration and strong parallax recovery remain pending.
+
 - General SDR Stack Merge: reference-preserving noise reduction, observed majority consensus moving-object removal, stricter clean plate and automatic consensus; JPEG/PNG and developed RAW, single/multiple angle groups, global handheld registration and validity masks. Guarded local flow for noise reduction only, to retain motion evidence in consensus modes. Semantic segmentation, strong parallax handling, RAW group review and real-camera validation pending.
 
 - P0 partial: visual grouping, exact-file duplicates, EXIF diagnostics; approximate exposure inference is available in a separate experimental mode.
