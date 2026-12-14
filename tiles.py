@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -67,6 +68,8 @@ def compose(files, features, transforms, max_mp, workspace, tile=512, feather=64
             wt=weights[yy,xx]
             result[yy,xx]=accum[yy,xx]/np.maximum(wt,1e-12)[...,None]
             coverage[yy,xx]=wt>0
+        live_preview.publish(result,'Panorama · feather blending',f'{min(y+tile,h)}/{h} canvas rows finished',mask=coverage,linear=True,rows=min(y+tile,h))
+    live_preview.publish(result,'Panorama · blend complete',mask=coverage,linear=True,force=True)
     result.flush()
     coverage.flush()
     return result,coverage
