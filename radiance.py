@@ -90,19 +90,27 @@ def merge(aligned,times,crf,reference,ghost_stops=0.75,store=None,strip=None):
     """Full-resolution reconstruction in strips with motion dilation halos."""
     import frame_store
     h,w=aligned[0][1].shape[:2]
-    rows=strip or frame_store.strip_rows(w,160,store.budget if store else None)
+    import performance
+    budget=store.budget if store else frame_store.memory_budget()
+    # Independent strips include the same two-row motion halo. Split the
+    # original working budget across the bounded number of in-flight strips.
+    workers=performance.workers_for(budget,w*160*4*((strip or 16)+4)) if store else 1
+    rows=strip or frame_store.strip_rows(w,160,max(1,budget//workers))
     out=store.array((h,w,3),np.float32) if store else np.empty((h,w,3),np.float32)
     mask=store.array((h,w),np.bool_) if store else np.empty((h,w),bool)
     moving=covered=unrecoverable=0
-    for y in range(0,h,rows):
-        progress.update('Reconstruct HDR radiance',y,h,'Image rows')
+    def reconstruct(y):
         end=min(h,y+rows);top=max(0,y-2);bottom=min(h,end+2)
         sl=slice(top,bottom);core=slice(y-top,end-top)
         part=[(i,im[sl],valid[sl],info) for i,im,valid,info in aligned]
         result,coverage,motion,missing=_merge_strip(part,times,crf,reference,ghost_stops)
-        out[y:end]=result[core];mask[y:end]=coverage[core]
-        moving+=int(motion[core].sum());covered+=int(coverage[core].sum());unrecoverable+=int(missing[core].sum())
+        return y,end,result[core],coverage[core],int(motion[core].sum()),int(coverage[core].sum()),int(missing[core].sum())
+    progress.update("Schedule HDR strips",detail=f"{workers} workers; {rows} rows per strip")
+    for y,end,result,coverage,m,c,u in performance.ordered_map(reconstruct,range(0,h,rows),workers):
+        out[y:end]=result;mask[y:end]=coverage
+        moving+=m;covered+=c;unrecoverable+=u
+        progress.update("Reconstruct HDR radiance",end,h,f"Image rows; {workers} workers")
     if store:out.flush();mask.flush()
     return out,mask,{"motion_fraction":moving/(h*w),
         "coverage_fraction":covered/(h*w),"exposure_count":len(aligned),
-        "unrecoverable_channel_fraction":unrecoverable/(h*w*3),"merge_strip_rows":rows}
+        "unrecoverable_channel_fraction":unrecoverable/(h*w*3),"merge_strip_rows":rows,"merge_parallel_workers":workers}
