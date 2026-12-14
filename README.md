@@ -53,6 +53,14 @@ Every HDR bracket and stack uses exposure-normalized feature matching, selects a
 
 The Best quality Studio preset enables a confidence-gated residual mesh for noise-reduction stacks and JPEG HDR brackets, with guarded dense optical flow as a fallback and high-precision payload refinement in RAW HDR and RAW noise-reduction jobs. The mesh estimates overlapping local translations, rejects isolated or incoherent controls, limits strain, interpolates supported displacements, and accepts the result only when proxy correlation improves without significant coverage loss. Unsupported controls stay at global alignment. The two residual methods are alternatives, not successive resamplings. Moving-object removal deliberately retains global geometry rather than warping transient subjects into agreement. Failed registrations are reported, never silently accepted; strict jobs require reliable frames unless partial results are explicitly permitted. Strong depth discontinuities, large parallax, major viewpoint changes, blur and absent texture remain physical constraints. This is residual stack alignment, not a full scene-depth or inter-angle panorama mesh optimizer. Native Android and real-photo validation remain pending.
 
+## Adaptive mobile resource management
+
+The Studio output limit defaults to Automatic (0 in advanced settings; a 200 MP canvas safety ceiling). An explicit limit constrains the final canvas, not the sum of input megapixels. Existing projects retain their selected limit; set it to 0 for automatic. Original images are never reduced to fit the budget.
+
+JPEG HDR, RAW HDR and Stack Merge decode one source at a time, store full-resolution source/aligned arrays on disk, and use adaptive strip buffers for global and local warping and radiance or temporal merging. Alignment proxies retain their existing reduced resolution; the native master remains full resolution. Available memory and cgroup limits determine the working-buffer target; the compositor chooses 128/256/512-pixel tiles. Temporary data live beside the render output and are removed after successful/failed processing via temporary-directory cleanup (an abrupt OS kill may leave scratch files). Each angle reports memory target and temporary array storage. Explicit free-space guards fail before many large allocations.
+
+This is not a hard RAM ceiling: a single image decode, OpenCV's native routines, panorama seam/projection preparation, checkpoint reads and final image encoding can still need substantial memory. Real Android peak memory and throughput require device testing. Keep sufficient free local storage and do not delete the original inputs.
+
 ## Advanced quality options
 
 - `--blend multiband --bands 4`: masked float Laplacian pyramid blending; tile sizes must be multiples of the pyramid scale.
