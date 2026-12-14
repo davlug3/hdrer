@@ -71,26 +71,47 @@ probe() {
     }
     "$PY" - <<'PY'
 import sys
-import numpy as np
-import cv2 as cv
-import studio_worker
-import webui
-
-print("Python:", sys.version.split()[0])
-print("NumPy:", np.__version__)
-print("OpenCV:", cv.__version__)
-required = ("SIFT_create", "findHomography", "phaseCorrelate", "findTransformECC",
-            "calcOpticalFlowFarneback", "PyRotationWarper")
+try:
+    import numpy as np
+    import cv2 as cv
+except ImportError as exc:
+    print("Native Python dependency import failed:", exc, file=sys.stderr)
+    raise SystemExit(1)
+print("Python:", sys.version.split()[0], flush=True)
+print("NumPy:", np.__version__, flush=True)
+print("OpenCV:", cv.__version__, flush=True)
+try:
+    import studio_worker
+    import webui
+except Exception as exc:
+    import traceback
+    traceback.print_exc()
+    print("HDRer module import failed; reinstalling system libraries may not help.", file=sys.stderr)
+    raise SystemExit(3)
+required = ("SIFT_create", "findHomography", "BFMatcher", "warpPerspective")
 missing = [name for name in required if not hasattr(cv, name)]
 if missing:
-    raise SystemExit("OpenCV lacks required features: " + ", ".join(missing))
+    print("OpenCV build lacks core features: " + ", ".join(missing), file=sys.stderr)
+    raise SystemExit(3)
+optional = ("phaseCorrelate", "findTransformECC", "calcOpticalFlowFarneback", "PyRotationWarper")
+for name in optional:
+    if not hasattr(cv, name):
+        print("WARNING: OpenCV lacks " + name + "; related advanced processing may be unavailable.", flush=True)
 img = np.full((16, 16, 3), 100, np.uint8)
 for ext, value in ((".jpg", img), (".png", img.astype(np.uint16)*257),
                    (".hdr", img.astype(np.float32)/10)):
-    ok, encoded = cv.imencode(ext, value)
-    if not ok or cv.imdecode(encoded, cv.IMREAD_UNCHANGED) is None:
-        raise SystemExit("OpenCV codec check failed: " + ext)
-print("HDRer imports, registration features and basic codecs: OK")
+    try:
+        ok, encoded = cv.imencode(ext, value)
+        decoded = cv.imdecode(encoded, cv.IMREAD_UNCHANGED) if ok else None
+        if decoded is None:
+            raise ValueError("codec round-trip failed")
+    except Exception as exc:
+        if ext == ".hdr":
+            print("WARNING: Radiance HDR codec unavailable; SDR workflows can still run:", exc, flush=True)
+            continue
+        print("Required image codec failed: " + ext + ": " + str(exc), file=sys.stderr)
+        raise SystemExit(3)
+print("HDRer core imports and SDR codecs: OK", flush=True)
 PY
 }
 
@@ -128,7 +149,11 @@ check_raw() {
 }
 
 if [ "$check" -eq 1 ]; then
-    if ! probe; then diagnose; exit 1; fi
+    if probe; then :; else
+        probe_code=$?
+        if [ "$probe_code" -ne 3 ]; then diagnose; fi
+        exit 1
+    fi
     if [ "$raw" -eq 1 ]; then check_raw; fi
     exit 0
 fi
@@ -142,12 +167,19 @@ if [ "$upgrade" -eq 1 ]; then
 fi
 "$APT" --no-remove -y install git python python-numpy opencv-python exiftool dbus
 if [ "$repair" -eq 1 ]; then repair_packages; fi
-if ! probe; then
+if probe; then
+    :
+else
+    probe_code=$?
+    if [ "$probe_code" -eq 3 ]; then
+        echo "Setup stopped because a core feature or application check failed, not because a shared library is missing." >&2
+        echo "See the specific error above. Package repair is not automatically repeated." >&2
+        exit 1
+    fi
     if [ "$repair" -eq 0 ]; then repair_packages; fi
     if ! probe; then
         diagnose
-        echo "Setup failed. Check Termux package availability and mirror consistency." >&2
-        echo "If package versions are mismatched, try sh setup.sh --upgrade --repair." >&2
+        echo "Setup failed. See the specific probe error above." >&2
         exit 1
     fi
 fi
