@@ -5,7 +5,8 @@ Offline high-quality HDR merging and panorama stitching for Android/Termux.
 ## Automatic handheld rendering (experimental)
 
 ```sh
-python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png
+python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png \
+  --projection spherical --level --seam graphcut --local-refine
 python webui.py --port 8765
 ```
 
@@ -19,7 +20,17 @@ python hdrer.py auto /path/to/photos -o estimated.hdr --allow-estimated
 
 This mode can estimate relative exposure from unsaturated aligned pixels with an assumed sRGB response. It is not guaranteed to recover true scene radiance from processed JPEGs. Review its separate diagnostic report, rejected frames and coverage. This path is experimental and does not yet share all strict-mode safeguards or preview options.
 
-The strict engine also supports rotational bundle adjustment and partial spherical/cylindrical projection. The estimated-photometry engine remains planar. Neither implements full 360 seam closure or local parallax correction yet. Local Commander devices are offline; desktop CI does not establish Termux compatibility.
+The strict engine also supports rotational bundle adjustment and partial spherical/cylindrical projection. The estimated-photometry engine remains planar. Guarded residual optical flow and graph-cut seam selection are opt-in. They can fall back to global alignment or feather blending with diagnostics. Neither engine guarantees full 360 seam closure or strong parallax correction. On-device tests are deferred by request; desktop CI does not establish Termux compatibility.
+
+## RAW automatic rendering (experimental)
+
+```sh
+pkg install clang pkg-config libraw
+sh native/build.sh
+python raw_auto.py /path/to/raw-photos -o panorama.hdr --projection spherical
+```
+
+The native LibRaw decoder develops linear 16-bit images using fixed settings and no automatic brightness or synthetic highlight recovery. The RAW-only pipeline groups angle proxies, warps the linear data, merges with fixed-camera shutter ratios, and renders a float HDR panorama. Do not mix RAW/JPEG in the same RAW job; mixed ISO/aperture and missing RAW exposure metadata are not yet supported. Camera format coverage depends on LibRaw. Actual camera RAW samples and Termux installation remain unverified.
 
 ## Primary workflow
 
