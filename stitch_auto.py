@@ -10,6 +10,7 @@ import numpy as np
 
 import analyze
 import auto
+import frame_store
 import hdrer
 import multiband
 import projection
@@ -62,6 +63,7 @@ def crop_bounds(mask, crop):
 
 def compose_views(files,features,proxies,max_mp,mode,quality,root,report):
     print("Solve overlapping views and blend",flush=True)
+    tile=frame_store.tile_size()
     if mode=="planar" or len(files)==1:
         transforms,loops=auto.geometry(features)
         if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
@@ -70,14 +72,14 @@ def compose_views(files,features,proxies,max_mp,mode,quality,root,report):
         if quality=="best":
             try:files,report["seams"]=seams.optimize(files,features,transforms,root)
             except (ValueError,cv.error,MemoryError) as exc:report["warnings"].append("Seam fallback: "+str(exc))
-            im,mask=multiband.compose(files,features,transforms,max_mp,root)
+            im,mask=multiband.compose(files,features,transforms,max_mp,root,tile=tile)
         else:
-            im,mask=tiles.compose(files,features,transforms,max_mp,root)
+            im,mask=tiles.compose(files,features,transforms,max_mp,root,tile=tile)
     else:
         solution=projection.solve(proxies,[f[3] for f in features],mode,False)
         im,mask=projection.compose(files,solution,max_mp,root,
             seam_mode="graphcut" if quality=="best" else "feather",
-            blend_mode="multiband" if quality=="best" else "feather")
+            blend_mode="multiband" if quality=="best" else "feather",tile_size=tile)
         report["geometry"]=solution[-1]
     return im,mask
 
@@ -110,7 +112,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 files.append(dst)
             im,mask=compose_views(files,features,proxies,max_mp,mode,quality,root,report)
             x0,y0,x1,y1=crop_bounds(mask,crop)
-            output16=np.empty((y1-y0,x1-x0,3),np.uint16)
+            output16=frame_store.Store(root/"output").array((y1-y0,x1-x0,3),np.uint16)
             for y in range(y0,y1,128):
                 end=min(y+128,y1)
                 output16[y-y0:end-y0]=encode(im[y:end,x0:x1])
