@@ -34,11 +34,11 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 30); do
             url=$(sed -n 's/^Open //p' "$GITHUB_WORKSPACE/design-audit/before/server.log" | head -1)
-            if [ -n "$url" ] && curl -fsS "${url}api/projects" >/dev/null; then break; fi
+            if [ -n "$url" ] && curl -fsS "$url" >/dev/null; then break; fi
             sleep 1
           done
           test -n "$url"
-          curl -fsS "${url}api/projects" >/dev/null
+          curl -fsS "$url" >/dev/null
           set +e
           node "$skill/scripts/consistency.mjs" "$url" --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee "$GITHUB_WORKSPACE/design-audit/before/checker.log"
           echo "Checker exit: ${PIPESTATUS[0]}" | tee -a "$GITHUB_WORKSPACE/design-audit/before/checker.log"
@@ -54,11 +54,11 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 30); do
             url=$(sed -n 's/^Open //p' design-audit/after/server.log | head -1)
-            if [ -n "$url" ] && curl -fsS "${url}api/projects" >/dev/null; then break; fi
+            if [ -n "$url" ] && curl -fsS "$url" >/dev/null; then break; fi
             sleep 1
           done
           test -n "$url"
-          curl -fsS "${url}api/projects" >/dev/null
+          curl -fsS "$url" >/dev/null
           set +e
           node "$skill/scripts/consistency.mjs" "$url" --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --page software --category "Offline photo processing" --primary "Analyze photos" 2>&1 | tee design-audit/after/checker.log
           echo "Checker exit: ${PIPESTATUS[0]}" | tee -a design-audit/after/checker.log
