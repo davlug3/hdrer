@@ -38,6 +38,7 @@ def raw_inventory(folder,root,decoder,max_mp,partial):
     if not source:raise ValueError("No RAW files found")
     records,warnings=metadata.inventory(source)
     if any(r.get("error") for r in records):raise ValueError("Cannot inventory RAW inputs")
+    duplicates=[{"path":r["path"],"duplicate_of":r["duplicate_of"]} for r in records if r.get("duplicate_of")]
     records=[r for r in records if not r.get("duplicate_of")]
     auto.exposure_schedule(records) # Verify camera/lens/ISO/aperture and shutter metadata.
     proxy_dir=root/"raw-proxies";proxy_dir.mkdir()
@@ -55,6 +56,7 @@ def raw_inventory(folder,root,decoder,max_mp,partial):
     if (inv["ambiguous"] or inv["rejected"]) and not partial:
         raise ValueError("Ambiguous RAW groups or unreadable proxies")
     ids=[int(Path(p).stem) for p in inv["images"]]
+    inv["duplicates"]=duplicates
     inv["metadata"]=[records[i] for i in ids]
     inv["original_images"]=[records[i]["path"] for i in ids]
     inv["warnings"]+=warnings
@@ -72,6 +74,7 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp):
         ims=[hdrer.read_image(inventory["images"][i]) for i in group]
         data=ims
     pixels=sum(im.shape[0]*im.shape[1] for im in ims)
+    if any(im.shape[0]*im.shape[1]>max_mp*1e6 for im in ims):raise ValueError("Source exceeds pixel limit")
     if pixels>max_mp*2e6:raise ValueError("Angle stack exceeds pixel working-set budget")
     ref=registration.choose_reference(ims)
     target=ims[ref]
@@ -108,6 +111,9 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
         raise ValueError("Use distinct new output paths")
     if paths[0].suffix.lower()!=".png" or paths[2].suffix.lower()!=".png":
         raise ValueError("Denoising produces SDR PNG")
+    if input_type not in ("jpeg","raw") or mode not in ("planar","cylindrical","spherical") or quality not in ("best","fast") or not 1<=max_mp<=200:
+        raise ValueError("Invalid stack processing settings")
+    if decoder is None:decoder=Path(__file__).parent/"native/hdrer-raw-decode"
     if input_type=="raw" and review_path:raise ValueError("RAW group editing is not available")
     report={"status":"rendering","workflow":"denoise","input_type":input_type,
             "radiance_model":"developed linear RAW to SDR" if input_type=="raw" else "assumed sRGB to SDR",
