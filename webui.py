@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private localhost HDRer studio. One processing task at a time."""
 import argparse
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie, CookieError
 import json
@@ -351,7 +352,21 @@ def serve(root,port):
                     return self.send(200,describe(p))
             except (ValueError,OSError,KeyError,IndexError,TypeError) as exc:self.send(400,{"error":str(exc)})
 
-    server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
+    # Bind directly: a separate availability probe would introduce a race.
+    while True:
+        try:
+            server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
+            break
+        except OSError as exc:
+            if exc.errno!=errno.EADDRINUSE:
+                raise
+            if port>=65535:
+                raise RuntimeError("No available localhost port through 65535") from exc
+            print(f"Port {port} is in use; trying {port+1}...",flush=True)
+            port+=1
+    # All request checks and cookies must use the successfully bound port.
+    cookie_name=f"hdrer_session_{port}"
+    origin=f"http://127.0.0.1:{port}"
     print(f"Open {origin}/",flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
@@ -367,7 +382,7 @@ def serve(root,port):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--workspace",default="hdrer-jobs")
-    p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--port",type=int,default=8765,help="Starting localhost port; increment if occupied")
     a=p.parse_args()
     if not 1024<=a.port<=65535:p.error("Port must be 1024–65535")
     serve(a.workspace,a.port)
