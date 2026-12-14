@@ -50,6 +50,7 @@ def raw_inventory(folder,root,decoder,max_mp,partial):
         im=raw_auto.decode(r["path"],decoder,root)
         if frame_store.memory_budget()<im.nbytes:print('Large RAW frame decoded; subsequent processing uses disk-backed buffers',flush=True)
         path=root/f"linear-{i}.npy"
+        frame_store.require_disk(root,im.nbytes*2)
         np.save(path,im);raw_paths.append(path)
         if not cv.imwrite(str(proxy_dir/f"{i:08}.png"),raw_auto.proxy(im)):
             raise ValueError("Cannot write geometry proxy")
@@ -158,6 +159,7 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
                 report["groups"].append(stats)
                 if len(group)==1:report["warnings"].append(f"Angle {i+1} has one frame; no temporal merge")
                 path=root/f"view-{i}.npz"
+                frame_store.require_disk(root,linear.nbytes+h*w*2)
                 np.savez(path,hdr=linear,mask=store.mask((h,w)))
                 files.append(path)
                 features.append(hdrer.proxy(target) if len(groups)>1 else (None,None,None,(w,h)))
