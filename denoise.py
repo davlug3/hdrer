@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -50,6 +51,7 @@ def merge(aligned,reference,strip=96,linear_input=False,linear_output=False,stor
         sigma=float(np.median(np.abs(values-np.median(values))))*1.4826 if values.size else .03
         thresholds[i]=float(np.clip(3*sigma,.025,.14))
     for y in range(0,h,strip):
+        progress.update('Merge noise-reduction strips',y,h,'Image rows')
         end=min(y+strip,h)
         start=max(0,y-8);stop=min(h,end+8)
         ref=compare(target[start:stop])
