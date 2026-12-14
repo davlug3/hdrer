@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import os
 import numpy as np
+import progress
 import cv2 as cv
 
 MiB=1024**2
@@ -68,7 +69,8 @@ class Store:
 
     def load(self,paths,reader):
         frames=[]
-        for path in paths:
+        for i,path in enumerate(paths):
+            progress.update('Decode and spool source',i,len(paths),f'Frame {i+1} of {len(paths)}')
             im=reader(path)
             frames.append(self.put(im))
             del im
@@ -92,6 +94,7 @@ class Store:
         rows=strip_rows(w,32,self.budget)
         for y in range(0,h,rows):
             end=min(h,y+rows)
+            progress.update('Warp full-resolution frame',y,h,'Image rows')
             top,bottom=max(0,y-1),min(h,end+1)
             shift=np.array([[1.,0.,0.],[0.,1.,-top],[0.,0.,1.]])
             T=shift@H
