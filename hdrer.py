@@ -202,6 +202,8 @@ def main():
     a.add_argument("--allow-partial", action="store_true")
     a.add_argument("--projection", choices=["planar", "cylindrical", "spherical"], default="planar")
     a.add_argument("--level", action="store_true", help="Horizontal wave correction for rotational projections")
+    a.add_argument("--seam", choices=["feather", "graphcut"], default="feather")
+    a.add_argument("--local-refine", action="store_true")
     args = p.parse_args()
     if args.threads < 1:
         p.error("--threads must be positive")
@@ -223,16 +225,16 @@ def main():
             output(args.output, pano)
         elif args.cmd == "auto":
             import automatic
-            if not math.isfinite(args.max_mp) or args.max_mp <= 0 or not 64 <= args.tile <= 2048:
+            if not math.isfinite(args.max_mp) or args.max_mp <= 0 or not 128 <= args.tile <= 2048:
                 raise ValueError("Invalid resource limits")
             if args.allow_estimated:
-                if args.preview or args.report or args.allow_partial or args.projection != "planar" or args.level:
+                if args.preview or args.report or args.allow_partial or args.projection != "planar" or args.level or args.seam != "feather" or args.local_refine:
                     raise ValueError("Estimated mode writes its own report and supports planar output only; preview and partial flags belong to strict mode")
                 automatic.render(args.folder, args.output, args.max_mp, args.tile, True)
             else:
                 import auto
                 report = args.report or str(args.output) + ".json"
-                auto.run(args.folder, args.output, report, args.max_mp, args.preview, args.allow_partial, args.projection, args.level)
+                auto.run(args.folder, args.output, report, args.max_mp, args.preview, args.allow_partial, args.projection, args.level, args.seam, args.local_refine, args.tile)
         else:
             if not math.isfinite(args.max_mp) or args.max_mp <= 0:
                 raise ValueError("--max-mp must be positive and finite")
