@@ -3,6 +3,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import webui
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,7 +22,7 @@ class BootstrapTests(unittest.TestCase):
                     "COMMAND_LOG": str(self.log)}
         self.stub("pkg", "exit 0")
         self.stub("id", "echo 1000")
-        self.stub("python", 'cat >/dev/null; echo "Mock Python probe"; exit 0')
+        self.stub("python", 'case "$LD_LIBRARY_PATH" in "$PREFIX/lib"|"$PREFIX/lib:"*) ;; *) exit 9 ;; esac; cat >/dev/null; echo "Mock Python probe"; exit 0')
         self.stub("apt-cache", "exit 0")
         self.stub("dpkg", "exit 0")
         self.stub("apt-get", '''
@@ -64,6 +66,22 @@ esac
 
     def test_invalid_option(self):
         self.assertEqual(self.run_setup("--invalid").returncode, 2)
+        self.assertFalse(self.log.exists())
+
+    def test_worker_linker_path(self):
+        with patch.dict(os.environ, {"PREFIX": str(self.prefix),
+                         "LD_LIBRARY_PATH": "/existing:" + str(self.prefix / "lib")}, clear=True):
+            env = webui.worker_environment()
+            self.assertEqual(env["LD_LIBRARY_PATH"], str(self.prefix / "lib") + ":/existing")
+            self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/existing:" + str(self.prefix / "lib"))
+        with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/desktop/lib"}, clear=True):
+            self.assertEqual(webui.worker_environment()["LD_LIBRARY_PATH"], "/desktop/lib")
+
+    def test_launcher_linker_path(self):
+        (self.prefix / "lib/libdbus-1.so").touch()
+        result = subprocess.run(["sh", str(ROOT / "start.sh")], env=self.env,
+                                capture_output=True, text=True, input="")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(self.log.exists())
 
     def test_shell_syntax(self):
