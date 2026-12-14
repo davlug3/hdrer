@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -25,6 +26,7 @@ def thumbnail(im, path, limit=360):
 
 
 def analyze_project(source, root, mode):
+    progress.phase('Inspect imported photos',0,.75)
     root=Path(root)
     thumb=root/"thumbs";thumb.mkdir(exist_ok=True)
     if mode=="raw":
@@ -40,14 +42,18 @@ def analyze_project(source, root, mode):
                 "warnings":warnings+["RAW angle grouping occurs during rendering."]}
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             decoder=Path(__file__).parent/"native/hdrer-raw-decode"
+            progress.phase('Develop RAW thumbnails',.15,.99)
             for i,r in enumerate(records):
+                progress.update('Decode thumbnail',i,len(records),f'RAW photo {i+1}')
                 print(f"Preview RAW {i+1}/{len(records)}",flush=True)
                 thumbnail(raw_auto.proxy(raw_auto.decode(r["path"],decoder,tmp)),thumb/f"{i}.jpg")
     else:
         report=analyze.analyze(source)
         if not report["images"]:
             raise ValueError("No usable images")
+        progress.phase('Generate thumbnails',.75,.99)
         for i,p in enumerate(report["images"]):
+            progress.update('Decode thumbnail',i,len(report['images']),f'Photo {i+1}')
             print(f"Thumbnail {i+1}/{len(report['images'])}",flush=True)
             im=cv.imread(p,cv.IMREAD_COLOR)
             if im is None: raise ValueError(f"Cannot preview {p}")
@@ -56,6 +62,7 @@ def analyze_project(source, root, mode):
 
 
 def export(master, dest, ev=0.):
+    progress.phase('Read master image',0,.25)
     master=Path(master);dest=Path(dest)
     if dest.exists(): raise ValueError("Export exists")
     if master.suffix.lower()==".png":
@@ -63,6 +70,7 @@ def export(master, dest, ev=0.):
     if dest.suffix.lower()==".hdr":
         tmp=dest.with_name("."+dest.stem+".tmp.hdr")
         try:
+            progress.phase('Copy HDR master',.25,.99)
             shutil.copyfile(master,tmp)
             os.replace(tmp,dest)
         finally:
@@ -84,12 +92,15 @@ def export(master, dest, ev=0.):
         sample=sample[sample>0]
         key=max(float(np.median(sample)) if sample.size else 1.,1e-8)/2**ev
         output=np.empty(im.shape,np.uint8 if ext==".jpg" else np.uint16)
+        progress.phase('Tone map export',.25,.85)
         for y in range(0,im.shape[0],128):
+            progress.update('Adjust exposure and color',y,im.shape[0],'Image rows')
             block=im[y:y+128]
             lum=block@coeff
             lin=np.clip(block/(key+lum)[...,None],0,1)
             s=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
             output[y:y+128]=np.round(s*(255 if ext==".jpg" else 65535)).astype(output.dtype)
+    progress.phase('Write export file',.85,.99,ext)
     tmp=dest.with_name("."+dest.stem+".tmp"+ext)
     try:
         if not cv.imwrite(str(tmp),output,[cv.IMWRITE_JPEG_QUALITY,95] if ext==".jpg" else []):
@@ -106,13 +117,16 @@ def export_sdr(master,dest,ev):
     if im is None or im.dtype!=np.uint16 or im.ndim!=3 or im.shape[2]!=3:
         raise ValueError("Cannot decode 16-bit SDR master")
     output=np.empty(im.shape,np.uint8 if dest.suffix==".jpg" else np.uint16)
+    progress.phase('Adjust SDR exposure',.25,.85)
     for y in range(0,im.shape[0],128):
+        progress.update('Encode rows',y,im.shape[0])
         x=im[y:y+128].astype(np.float32)/65535
         if ev:
             lin=np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)*2**ev
             lin=np.clip(lin,0,1)
             x=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
         output[y:y+128]=np.round(x*(255 if dest.suffix==".jpg" else 65535)).astype(output.dtype)
+    progress.phase('Write export file',.85,.99,dest.suffix)
     tmp=dest.with_name("."+dest.stem+".tmp"+dest.suffix)
     try:
         if not cv.imwrite(str(tmp),output,[cv.IMWRITE_JPEG_QUALITY,95] if dest.suffix==".jpg" else []):
