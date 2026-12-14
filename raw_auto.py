@@ -43,17 +43,20 @@ def proxy(im):
     return np.round(np.clip(s,0,1)*255).astype(np.uint8)
 
 
-def merge_linear(aligned,times,ref,ghost_stops=.75):
+def merge_linear(aligned,times,ref,ghost_stops=.75,store=None):
     """Linear radiance from developed uint16 data, with conservative motion fallback."""
     if not aligned:
         raise ValueError("Empty RAW bracket")
     h,w=aligned[0][1].shape[:2]
-    out=np.zeros((h,w,3),np.float32)
-    mask=np.zeros((h,w),bool)
+    out=store.array((h,w,3),np.float32) if store else np.zeros((h,w,3),np.float32)
+    mask=store.array((h,w),np.bool_) if store else np.zeros((h,w),bool)
+    mask[:]=False
+    import frame_store
+    rows=frame_store.strip_rows(w,128,store.budget if store else None)
     moving=0
     ordered=sorted(aligned,key=lambda x:x[0]!=ref)
-    for y in range(0,h,128):
-        sl=slice(y,min(h,y+128))
+    for y in range(0,h,rows):
+        sl=slice(y,min(h,y+rows))
         shape=out[sl].shape
         num=np.zeros(shape,np.float32)
         den=np.zeros(shape,np.float32)
