@@ -16,6 +16,7 @@ import hdrer
 import metadata
 import projection
 import registration
+import frame_store
 import seams
 import tiles
 
@@ -119,8 +120,7 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
             for i,r in enumerate(records):
                 print(f"Decode RAW {i+1}/{len(records)}",file=sys.stderr)
                 im=decode(r["path"],decoder,root)
-                if im.shape[0]*im.shape[1]>max_mp*1e6:
-                    raise ValueError("RAW frame exceeds configured megapixel budget")
+                if frame_store.memory_budget()<im.nbytes:print("Large RAW frame decoded; subsequent processing uses disk-backed buffers",file=sys.stderr)
                 path=root/f"linear-{i}.npy"
                 np.save(path,im);paths.append(path)
                 p=proxy(im)
@@ -144,26 +144,26 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
             report["workflow"]=workflow or "raw_auto"
             files=[]; features=[]; camera_proxies=[]
             for k,g in enumerate(groups):
-                ims=[cv.imread(str(proxies/f"{i:08}.png"),cv.IMREAD_COLOR) for i in g]
+                scratch=tempfile.TemporaryDirectory(prefix="angle-",dir=root)
+                store=frame_store.Store(scratch.name)
+                ims=store.load([proxies/f"{i:08}.png" for i in g],hdrer.read_image)
                 ref_idx,transforms,failures=registration.plan(ims)
                 ref=g[ref_idx]
                 h,w=ims[ref_idx].shape[:2]
                 aligned=[]; rejected=[{"index":g[row["index"]],"reason":row["reason"]} for row in failures]
                 registration_info=[]
-                if sum(im.shape[0]*im.shape[1] for im in ims)>max_mp*2e6:
-                    raise ValueError("RAW bracket exceeds working-set budget")
                 for local_idx,(H,details) in sorted(transforms.items()):
                     i,im=g[local_idx],ims[local_idx]
                     linear=np.load(paths[i],mmap_mode="r")
                     try:
                         if i==ref:
-                            aligned.append((i,linear,np.ones((h,w),bool)))
+                            aligned.append((i,linear,store.mask((h,w))))
                         else:
-                            guidance,valid=registration.warp(im,ims[ref_idx],H)
-                            warped=cv.warpPerspective(linear,H,(w,h))
+                            guidance,valid=store.warp(im,ims[ref_idx],H)
+                            warped,valid=store.warp(linear,ims[ref_idx],H)
                             import meshwarp
                             try:
-                                warped,valid,refinement=meshwarp.best(guidance,ims[ref_idx],valid,payload=warped)
+                                warped,valid,refinement=store.refine(guidance,ims[ref_idx],valid,payload=warped)
                                 details={**details,**refinement}
                             except (ValueError,cv.error,MemoryError) as exc:
                                 details={**details,"local_refinement":"global-fallback","local_reason":str(exc)}
@@ -173,15 +173,16 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                         rejected.append({"index":i,"reason":str(exc)})
                 if rejected and not allow_partial:
                     raise ValueError("RAW registration rejected a frame")
-                merged,valid,info=merge_linear(aligned,times,ref)
+                merged,valid,info=merge_linear(aligned,times,ref,store=store)
                 file=root/f"view-{k}.npz"
                 np.savez(file,hdr=merged,mask=valid);files.append(file)
                 features.append(hdrer.proxy(ims[ref_idx]) if len(groups)>1 else
                                 (None,None,None,(w,h)))
                 gray,_=registration.proxy(ims[ref_idx],1200)
                 camera_proxies.append(gray)
-                report["groups"].append({"sources":g,"reference":ref,"rejected":rejected,"registration":registration_info,**info})
+                report["groups"].append({"sources":g,"reference":ref,"rejected":rejected,"registration":registration_info,"resources":store.report(),**info})
                 del ims,aligned,merged,valid
+                scratch.cleanup()
             if mode=="planar" or len(files)==1:
                 transforms,loops=auto.geometry(features)
                 if any(e["max_disagreement_px"]>max(8,features[e["b"]][3][0]*.02) for e in loops):
