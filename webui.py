@@ -71,6 +71,8 @@ def serve(root,port):
                     "analyze":"review","render":"result","export":"result"}[task]
                 if code==0 and task=="analyze":
                     s["review"]=None
+                if code==0 and task=="export" and job.get("preview_file"):
+                    s["preview_file"]=job["preview_file"]
                 s["last_task"]=task
                 s["exit_code"]=code
                 save_json(path/"state.json",s)
@@ -108,6 +110,7 @@ def serve(root,port):
             report=dict(report)
             report["images"]=[Path(p).name for p in report["images"]]
             report["metadata"]=[{"sha256":r["sha256"],"exposure":r["exposure"],"tags":r["tags"]} for r in report["metadata"]]
+            report.pop("pairs",None)
         attempt=s.get("attempt")
         out=path/"renders"/attempt if attempt else None
         artifacts=[]
@@ -221,6 +224,7 @@ def serve(root,port):
                         start(p,s,"analyze",[BASE/"studio_worker.py","analyze",p/"input",p,settings["mode"]])
                     elif action=="review":
                         if s["settings"]["mode"]!="jpeg":raise ValueError("RAW grouping is automatic only")
+                        if not (p/"analysis.json").is_file():raise ValueError("Analyze photos first")
                         import review
                         report=read_json(p/"analysis.json")
                         payload={"hashes":[r["sha256"] for r in report["metadata"]],"groups":data.get("groups")}
@@ -234,6 +238,7 @@ def serve(root,port):
                         s["settings"]=settings
                         attempt=secrets.token_hex(8);out=p/"renders"/attempt;out.mkdir(parents=True)
                         s["attempt"]=attempt
+                        s["preview_file"]=None
                         common=[p/"input","-o",out/"panorama.hdr","--projection",settings["projection"],"--max-mp",settings["mp"]]
                         if settings["mode"]=="raw":
                             cmd=[BASE/"raw_auto.py",*common]
@@ -253,8 +258,10 @@ def serve(root,port):
                         if ext not in ("hdr","exr","png","tiff","jpg") or type(ev) not in (int,float) or not -4<=ev<=4:
                             raise ValueError("Invalid export settings")
                         if not (out/"panorama.hdr").is_file():raise ValueError("No HDR master")
-                        start(p,s,"export",[BASE/"studio_worker.py","export",out/"panorama.hdr",
-                              out/("export-"+secrets.token_hex(4)+"."+ext),"--ev",ev])
+                        filename="export-"+secrets.token_hex(4)+"."+ext
+                        start(p,s,"export",[BASE/"studio_worker.py","export",out/"panorama.hdr",out/filename,"--ev",ev])
+                        if ext=="png" and data.get("preview") is True:
+                            jobs[p.name]["preview_file"]=filename
                     else:raise ValueError("Unknown action")
                     return self.send(200,describe(p))
             except (ValueError,OSError,KeyError,IndexError,TypeError) as exc:self.send(400,{"error":str(exc)})
