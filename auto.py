@@ -153,7 +153,7 @@ def tone_map(hdr,mask):
 
 def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False,
         seam_mode="feather",local_refine=False,tile_size=512,blend_mode="feather",bands=4,
-        lens_profile=None,checkpoint_dir=None):
+        lens_profile=None,checkpoint_dir=None,review_path=None):
     if blend_mode not in ("feather","multiband") or not 1<=bands<=5 or tile_size<128 or tile_size%(2**bands):
         raise ValueError("Invalid blending or tile settings")
     paths=[Path(output),Path(report_path)]+([Path(preview)] if preview else [])
@@ -164,6 +164,9 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
     if preview and Path(preview).suffix.lower() not in (".png",".tif",".tiff"):
         raise ValueError("Preview requires 16-bit PNG or TIFF")
     report=analyze.analyze(folder)
+    if review_path:
+        import review
+        report=review.load(report,review_path)
     report["status"]="rendering"
     report["render_groups"]=[]
     try:
@@ -290,12 +293,13 @@ def main():
     p.add_argument("--bands",type=int,choices=range(1,6),default=4)
     p.add_argument("--lens-profile")
     p.add_argument("--checkpoint-dir")
+    p.add_argument("--review")
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0 or a.threads<1:
         p.error("Positive finite pixel budget and thread count required")
     cv.setNumThreads(a.threads)
     try:
-        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir)
+        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir,a.review)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
         print(f"hdrer auto: {exc}",file=sys.stderr)
