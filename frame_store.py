@@ -40,8 +40,12 @@ def tile_size(budget=None):
 
 
 def require_disk(root,nbytes):
-    if shutil.disk_usage(root).free<nbytes+64*MiB:
-        raise ValueError(f'Insufficient temporary storage: need another {nbytes/MiB:.0f} MiB plus reserve')
+    free=shutil.disk_usage(root).free
+    required=nbytes+64*MiB
+    if free<required:
+        raise ValueError(f'Insufficient temporary storage: {free/MiB:.0f} MiB free, '
+                         f'{required/MiB:.0f} MiB required ({nbytes/MiB:.0f} MiB allocation + 64 MiB reserve); '
+                         f'free at least {(required-free)/MiB:.0f} MiB more')
 
 
 class Store:
@@ -111,6 +115,25 @@ class Store:
     def refine(self,source,target,valid,payload=None):
         import meshwarp
         return meshwarp.best(source,target,valid,payload=payload,store=self)
+
+    def prune(self,keep):
+        """Remove only scratch arrays no longer needed by the caller.
+
+        Callers must drop references to discarded memmaps before pruning so
+        their disk blocks can actually be reclaimed.
+        """
+        paths={Path(a.filename).resolve() for a in keep if isinstance(a,np.memmap)
+               and getattr(a,"filename",None)}
+        reclaimed=0
+        for path in self.root.glob("frame-*.npy"):
+            if path.resolve() in paths:continue
+            try:
+                size=path.stat().st_size
+                path.unlink()
+                reclaimed+=size
+            except (FileNotFoundError,PermissionError):
+                continue
+        return reclaimed
 
     def report(self):
         return {"storage":"disk-backed-frames","memory_budget_mib":round(self.budget/MiB,1),
