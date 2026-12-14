@@ -192,7 +192,7 @@ function renderProgress(data,running){
  log.textContent=data.log||"Starting…";if(follow)log.scrollTop=log.scrollHeight;
 }
 function renderInfo(data,initial=false){
- let prior=info?.status;info=data;document.body.dataset.running=String(active.has(data.status));renderResources(data.resources);$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
+ let prior=info?.status;info=data;$("performance").disabled=active.has(data.status)||uploading;if(!active.has(data.status))$("performancehint").textContent="Adjusts processing threads for the next task. Image quality is unchanged.";document.body.dataset.running=String(active.has(data.status));renderResources(data.resources);$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
  $("files").disabled=data.status!=="import"||uploading;document.querySelector(".drop").classList.toggle("unavailable",$("files").disabled);$("analyze").disabled=data.count===0||uploading||active.has(data.status);
  syncGroups(data);
  workflowUI();
