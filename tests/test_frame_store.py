@@ -64,6 +64,30 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(stats["resources"]["storage"],"disk-backed-frames")
             self.assertIsInstance(out,np.memmap)
 
+    def test_hdr_bracket_above_old_aggregate_limit(self):
+        cv.setNumThreads(2)
+        rng=np.random.default_rng(7)
+        image=rng.integers(35,100,(200,300,3),np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);src=root/"input";src.mkdir()
+            paths=[];records=[]
+            times=[1.,1.3,1.6,2.]
+            for i,t in enumerate(times):
+                path=src/f"{i}.png"
+                cv.imwrite(str(path),np.round(image*t).astype(np.uint8))
+                paths.append(str(path))
+                records.append({"tags":{"Make":"Test","Model":"Camera"},
+                    "exposure":{"iso":100,"f_number":4,"shutter_seconds":t}})
+            report={"images":paths,"metadata":records,"groups":[list(range(4))],
+                    "ambiguous":[],"rejected":[],"warnings":[]}
+            lut=np.repeat(np.maximum(np.arange(256,dtype=np.float32),1)[:,None,None],3,axis=2)/255
+            with patch("auto.analyze.analyze",return_value=report),patch("auto.radiance.calibrate",return_value=lut):
+                result=auto.run(src,root/"master.hdr",root/"report.json",.07)
+            self.assertEqual(result["status"],"completed")
+            self.assertEqual(result["dimensions"],[300,200])
+            self.assertEqual(result["render_groups"][0]["exposure_count"],4)
+            self.assertEqual(result["render_groups"][0]["resources"]["storage"],"disk-backed-frames")
+
     def test_output_default_is_automatic(self):
         self.assertEqual(webui.validate_settings({})["mp"],0)
         self.assertEqual(webui.validate_settings({"mp":24})["mp"],24)
