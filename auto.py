@@ -127,7 +127,7 @@ def compose(files,features,transforms,max_mp):
     return accum,weights>0
 
 
-def tone_map(hdr,mask):
+def tone_map(hdr,mask,store=None):
     """Global luminance compression, sRGB encoding; no per-angle tone mapping."""
     if not np.any(mask):
         raise ValueError("No valid output coverage")
@@ -138,9 +138,10 @@ def tone_map(hdr,mask):
     if not sample.size:
         sample=np.array([1.],np.float32)
     key=max(float(np.median(sample)),1e-8)
-    result=np.empty(hdr.shape,np.uint16)
-    for y in range(0,hdr.shape[0],256):
-        sl=slice(y,min(y+256,hdr.shape[0]))
+    result=store.array(hdr.shape,np.uint16) if store else np.empty(hdr.shape,np.uint16)
+    rows=frame_store.strip_rows(hdr.shape[1],100,store.budget if store else None,256)
+    for y in range(0,hdr.shape[0],rows):
+        sl=slice(y,min(y+rows,hdr.shape[0]))
         block=hdr[sl]
         luminance=block@coeff
         l=luminance/key
@@ -169,6 +170,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
         import review
         report=review.load(report,review_path)
     report["status"]="rendering"
+    tile_size=min(tile_size,frame_store.tile_size())
     report["render_groups"]=[]
     report["resources"]={"output_limit_mp":max_mp,"memory_budget_mib":round(frame_store.memory_budget()/frame_store.MiB,1)}
     try:
@@ -251,6 +253,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     gray,_=registration.proxy(reference,1200)
                     camera_proxies.append(gray)
                 path=Path(tmp)/f"{len(files)}.npz"
+                frame_store.require_disk(tmp,merged.nbytes+mask.nbytes)
                 np.savez(path,hdr=merged,mask=mask)
                 files.append(path)
                 del merged,mask,reference,cached
@@ -282,7 +285,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
             hdrer.output(output,hdr,True)
             if preview:
-                if not cv.imwrite(str(preview),tone_map(hdr,mask)):
+                if not cv.imwrite(str(preview),tone_map(hdr,mask,frame_store.Store(Path(tmp)/'preview'))):
                     raise ValueError("Preview encoding failed")
             report["status"]="completed"
             report["warnings"].append("Approximate encoded-camera calibration and heuristic motion detection; rotational mode has no 360 closure or parallax correction; not production quality.")
