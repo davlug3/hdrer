@@ -177,3 +177,7 @@ See [the professional quality roadmap](docs/roadmap.md) for P0–P8 deliverables
 ### Live resource usage
 
 The Studio workspace displays current combined server/worker resident memory (RSS), sampled peak RSS, CPU utilization normalized to available logical cores, allocated project file storage, temporary scratch files and free space on the project filesystem. The values refresh with project polling; the directory scan is cached for five seconds. Summed RSS may count shared pages twice; CPU/RAM do not include independent decoder subprocesses, and the peak is sampled rather than a kernel high-water mark. Android may restrict access to process or device memory statistics; inaccessible readings are shown as unavailable. No root or additional packages are required.
+
+### Automatic projection recovery
+
+For JPEG/PNG HDR stitching in Studio, Automatic first attempts spherical geometry. If the rotational camera solver rejects its estimate, Studio preserves that diagnostic and retries planar geometry using compatible completed-angle checkpoints. Explicit spherical or cylindrical settings remain strict. No source is discarded and memory, disk or encoding errors are not retried as geometry failures. A planar result may still fail if overlap or loop consistency is insufficient; inspect the report and source grouping.
