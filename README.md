@@ -14,7 +14,7 @@ The first grouping prototype can be run with:
 python analyze.py ~/storage/shared/DCIM/YourPhotos -o groups.json
 ```
 
-It reports candidate groups and pair diagnostics using exposure-normalized feature matching and conservative geometry constraints. It does not yet read EXIF, infer exposure or automatically render these groups. Thresholds require real-data calibration.
+It reports candidate groups and pair diagnostics using exposure-normalized feature matching and conservative geometry constraints. It reads EXIF using ExifTool when installed, reports nominal exposure differences, and identifies exact duplicate files. It does not yet infer missing exposure ratios or automatically render these groups. Thresholds require real-data calibration.
 
 ## Status
 
@@ -25,7 +25,7 @@ Experimental. Native Termux is the primary target; desktop Linux is a secondary 
 ```sh
 pkg update
 pkg install git x11-repo
-pkg install python python-numpy opencv-python
+pkg install python python-numpy opencv-python exiftool
 git clone https://github.com/davlug3/hdrer.git
 cd hdrer
 python -c 'import cv2, numpy; print(cv2.__version__)'
@@ -64,12 +64,7 @@ Paths are relative to the manifest. Use identical bracket schedules across views
 
 ## Roadmap
 
-- P0: baseline CLI and synthetic regression checks.
-- P1: actual ARM64 Termux install and benchmark; EXIF, RAW and masked subpixel alignment.
-- P2: global camera solve, spherical/cylindrical/multi-row/360 projection and robust float seams.
-- P3: motion deghosting, tile-based full-resolution rendering, color-managed export, tone mapping.
-- P4: local browser UI and Android shared-storage workflow.
-- Release gate: real bracketed datasets, measured reprojection and seam errors, HDR dynamic-range regression, peak RSS and device runtime, cross-platform tests. Never claim feature support before testing.
+See [the professional quality roadmap](docs/roadmap.md) for P0–P8 deliverables, acceptance gates, and current implementation status.
 
 ## References
 
