@@ -3,7 +3,11 @@ import cv2 as cv
 import numpy as np
 
 
-def refine(source,target,valid,limit=900):
+def refine(source,target,valid,limit=900,payload=None):
+    # A high-precision payload uses the same displacement as its proxy.
+    if payload is not None and payload.shape!=source.shape:
+        raise ValueError('Local warp payload geometry mismatch')
+    pixels=source if payload is None else payload
     h,w=valid.shape
     scale=min(1.,limit/max(h,w))
     sw,sh=max(1,round(w*scale)),max(1,round(h*scale))
@@ -31,13 +35,13 @@ def refine(source,target,valid,limit=900):
     after=np.abs(a.astype(np.float32)-corrected)
     support=good&(before>5)
     if support.sum()<max(64,.02*m.sum()) or np.mean(after[support])>=.85*np.mean(before[support]):
-        return source,valid,{"local_refinement":"not-beneficial"}
+        return pixels,valid,{"local_refinement":"not-beneficial"}
     # Smooth trusted residuals; uncertain pixels retain the global registration.
     weight=cv.GaussianBlur(good.astype(np.float32),(0,0),2)
     for c in range(2):
         f[...,c]=cv.GaussianBlur(f[...,c]*good,(0,0),2)/np.maximum(weight,1e-5)
         f[...,c]*=np.clip((weight-.65)/.3,0,1)
-    warped=np.empty_like(source)
+    warped=np.empty_like(pixels)
     mask=np.zeros_like(valid)
     valid_u8=valid.astype(np.uint8)*255
     # Evaluate the proxy displacement field in strips, not a full-frame float map.
@@ -49,7 +53,7 @@ def refine(source,target,valid,limit=900):
         flow=cv.remap(f,px,py,cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
         mx=xx+flow[...,0]*(w/sw)
         my=yy+flow[...,1]*(h/sh)
-        warped[y:end]=cv.remap(source,mx,my,cv.INTER_LINEAR)
+        warped[y:end]=cv.remap(pixels,mx,my,cv.INTER_LINEAR)
         mask[y:end]=cv.remap(valid_u8,mx,my,cv.INTER_LINEAR)==255
     return warped,mask,{"local_refinement":"accepted","trusted_proxy_fraction":float(good.mean()),
                        "proxy_error_before":float(before[support].mean()),
