@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 
 import progress
+import live_preview
 import cv2 as cv
 import numpy as np
 
@@ -105,6 +106,7 @@ def compose(files,features,transforms,max_mp,workspace,tile=512,levels=4):
                 yy,xx=slice(y,y+th),slice(x,x+tw)
                 valid[yy,xx]=c>.99
                 color[yy,xx]=_divide(p,c)
+        live_preview.publish(color,f'Projected view {i+1}/{len(files)}','Warped image before multiband blending',mask=valid,linear=True)
         color.flush();valid.flush()
         views.append((color,valid,a-lo,b-lo))
         del mask,premult
@@ -135,5 +137,7 @@ def compose(files,features,transforms,max_mp,workspace,tile=512,levels=4):
             core=(slice(halo,halo+ye-y),slice(halo,halo+xe-x))
             out[y:ye,x:xe]=result[core]
             coverage[y:ye,x:xe]=mask[core]
+        live_preview.publish(out,'Panorama · multiband blending',f'{min(y+tile,h)}/{h} canvas rows finished',mask=coverage,linear=True,rows=min(y+tile,h))
+    live_preview.publish(out,'Panorama · blend complete',mask=coverage,linear=True,force=True)
     out.flush();coverage.flush()
     return out,coverage
