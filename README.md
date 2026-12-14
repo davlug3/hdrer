@@ -6,7 +6,8 @@ Offline high-quality HDR merging and panorama stitching for Android/Termux.
 
 ```sh
 python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png \
-  --projection spherical --level --seam graphcut --local-refine
+  --projection spherical --level --seam graphcut --local-refine --blend multiband \
+  --checkpoint-dir ~/.cache/hdrer
 python webui.py --port 8765
 ```
 
@@ -21,6 +22,16 @@ python hdrer.py auto /path/to/photos -o estimated.hdr --allow-estimated
 This mode can estimate relative exposure from unsaturated aligned pixels with an assumed sRGB response. It is not guaranteed to recover true scene radiance from processed JPEGs. Review its separate diagnostic report, rejected frames and coverage. This path is experimental and does not yet share all strict-mode safeguards or preview options.
 
 The strict engine also supports rotational bundle adjustment and partial spherical/cylindrical projection. The estimated-photometry engine remains planar. Guarded residual optical flow and graph-cut seam selection are opt-in. They can fall back to global alignment or feather blending with diagnostics. Neither engine guarantees full 360 seam closure or strong parallax correction. On-device tests are deferred by request; desktop CI does not establish Termux compatibility.
+
+## Browser interface
+
+Run `python webui.py` and open the private localhost URL printed in the terminal. Enter a folder path, select projection and best/fast quality, and start rendering. The browser displays live logs, the tone-mapped preview and diagnostic report. Best quality enables float multiband blending, graph-cut seams and local refinement. Completed angle merges are cached beneath the workspace and reused on subsequent matching jobs. The UI currently has no native gallery/file picker, group editor, or RAW job launcher.
+
+## Advanced quality options
+
+- `--blend multiband --bands 4`: masked float Laplacian pyramid blending; tile sizes must be multiples of the pyramid scale.
+- `--checkpoint-dir ~/.cache/hdrer`: reuse completed angle merges after an interruption or rerender with different panorama settings. Use a new output/report path if files already exist; final composition restarts.
+- `--lens-profile /path/to/calibration.json`: explicit calibrated correction after bracket merging, before panorama geometry. Requires matching Make, Model and native image size/orientation. Do not invent profile coefficients. JSON fields: Make, Model, size [width,height], K (3×3 intrinsics), distortion [k1,k2,p1,p2,k3], optional LensModel and FocalLength, ca_radial_bgr (three coefficients), vignette_gain (two coefficients). No automatic calibration or correction of distortion before bracket registration yet.
 
 ## RAW automatic rendering (experimental)
 
