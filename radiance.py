@@ -1,4 +1,5 @@
 """Scene-relative radiance merge for compatible 8-bit camera exposures."""
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -94,6 +95,7 @@ def merge(aligned,times,crf,reference,ghost_stops=0.75,store=None,strip=None):
     mask=store.array((h,w),np.bool_) if store else np.empty((h,w),bool)
     moving=covered=unrecoverable=0
     for y in range(0,h,rows):
+        progress.update('Reconstruct HDR radiance',y,h,'Image rows')
         end=min(h,y+rows);top=max(0,y-2);bottom=min(h,end+2)
         sl=slice(top,bottom);core=slice(y-top,end-top)
         part=[(i,im[sl],valid[sl],info) for i,im,valid,info in aligned]
