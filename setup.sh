@@ -69,6 +69,8 @@ export PATH="$PREFIX/bin:$PATH"
 # Set only for this process and its children, before the native loader starts.
 export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+say() { printf "\n[HDRer setup] %s\n" "$*"; }
+
 select_python() {
     PY="$SYSTEM_PY"
     if [ -e .venv ] || [ -L .venv ]; then
@@ -97,6 +99,7 @@ except ImportError as exc:
     raise SystemExit(1)
 print("Python:", sys.version.split()[0], flush=True)
 print("Interpreter:", sys.executable, flush=True)
+print("Checking application imports...", flush=True)
 print("NumPy:", np.__version__, flush=True)
 print("OpenCV:", cv.__version__, flush=True)
 try:
@@ -107,6 +110,7 @@ except Exception as exc:
     traceback.print_exc()
     print("HDRer module import failed; reinstalling system libraries may not help.", file=sys.stderr)
     raise SystemExit(3)
+print("Checking registration capabilities...", flush=True)
 required = ("SIFT_create", "findHomography", "BFMatcher", "warpPerspective")
 missing = [name for name in required if not hasattr(cv, name)]
 if missing:
@@ -118,6 +122,7 @@ for name in optional:
         print("WARNING: OpenCV lacks " + name + "; related advanced processing may be unavailable.", flush=True)
 img = np.full((16, 16, 3), 100, np.uint8)
 for ext, value in ((".jpg", img), (".png", img.astype(np.uint16)*257)):
+    print("Checking codec:", ext, flush=True)
     try:
         ok, encoded = cv.imencode(ext, value)
         decoded = cv.imdecode(encoded, cv.IMREAD_UNCHANGED) if ok else None
@@ -130,6 +135,7 @@ try:
     import tempfile
     from pathlib import Path
     import rgbe
+    print("Checking native Radiance HDR round-trip...", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/"probe.hdr"
         linear=img.astype(np.float32)/10
@@ -177,6 +183,7 @@ check_raw() {
 }
 
 if [ "$check" -eq 1 ]; then
+    say "Checking interpreter and native libraries (no package changes)"
     select_python
     if probe; then :; else
         probe_code=$?
@@ -187,19 +194,23 @@ if [ "$check" -eq 1 ]; then
     exit 0
 fi
 
-echo "Setting up HDRer for native Termux..."
+say "1/5 Refreshing package indexes and enabling X11 repository"
 "$APT" update
 "$APT" --no-remove -y install x11-repo
 "$APT" update
+say "2/5 Installing native dependencies"
 if [ "$upgrade" -eq 1 ]; then
+    say "Upgrading installed packages (requested)"
     "$APT" --no-remove -y upgrade
 fi
 "$APT" --no-remove -y install git python python-numpy opencv-python exiftool dbus
 if [ "$repair" -eq 1 ]; then repair_packages; fi
+say "3/5 Selecting Python environment"
 if [ "$venv" -eq 1 ] && [ ! -e .venv ] && [ ! -L .venv ]; then
     "$SYSTEM_PY" -m venv --system-site-packages --without-pip .venv
 fi
 select_python
+say "4/5 Verifying Python imports, image codecs and registration features"
 if probe; then
     :
 else
@@ -216,7 +227,9 @@ else
         exit 1
     fi
 fi
+say "5/5 Optional RAW decoder and storage access"
 if [ "$raw" -eq 1 ]; then
+    say "Installing and building native RAW decoder"
     "$APT" --no-remove -y install clang pkg-config libraw
     sh native/build.sh
     check_raw
