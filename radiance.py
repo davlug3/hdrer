@@ -6,14 +6,27 @@ import numpy as np
 def calibrate(aligned, times):
     if len(aligned)<2:
         raise ValueError("Calibration needs at least two aligned exposures")
-    common=np.logical_and.reduce([mask for _,_,mask,_ in aligned])
-    # Select pixels across the common valid area, never padded borders.
-    ys,xs=np.where(common)
-    if len(ys)<1024:
+    # Count common pixels in strips, then sample uniform ranks without a
+    # full-resolution mask stack or full-resolution coordinate arrays.
+    h,w=aligned[0][1].shape[:2]
+    def common(y,end):
+        m=np.ones((end-y,w),bool)
+        for _,_,valid,_ in aligned:m &= valid[y:end]
+        return m
+    counts=[int(common(y,min(h,y+64)).sum()) for y in range(0,h,64)]
+    total=sum(counts)
+    if total<1024:
         raise ValueError("Insufficient common pixels for response calibration")
     rng=np.random.default_rng(42)
-    ids=rng.choice(len(ys), min(16384,len(ys)), replace=False)
-    samples=[im[ys[ids],xs[ids]].reshape(1,-1,3).copy() for _,im,_,_ in aligned]
+    ranks=np.sort(rng.choice(total,min(16384,total),replace=False))
+    ys=[];xs=[];offset=0
+    for y,n in zip(range(0,h,64),counts):
+        selected=ranks[(ranks>=offset)&(ranks<offset+n)]-offset
+        if len(selected):
+            coords=np.flatnonzero(common(y,min(h,y+64)))[selected]
+            ys.extend((coords//w+y).tolist());xs.extend((coords%w).tolist())
+        offset+=n
+    samples=[im[ys,xs].reshape(1,-1,3).copy() for _,im,_,_ in aligned]
     t=np.asarray([times[i] for i,_,_,_ in aligned],np.float32)
     crf=cv.createCalibrateDebevec(256,20.,True).process(samples,t)
     if crf.shape!=(256,1,3) or not np.isfinite(crf).all() or np.any(crf<=0):
@@ -24,7 +37,7 @@ def calibrate(aligned, times):
     return np.maximum.accumulate(crf,axis=0)
 
 
-def merge(aligned,times,crf,reference,ghost_stops=0.75):
+def _merge_strip(aligned,times,crf,reference,ghost_stops=0.75):
     """Weighted log-radiance reconstruction; select coherent reference regions."""
     lut=crf[:,0,:]
     ordered=sorted(aligned,key=lambda x:x[0]!=reference)
@@ -69,6 +82,25 @@ def merge(aligned,times,crf,reference,ghost_stops=0.75):
     result[~coverage]=0
     if not np.isfinite(result).all():
         raise ValueError("Invalid merged radiance")
-    return result.astype(np.float32),coverage,{"motion_fraction":float(use.mean()),
-        "coverage_fraction":float(coverage.mean()),"exposure_count":len(aligned),
-        "unrecoverable_channel_fraction":float(np.mean((denominator==0)&coverage[...,None]))}
+    return result.astype(np.float32),coverage,use,(denominator==0)&coverage[...,None]
+
+
+def merge(aligned,times,crf,reference,ghost_stops=0.75,store=None,strip=None):
+    """Full-resolution reconstruction in strips with motion dilation halos."""
+    import frame_store
+    h,w=aligned[0][1].shape[:2]
+    rows=strip or frame_store.strip_rows(w,160,store.budget if store else None)
+    out=store.array((h,w,3),np.float32) if store else np.empty((h,w,3),np.float32)
+    mask=store.array((h,w),np.bool_) if store else np.empty((h,w),bool)
+    moving=covered=unrecoverable=0
+    for y in range(0,h,rows):
+        end=min(h,y+rows);top=max(0,y-2);bottom=min(h,end+2)
+        sl=slice(top,bottom);core=slice(y-top,end-top)
+        part=[(i,im[sl],valid[sl],info) for i,im,valid,info in aligned]
+        result,coverage,motion,missing=_merge_strip(part,times,crf,reference,ghost_stops)
+        out[y:end]=result[core];mask[y:end]=coverage[core]
+        moving+=int(motion[core].sum());covered+=int(coverage[core].sum());unrecoverable+=int(missing[core].sum())
+    if store:out.flush();mask.flush()
+    return out,mask,{"motion_fraction":moving/(h*w),
+        "coverage_fraction":covered/(h*w),"exposure_count":len(aligned),
+        "unrecoverable_channel_fraction":unrecoverable/(h*w*3),"merge_strip_rows":rows}
