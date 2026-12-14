@@ -21,9 +21,9 @@ function allowed(step){
  return false;
 }
 function routeFile(name,download=false){return "api/"+project+"/"+(download?"download":"file")+"/"+encodeURIComponent(name);}
-function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked};}
+function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked,fit_output:$("fitoutput").checked&&!$("fitoutputrow").hidden};}
 function fillSettings(s){
- $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;
+ $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;$("fitoutput").checked=!!s.fit_output;
  $("quality").disabled=s.mode==="raw";
  $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
 }
@@ -50,6 +50,7 @@ function workflowUI(){
  $("stackhint").textContent=purposeHints[$("stackpurpose").value]||"";
  $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="stack_merge"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
  $("croprow").hidden=!["photo_stitch","stack_merge"].includes(resolved);
+ $("fitoutputrow").hidden=raw||resolved!=="hdr_stitch"||$("projection").value!=="planar";
  $("quality").disabled=raw&&resolved!=="stack_merge";
  $("modehint").textContent=raw?(resolved==="stack_merge"?"RAW stacks require compatible camera settings and exposure metadata. Each angle is merged in developed linear 16-bit data.":"RAW uses automatic bracket grouping and the native decoder."):resolved==="photo_stitch"||resolved==="stack_merge"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
 }
@@ -237,6 +238,7 @@ $("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent=
 $("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
 $("render").onclick=async()=>{if(info.settings.mode==="jpeg"&&$("workflow").value!=="photo_stitch"&&!await saveGroups())return;await action("render",settings());};
 $("workflow").onchange=workflowUI;
+$("projection").onchange=workflowUI;
 $("stackpurpose").onchange=workflowUI;
 $("mode").onchange=workflowUI;
 $("copylog").onclick=async()=>{try{await navigator.clipboard.writeText($("log").textContent);$("copylog").textContent="Copied";setTimeout(()=>$("copylog").textContent="Copy log",1500);}catch(e){error(e);}};
