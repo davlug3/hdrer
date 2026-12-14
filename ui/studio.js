@@ -21,9 +21,9 @@ function allowed(step){
  return false;
 }
 function routeFile(name,download=false){return "api/"+project+"/"+(download?"download":"file")+"/"+encodeURIComponent(name);}
-function settings(){return {mode:$("mode").value,workflow:$("workflow").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked};}
+function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked};}
 function fillSettings(s){
- $("mode").value=s.mode;$("workflow").value=s.workflow||"auto";$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;
+ $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;
  $("quality").disabled=s.mode==="raw";
  $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
 }
@@ -42,13 +42,16 @@ function workflowUI(){
  if(raw&&selected==="photo_stitch"){$("workflow").value="auto";selected="auto";}
  let suggestion=info?.analysis?.suggestion;
  let resolved=selected==="auto"?suggestion?.workflow:selected;
- const labels={photo_stitch:"Photo Stitching",hdr_merge:"HDR Merge",hdr_stitch:"HDR Stitching",denoise:"Noise Reduction"};
- const help={photo_stitch:"Combine ordinary overlapping photographs, with no exposure metadata required.",hdr_merge:"Merge different exposures of one viewing angle.",hdr_stitch:"Combine exposure brackets across multiple angles.",denoise:"Clean each group of repeated shots, then stitch the cleaned angles if needed. Supports JPEG/PNG and RAW."};
+ const labels={photo_stitch:"Photo Stitching",hdr_merge:"HDR Merge",hdr_stitch:"HDR Stitching",stack_merge:"Stack Merge"};
+ const help={photo_stitch:"Combine ordinary overlapping photographs, with no exposure metadata required.",hdr_merge:"Merge different exposures of one viewing angle.",hdr_stitch:"Combine exposure brackets across multiple angles.",stack_merge:"Combine repeated photos to reduce noise or remove transient foregrounds. Each angle is aligned and merged before stitching. Supports JPEG/PNG and RAW."};
  $("workflowhint").textContent=selected==="auto"?(suggestion?.workflow?"Suggested: "+labels[resolved]+". "+suggestion.reason:suggestion?.reason||"The engine will inspect the angle groups."):(help[selected]||"");
- $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="denoise"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
- $("croprow").hidden=!["photo_stitch","denoise"].includes(resolved);
- $("quality").disabled=raw&&resolved!=="denoise";
- $("modehint").textContent=raw?(resolved==="denoise"?"RAW stacks require compatible camera settings and exposure metadata. Each angle is averaged in developed linear 16-bit data.":"RAW uses automatic bracket grouping and the native decoder."):resolved==="photo_stitch"||resolved==="denoise"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
+ $("stackpurposerow").hidden=resolved!=="stack_merge";
+ const purposeHints={auto:"Uses majority agreement and preserves the reference where uncertain. May remove transient subjects.",noise_reduce:"Reduces random noise, keeping moving subjects from the reference frame.",remove_people:"Uses a consistent background seen in multiple photos. Capture at least three frames; more is better.",clean_plate:"Requires stronger agreement across observations. Areas without reliable background retain the reference."};
+ $("stackhint").textContent=purposeHints[$("stackpurpose").value]||"";
+ $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="stack_merge"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
+ $("croprow").hidden=!["photo_stitch","stack_merge"].includes(resolved);
+ $("quality").disabled=raw&&resolved!=="stack_merge";
+ $("modehint").textContent=raw?(resolved==="stack_merge"?"RAW stacks require compatible camera settings and exposure metadata. Each angle is merged in developed linear 16-bit data.":"RAW uses automatic bracket grouping and the native decoder."):resolved==="photo_stitch"||resolved==="stack_merge"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
 }
 function renderGroups(){
  let root=$("groups");root.replaceChildren();
@@ -145,6 +148,7 @@ $("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent=
 $("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
 $("render").onclick=async()=>{if(info.settings.mode==="jpeg"&&$("workflow").value!=="photo_stitch"&&!await saveGroups())return;await action("render",settings());};
 $("workflow").onchange=workflowUI;
+$("stackpurpose").onchange=workflowUI;
 $("mode").onchange=workflowUI;
 $("cancel").onclick=async()=>{let r=await action("cancel",{});if(r)$("cancel").disabled=true;};
 $("retry").onclick=()=>{let target=info.last_task==="analyze"?"import":info.last_task==="export"&&allowed("result")?"result":"settings";show(target);if(target==="result")renderResult();};
