@@ -1,0 +1,97 @@
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+import urllib.error
+
+import cv2 as cv
+import numpy as np
+
+import review
+import studio_worker
+import webui
+
+
+class StudioTests(unittest.TestCase):
+    def test_review_requires_exact_partition_and_hashes(self):
+        def report():
+            return {"images":["a","b","c"],"metadata":[{"sha256":str(i),"exposure":{"log2_relative_signal_proxy":float(i)}} for i in range(3)],
+                    "groups":[[0,1],[2]],"ambiguous":[{}]}
+        r=review.apply(report(),{"hashes":["0","1","2"],"groups":[[0],[1,2]]})
+        self.assertEqual(r["groups"],[[0],[1,2]])
+        self.assertTrue(r["reviewed_groups"])
+        for groups in ([[0,1],[1,2]],[[0],[2]],[[True],[1,2]],[[0,1,2],[]]):
+            with self.assertRaises(ValueError):
+                review.apply(report(),{"hashes":["0","1","2"],"groups":groups})
+        with self.assertRaises(ValueError):
+            review.apply(report(),{"hashes":["changed","1","2"],"groups":[[0,1,2]]})
+
+    def test_exports_preserve_master(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);master=p/"master.hdr"
+            image=np.full((32,48,3),4.,np.float32)
+            self.assertTrue(cv.imwrite(str(master),image))
+            before=master.read_bytes()
+            studio_worker.export(master,p/"dark.png",-2)
+            studio_worker.export(master,p/"bright.png",2)
+            a=cv.imread(str(p/"dark.png"),cv.IMREAD_UNCHANGED)
+            b=cv.imread(str(p/"bright.png"),cv.IMREAD_UNCHANGED)
+            self.assertEqual(a.dtype,np.uint16)
+            self.assertGreater(b.mean(),a.mean())
+            self.assertEqual(master.read_bytes(),before)
+
+    def test_api_import_analyze_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+            root=Path(tmp)
+            with (root/"server.log").open("w+") as log:
+                p=subprocess.Popen([sys.executable,str(webui.BASE/"webui.py"),"--port",str(port),"--workspace",str(root/"projects")],
+                                   stdout=log,stderr=subprocess.STDOUT)
+                try:
+                    url=""
+                    for _ in range(100):
+                        log.seek(0)
+                        text=log.read()
+                        if "Open http://" in text:
+                            url=text.split("Open ",1)[1].splitlines()[0];break
+                        if p.poll() is not None:break
+                        time.sleep(.05)
+                    self.assertTrue(url,"Studio did not start")
+                    origin=f"http://127.0.0.1:{port}"
+                    def req(route,data=None,headers=None):
+                        h={"Origin":origin,**(headers or {})}
+                        if isinstance(data,dict):
+                            data=json.dumps(data).encode();h["Content-Type"]="application/json"
+                        with urllib.request.urlopen(urllib.request.Request(url+route,data=data,headers=h),timeout=10) as r:
+                            return r.read()
+                    self.assertIn(b"HDRer",req(""))
+                    self.assertIn(b"fetch",req("studio.js"))
+                    project=json.loads(req("api/projects",{"name":"Test"}))["id"]
+                    image=np.random.default_rng(1).integers(0,256,(100,140,3),np.uint8)
+                    ok,buf=cv.imencode(".png",image);self.assertTrue(ok)
+                    req(f"api/{project}/upload",buf.tobytes(),{"X-Filename":"photo.png"})
+                    req(f"api/{project}/analyze",{"mode":"jpeg"})
+                    for _ in range(100):
+                        state=json.loads(req(f"api/{project}"))
+                        if state["status"]!="analyzing":break
+                        time.sleep(.1)
+                    self.assertEqual(state["status"],"review",state["log"])
+                    self.assertEqual(state["analysis"]["groups"],[[0]])
+                    self.assertGreater(len(req(f"api/{project}/thumb/0")),100)
+                    result=json.loads(req(f"api/{project}/review",{"groups":[[0]]}))
+                    self.assertEqual(result["review"],[[0]])
+                    with self.assertRaises(urllib.error.HTTPError):
+                        req(f"api/{project}/review",{"groups":[[0],[0]]})
+                finally:
+                    p.terminate();p.wait(timeout=10)
+
+
+if __name__=="__main__":
+    unittest.main()
