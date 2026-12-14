@@ -1,5 +1,6 @@
 """Low-resolution graph-cut seams; expanded masks feed float feather blending."""
 from pathlib import Path
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -24,7 +25,8 @@ def optimize(files,features,transforms,workspace,limit=1800):
             if vals.size:
                 samples.append(np.median(vals))
     key=max(float(np.median(samples)) if samples else 1.,1e-8)
-    for path,H,f in zip(files,transforms,features):
+    for i,(path,H,f) in enumerate(zip(files,transforms,features)):
+        progress.update('Prepare seam optimization proxies',i,len(files),f'View {i+1}')
         T=P@H
         a,b=bounds(T,f[3])
         w,h=map(int,b-a)
@@ -43,11 +45,13 @@ def optimize(files,features,transforms,workspace,limit=1800):
         corners.append(tuple(map(int,a)))
         mappings.append(M)
     finder=cv.detail_GraphCutSeamFinder("COST_COLOR_GRAD")
+    progress.update('Optimize graph-cut seams',detail='Solving overlap boundaries')
     result=finder.find(images,corners,masks)
     if result is not None:
         masks=result
     output=[]
     for i,(path,M,seam) in enumerate(zip(files,mappings,masks)):
+        progress.update('Apply seam masks',i,len(files),f'View {i+1}')
         selected=seam.get() if hasattr(seam,"get") else seam
         # Restore a narrow overlap for soft blending rather than a hard seam.
         radius=max(1,round(32*scale))
