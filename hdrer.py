@@ -34,11 +34,19 @@ def load_stack(paths, align=False):
     if any(im.shape != ims[0].shape for im in ims):
         raise ValueError("Bracket images must have matching dimensions")
     if align:
-        aligned = []
-        cv.createAlignMTB(6, 4, True).process(ims, aligned)
-        if len(aligned) != len(ims) or any(im is None or im.size == 0 for im in aligned):
-            raise ValueError("Bracket alignment failed")
-        ims = aligned
+        aligner = cv.createAlignMTB(4, 4, True)
+        ref = cv.cvtColor(ims[len(ims)//2], cv.COLOR_BGR2GRAY)
+        shifts = [aligner.calculateShift(ref, cv.cvtColor(im, cv.COLOR_BGR2GRAY))
+                  for im in ims]
+        h, w = ref.shape
+        x0 = max(0, max(x for x, y in shifts))
+        y0 = max(0, max(y for x, y in shifts))
+        x1 = min(w, min(w + x for x, y in shifts))
+        y1 = min(h, min(h + y for x, y in shifts))
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("Bracket alignment has no common valid region")
+        ims = [im[y0-y:y1-y, x0-x:x1-x].copy()
+               for im, (x, y) in zip(ims, shifts)]
     return ims
 
 
