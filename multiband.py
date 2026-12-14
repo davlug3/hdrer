@@ -84,7 +84,7 @@ def compose(files,features,transforms,max_mp,workspace,tile=512,levels=4):
         raise ValueError(f"Insufficient multiband workspace: need at least {need} bytes")
     views=[]
     for i,(file,H,(a,b)) in enumerate(zip(files,transforms,boxes)):
-        progress.update('Prepare multiband source views',i,len(files),f'View {i+1} of {len(files)}')
+        progress.update('Prepare multiband source views',i,len(files),f'View {i+1} of {len(files)}',fraction=.45*i/len(files))
         rw,rh=map(int,b-a)
         with np.load(file) as data:
             img=data["hdr"]
@@ -94,7 +94,7 @@ def compose(files,features,transforms,max_mp,workspace,tile=512,levels=4):
         color=np.memmap(root/f"mb-view-{i}.f32",dtype=np.float32,mode="w+",shape=(rh,rw,3))
         valid=np.memmap(root/f"mb-mask-{i}.bool",dtype=np.bool_,mode="w+",shape=(rh,rw))
         for y in range(0,rh,tile):
-            progress.update('Project view tiles',y,rh,f'View {i+1} of {len(files)}; image rows')
+            progress.update(f'Project view {i+1} tiles',y,rh,f'View {i+1} of {len(files)}; image rows',fraction=.45*(i+y/rh)/len(files))
             for x in range(0,rw,tile):
                 th,tw=min(tile,rh-y),min(tile,rw-x)
                 shift=np.array([[1.,0.,-float(a[0]+x)],
@@ -113,7 +113,7 @@ def compose(files,features,transforms,max_mp,workspace,tile=512,levels=4):
     # Pyramid phase is shared across tiles; halo exceeds the filter footprint.
     halo=8*(2**levels)
     for y in range(0,h,tile):
-        progress.update('Blend multiband panorama tiles',y,h,'Canvas rows')
+        progress.update('Blend multiband panorama tiles',y,h,'Canvas rows',fraction=.45+.55*y/h)
         for x in range(0,w,tile):
             xe,ye=min(w,x+tile),min(h,y+tile)
             left,top=x-halo,y-halo
