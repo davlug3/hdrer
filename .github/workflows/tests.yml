@@ -16,4 +16,5 @@ jobs:
       - run: python -m pip install numpy opencv-python-headless
       - run: sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
       - run: sh native/build.sh
+      - run: node --check ui/studio.js
       - run: python -m unittest discover -s tests -v
