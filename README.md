@@ -47,6 +47,12 @@ Choose a processing mode and Best quality or Fast. The automatic projection opti
 
 Inspect the tone-mapped panorama with zoom, adjust SDR exposure, and create PNG, TIFF, JPEG, Radiance HDR or codec-dependent OpenEXR exports. Download the diagnostic report. Imported photos are copied into the local workspace; monitor disk space. The preview is SDR, not a native HDR-display or immersive 360 viewer. Native Android browser/device validation is deferred.
 
+## Automatic handheld alignment
+
+Every HDR bracket and stack uses exposure-normalized feature matching, selects a similarity, affine or perspective transform, retries with AKAZE when SIFT fails, and tries independently verified phase correlation as a translation fallback. Small residual transforms are refined with ECC only when independent spatial agreement improves. If the preferred sharp reference cannot align all frames, the engine tries up to two alternate references and a verified intermediary path. Invalid warp borders are masked. Low-feature same-angle grouping also tries phase correlation on projects of up to 24 images to bound mobile processing cost. Planar stitching uses exposure-normalized mutual features; rotational stitching retains global camera optimization.
+
+The Best quality Studio preset enables guarded local flow for noise-reduction stacks and JPEG HDR brackets, with high-precision payload refinement in RAW HDR and RAW noise-reduction jobs. Moving-object removal deliberately retains global geometry rather than warping transient subjects into agreement. Failed registrations are reported, never silently accepted; strict jobs require reliable frames unless partial results are explicitly permitted. Strong parallax, major viewpoint changes, blur and absent texture remain physical constraints. Native Android and real-photo validation remain pending.
+
 ## Advanced quality options
 
 - `--blend multiband --bands 4`: masked float Laplacian pyramid blending; tile sizes must be multiples of the pyramid scale.
