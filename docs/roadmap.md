@@ -26,6 +26,8 @@ Primary objective: best defensible image quality from arbitrary handheld exposur
 
 ## Current status
 
+- SDR multi-frame stack denoising: single or multiple JPEG/PNG and developed linear RAW angles; motion-aware float average, planar/rotational composition, 16-bit SDR output. CFA-domain noise modeling and real RAW/Android validation pending.
+
 - P0 partial: visual grouping, exact-file duplicates, EXIF diagnostics; approximate exposure inference is available in a separate experimental mode.
 - P1 partial: sharpness/exposure scoring, feature-based similarity and homography selection, validity masks, geometric rejection. Optional guarded residual optical flow with strip-based warping is integrated. Explicit calibrated post-merge lens correction is available; pre-registration correction, mesh and rolling-shutter correction pending.
 - P2 partial: strict shared calibrated-response radiance, masked weighting and heuristic deghosting; Experimental native LibRaw fixed-camera linear HDR pipeline added; real RAW validation and sensor noise calibration pending.
