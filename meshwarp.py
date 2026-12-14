@@ -88,7 +88,7 @@ def field(source,target,valid,limit=900):
                  "mesh_proxy_size":[sw,sh]}
 
 
-def refine(source,target,valid,payload=None):
+def refine(source,target,valid,payload=None,store=None):
     pixels=source if payload is None else payload
     if pixels.shape!=source.shape or valid.shape!=source.shape[:2]:
         raise ValueError("Mesh payload geometry mismatch")
@@ -96,10 +96,17 @@ def refine(source,target,valid,payload=None):
     if grid is None:return pixels,valid,info
     h,w=valid.shape
     sw,sh=info["mesh_proxy_size"];ny,nx=grid.shape[:2]
-    warped=np.empty_like(pixels);mask=np.zeros_like(valid)
-    v=valid.astype(np.uint8)*255
-    for y in range(0,h,128):
-        end=min(y+128,h)
+    if store:
+        import frame_store
+        rows=frame_store.strip_rows(w,80,store.budget)
+        warped=store.array(pixels.shape,pixels.dtype);mask=store.array(valid.shape,np.bool_)
+        v=store.array(valid.shape,np.uint8)
+        for y in range(0,h,rows):v[y:y+rows]=valid[y:y+rows].astype(np.uint8)*255
+    else:
+        rows=128;warped=np.empty_like(pixels);mask=np.zeros_like(valid)
+        v=valid.astype(np.uint8)*255
+    for y in range(0,h,rows):
+        end=min(y+rows,h)
         yy,xx=np.mgrid[y:end,:w].astype(np.float32)
         displacement=cv.remap(grid,xx*(nx-1)/max(1,w-1),yy*(ny-1)/max(1,h-1),
                               cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
@@ -111,11 +118,11 @@ def refine(source,target,valid,payload=None):
     return warped,mask,info
 
 
-def best(source,target,valid,payload=None):
+def best(source,target,valid,payload=None,store=None):
     """Try mesh then guarded dense flow, never stack two residual resamplings."""
     pixels=source if payload is None else payload
     try:
-        out,mask,info=refine(source,target,valid,payload=pixels)
+        out,mask,info=refine(source,target,valid,payload=pixels,store=store)
     except (ValueError,cv.error,MemoryError) as exc:
         out,mask,info=pixels,valid,{"mesh_refinement":"global-fallback","mesh_reason":str(exc)}
     if info["mesh_refinement"]=="accepted":
