@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HDRer Studio</title><link rel="stylesheet" href="studio.css"><script src="studio.js" defer></script></head>
+<body><header><div class="brand"><span class="mark">◉</span><div><strong>HDRer</strong><small>Offline panorama studio</small></div></div><button id="new" class="secondary">New project</button></header>
+<main>
+<div class="intro"><p class="eyebrow">YOUR WORKSPACE</p><h1>Make the whole scene.</h1><p>Combine handheld exposure brackets into a high-dynamic-range panorama. Your photos stay on this device.</p></div>
+<div class="projectbar"><label for="projects">Project</label><select id="projects"><option value="">Create a project</option></select><span id="status" role="status">No project</span></div>
+<nav aria-label="Workflow" id="steps"><button data-step="import">1. Import</button><button data-step="review">2. Review</button><button data-step="settings">3. Render</button><button data-step="result">4. Result</button></nav>
+<div id="error" role="alert" hidden></div>
+<section id="import" class="panel">
+<p class="eyebrow">STEP 01</p><h2>Choose your photos</h2><p>Select all angles and all exposure variations. You don't need to sort them first.</p>
+<label class="drop" for="files"><span class="uploadicon">＋</span><strong>Select photos</strong><span>Use your Android gallery or file picker</span></label>
+<input type="file" id="files" multiple accept="image/jpeg,image/png,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef" class="visually-hidden">
+<p id="uploadstatus" aria-live="polite"></p><progress id="uploadprogress" hidden></progress><p id="count">No photos imported</p>
+<label for="mode">Photo type</label><select id="mode"><option value="jpeg">JPEG / PNG</option><option value="raw">Camera RAW (experimental)</option></select>
+<p class="hint">Use one photo type per project. RAW requires the native LibRaw decoder.</p>
+<button id="analyze" class="primary">Analyze photos</button>
+</section>
+<section id="review" class="panel" hidden>
+<p class="eyebrow">STEP 02</p><h2>Review viewing angles</h2><p>Photos in the same group will be merged into one HDR angle before stitching. Move a photo to a different angle using its selector.</p>
+<div id="summary" class="summary"></div><div id="warnings"></div><div id="groups"></div>
+<div class="actions"><button id="addgroup" class="secondary">+ New angle</button><button id="savegroups" class="secondary">Save groups</button><button id="reviewnext" class="primary">Continue</button></div>
+</section>
+<section id="settings" class="panel" hidden>
+<p class="eyebrow">STEP 03</p><h2>Make your panorama</h2><p>Best quality is recommended. The engine automatically aligns handheld shots and recovers highlights and shadows.</p>
+<label for="quality">Quality</label><select id="quality"><option value="best">Best quality · detailed blending</option><option value="fast">Fast · lower resource use</option></select>
+<label for="projection">Panorama shape</label><select id="projection"><option value="spherical">Spherical · wide views and multiple rows</option><option value="cylindrical">Cylindrical · wide horizontal views</option><option value="planar">Flat · narrower views</option></select>
+<details><summary>Advanced settings</summary><label for="mp">Maximum output size (MP)</label><input type="number" id="mp" min="1" max="200" value="24"><p class="hint">A safety limit, not a target resolution or RAM guarantee. Images are not silently resized.</p><label class="check"><input type="checkbox" id="partial">Allow partial results if some frames fail</label><p class="hint">Review the diagnostic report for rejected frames.</p></details>
+<p id="modehint" class="hint"></p><button id="render" class="primary">Render panorama</button>
+</section>
+<section id="task" class="panel" hidden><div class="taskhead"><span class="spinner"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep the Termux process running.</p></div></div><progress id="renderprogress"></progress><p id="stage" aria-live="polite"></p><details><summary>Technical processing log</summary><pre id="log"></pre></details><button id="cancel" class="secondary">Cancel task</button><button id="retry" class="primary" hidden>Return to workflow</button></section>
+<section id="result" class="panel" hidden><p class="eyebrow">STEP 04</p><h2>Your panorama</h2><p>Inspect the tone-mapped preview. The HDR master retains the reconstructed radiance.</p><div id="viewer"><img id="preview" alt="Rendered panorama" hidden><p id="nopreview">Create a PNG preview to inspect this result.</p></div>
+<label for="zoom">Zoom <output id="zoomvalue">100%</output></label><input type="range" id="zoom" min="100" max="300" value="100">
+<h3>Export</h3><label for="format">File format</label><select id="format"><option value="hdr">Radiance HDR · master</option><option value="exr">OpenEXR · float (codec dependent)</option><option value="tiff">TIFF · 16-bit tone mapped</option><option value="png">PNG · 16-bit tone mapped</option><option value="jpg">JPEG · shareable</option></select>
+<label for="ev">SDR display exposure <output id="evvalue">0 EV</output></label><input id="ev" type="range" min="-4" max="4" step=".25" value="0"><p class="hint">Changes exported SDR brightness, not the HDR master.</p>
+<div class="actions"><button id="previewexport" class="secondary">Update preview</button><button id="export" class="primary">Create export</button></div><div id="downloads"></div><button id="rerender" class="secondary">Change render settings</button></section>
+<footer>Experimental imaging engine · Native Android validation deferred · Originals are never modified.</footer>
+</main></body></html>
