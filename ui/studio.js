@@ -70,7 +70,7 @@ function renderResult(){
  let key=project+":"+info.attempt+":"+preferred;
  if(key!==previewKey){previewKey=key;$("preview").hidden=!preferred;$("nopreview").hidden=!!preferred;if(preferred)$("preview").src=routeFile(preferred);}
  let list=$("downloads");list.replaceChildren();
- for(let file of files){let link=node("a","Download "+file);link.href=routeFile(file,true);list.append(link);}
+ for(let file of files){let link=node("a",file==="panorama.hdr"?"Download HDR master":file==="preview.png"?"Download 16-bit PNG preview":file.endsWith(".json")?"Download diagnostic report":"Download "+file);link.href=routeFile(file,true);list.append(link);}
 }
 function renderInfo(data,initial=false){
  let prior=info?.status;info=data;$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
@@ -80,6 +80,7 @@ function renderInfo(data,initial=false){
    show("task");$("tasktitle").textContent={analyzing:"Analyzing photos",rendering:"Rendering panorama",exporting:"Creating export"}[data.status];
    $("taskdesc").textContent="Keep Termux running. Completed JPEG angle merges can be reused.";
    $("log").textContent=data.log||"Starting…";let lines=(data.log||"").trim().split("\n");$("stage").textContent=lines.at(-1)||"Starting…";
+   let match=(lines.at(-1)||"").match(/(\\d+)\\/(\\d+)/);let progress=$("renderprogress");if(match&&Number(match[2])>0){progress.max=Number(match[2]);progress.value=Number(match[1]);}else progress.removeAttribute("value");
    $("cancel").hidden=false;$("cancel").disabled=false;$("retry").hidden=true;return;
  }
  if(["failed","cancelled","interrupted"].includes(data.status)&&(initial||prior!==data.status)){
