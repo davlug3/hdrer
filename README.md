@@ -136,7 +136,7 @@ python hdrer.py stitch -o panorama.jpg left.jpg center.jpg right.jpg
 python hdrer.py hdr-panorama project.json -o panorama.hdr
 ```
 
-Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. This manual command is retained as a baseline; use the automatic commands above for unordered photo groups. Outputs .hdr or .exr (EXR depends on the OpenCV build). Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
+Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. This manual command is retained as a baseline; use the automatic commands above for unordered photo groups. Outputs .hdr or .exr (EXR depends on the OpenCV build). HDRer uses its own streaming Radiance RGBE reader and writer, independent of optional OpenCV HDR codecs. RGBE preserves scene-relative high dynamic range with shared-exponent quantization, not lossless float precision. Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
 
 Project JSON example:
 
