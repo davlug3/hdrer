@@ -1,4 +1,5 @@
 """Best-effort handheld registration with verified fallback models."""
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -215,11 +216,13 @@ def plan(images):
     first=choose_reference(images)
     ranked=sorted((i for i in range(len(images)) if i!=first),key=lambda i:score(images[i])[0],reverse=True)
     best=None;attempted=[];cache={}
-    for ref in [first,*ranked[:2]]:
+    for attempt,ref in enumerate([first,*ranked[:2]]):
+        progress.update('Try alignment reference',detail=f'Reference {ref+1}, attempt {attempt+1}')
         accepted={ref:(np.eye(3),{"model":"reference","valid_fraction":1.})}
         rejected=[]
         for i in range(len(images)):
             if i==ref:continue
+            progress.update(f'Match reference {ref+1} to frames',i,len(images),f'Source {i+1}',fraction=(attempt+i/len(images))/max(1,len([first,*ranked[:2]])))
             try:
                 key=(i,ref)
                 if key not in cache:cache[key]=estimate(images[i],images[ref])
