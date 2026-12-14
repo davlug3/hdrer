@@ -100,6 +100,31 @@ function duration(value){
  let n=Math.max(0,Math.floor(value)),h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;
  return h?h+"h "+m+"m":m?m+"m "+s+"s":s+"s";
 }
+function bytes(n){
+ if(!Number.isFinite(n)||n<0)return "Unavailable";
+ if(n<1024)return n.toFixed(0)+" B";
+ if(n<1024**2)return (n/1024).toFixed(1)+" KiB";
+ if(n<1024**3)return (n/1024**2).toFixed(1)+" MiB";
+ return (n/1024**3).toFixed(2)+" GiB";
+}
+function setMeter(id,percent){
+ const el=$(id);el.hidden=!Number.isFinite(percent);
+ if(!el.hidden)el.value=Math.max(0,Math.min(100,percent));
+}
+function renderResources(r){
+ $("resources").hidden=!r;if(!r)return;
+ $("ramused").textContent=bytes(r.rss_bytes);
+ $("ramdetail").textContent=(r.worker_active?"Worker + server":"Server")+(Number.isFinite(r.peak_rss_bytes)?" · sampled peak "+bytes(r.peak_rss_bytes):"")+(Number.isFinite(r.ram_available_bytes)?" · "+bytes(r.ram_available_bytes)+" RAM available of "+bytes(r.ram_total_bytes):"");
+ $("cpuused").textContent=Number.isFinite(r.cpu_percent)?r.cpu_percent.toFixed(1)+"%":"—";
+ $("cpudetail").textContent=(r.worker_active?"Worker + server":"Server")+" · "+(r.cpu_cores||"Unknown")+" available cores"+(Number.isFinite(r.cpu_percent)?"":" · awaiting sample / restricted");
+ setMeter("cpumeter",r.cpu_percent);
+ $("storageused").textContent=bytes(r.project_bytes);
+ $("storagedetail").textContent=bytes(r.scratch_bytes)+" temporary · sampled every 5s";
+ const valid=Number.isFinite(r.disk_total_bytes)&&r.disk_total_bytes>0&&Number.isFinite(r.disk_free_bytes);
+ $("diskused").textContent=valid?bytes(r.disk_total_bytes-r.disk_free_bytes):"Unavailable";
+ $("diskdetail").textContent=valid?bytes(r.disk_free_bytes)+" free of "+bytes(r.disk_total_bytes):"Volume reading unavailable";
+ setMeter("diskmeter",valid?100*(1-r.disk_free_bytes/r.disk_total_bytes):null);
+}
 function renderProgress(data,running){
  const p=data.progress||{},measured=Number.isFinite(p.done)&&Number.isFinite(p.total)&&p.total>0;
  const overall=$("renderprogress"),stage=$("stageprogress");
@@ -121,7 +146,7 @@ function renderProgress(data,running){
  log.textContent=data.log||"Starting…";if(follow)log.scrollTop=log.scrollHeight;
 }
 function renderInfo(data,initial=false){
- let prior=info?.status;info=data;$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
+ let prior=info?.status;info=data;renderResources(data.resources);$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
  $("files").disabled=data.status!=="import"||uploading;document.querySelector(".drop").classList.toggle("unavailable",$("files").disabled);$("analyze").disabled=data.count===0||uploading||active.has(data.status);
  syncGroups(data);
  workflowUI();
