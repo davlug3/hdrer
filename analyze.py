@@ -9,6 +9,8 @@ import sys
 import cv2 as cv
 import numpy as np
 
+from metadata import inventory, group_exposure
+
 
 def features(path):
     im = cv.imread(str(path), cv.IMREAD_COLOR)
@@ -112,13 +114,22 @@ def analyze(folder):
                    if p.is_file() and p.suffix.lower() in {".jpg",".jpeg",".png"})
     if not paths:
         raise ValueError("No JPEG or PNG inputs found")
-    images, feats, errors = [], [], []
-    for path in paths:
+    records, warnings = inventory(paths)
+    images, feats, errors, duplicates, selected = [], [], [], [], []
+    for record in records:
+        path = record["path"]
+        if record.get("error"):
+            errors.append({"path": path, "reason": record["error"]})
+            continue
+        if record.get("duplicate_of"):
+            duplicates.append({"path": path, "duplicate_of": record["duplicate_of"]})
+            continue
         try:
             feats.append(features(path))
-            images.append(str(path.resolve()))
+            images.append(path)
+            selected.append(record)
         except (ValueError, cv.error) as exc:
-            errors.append({"path":str(path), "reason":str(exc)})
+            errors.append({"path": path, "reason": str(exc)})
     pairs = []
     for i, j in itertools.combinations(range(len(images)), 2):
         pairs.append({"a":i, "b":j, **compare(feats[i], feats[j])})
@@ -128,8 +139,11 @@ def analyze(folder):
                  and membership[p["a"]] != membership[p["b"]]]
     return {"status":"candidate-analysis-only",
             "images":images, "groups":groups, "pairs":pairs, "ambiguous":ambiguous,
-            "rejected":errors, "warnings":["Provisional thresholds; inspect groups.",
-            "EXIF, exposure inference, duplicate detection and rendering not implemented."]}
+            "metadata":selected,
+            "group_exposure":[group_exposure([selected[i] for i in g]) for g in groups],
+            "duplicates":duplicates, "rejected":errors,
+            "warnings":warnings + ["Provisional thresholds; inspect groups.",
+            "Exposure proxies are uncalibrated; exposure inference and rendering not implemented."]}
 
 
 def main():
