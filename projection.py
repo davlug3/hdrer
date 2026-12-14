@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 import shutil
 
+import progress
 import cv2 as cv
 import numpy as np
 
@@ -90,6 +91,7 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512,bl
         if shutil.disk_usage(root).free < sum(rw*rh*26 for x,y,rw,rh in rois)+w*h*29:
             raise ValueError("Insufficient working disk for rotational seams")
         for i,(file,K,R) in enumerate(zip(files,Ks,Rs)):
+            progress.update('Project rotational panorama views',i,len(files),f'View {i+1}')
             with np.load(file) as data:
                 im,mask=data["hdr"],data["mask"].astype(np.float32)
             xy,cov=warper.warp(mask,K,R,cv.INTER_LINEAR,cv.BORDER_CONSTANT)
@@ -117,7 +119,8 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512,bl
     weights=np.memmap(root/"projection-weight.f32",dtype=np.float32,mode="w+",shape=(h,w))
     accum[:]=0
     weights[:]=0
-    for file,K,R in zip(files,Ks,Rs):
+    for i,(file,K,R) in enumerate(zip(files,Ks,Rs)):
+        progress.update('Warp rotational panorama views',i,len(files),f'View {i+1}')
         with np.load(file) as data:
             im,mask=data["hdr"],data["mask"].astype(np.float32)
         xy,coverage=warper.warp(mask,K,R,cv.INTER_LINEAR,cv.BORDER_CONSTANT)
@@ -137,6 +140,7 @@ def compose(files,solution,max_mp,workspace,seam_mode='feather',tile_size=512,bl
     output=np.memmap(root/"projection-output.f32",dtype=np.float32,mode="w+",shape=(h,w,3))
     mask=np.memmap(root/"projection-mask.bool",dtype=np.bool_,mode="w+",shape=(h,w))
     for y in range(0,h,256):
+        progress.update('Normalize rotational panorama',y,h,'Canvas rows')
         rows=slice(y,min(y+256,h))
         output[rows]=accum[rows]/np.maximum(weights[rows],1e-12)[...,None]
         mask[rows]=weights[rows]>0
