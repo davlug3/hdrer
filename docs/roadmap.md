@@ -26,9 +26,16 @@ Primary objective: best defensible image quality from arbitrary handheld exposur
 
 ## Current status
 
-- P0 partial: candidate visual grouping, exact-file hash duplicate reporting, EXIF metadata and nominal exposure diagnostics.
-- Baseline CLI: static 8-bit HDR merge, SDR panorama and limited planar float HDR stitch.
-- P1–P8 not complete. Termux execution and real-data calibration are not yet verified.
-- Next: reproducible baseline test run, orientation and exposure compatibility validation, then robust masked handheld alignment and end-to-end automatic rendering.
+- P0 partial: visual grouping, exact-file duplicates, EXIF diagnostics; approximate exposure inference is available in a separate experimental mode.
+- P1 partial: sharpness/exposure scoring, feature-based similarity and homography selection, validity masks, geometric rejection. Local mesh, optical flow and lens/rolling-shutter correction pending.
+- P2 partial: strict shared calibrated-response radiance, masked weighting and heuristic deghosting; RAW and noise-model refinement pending.
+- P3 partial: planar graph, global rotational bundle adjustment, cylindrical/partial spherical output and optional horizon correction. Full 360 loop closure, parallax-aware seams and lens calibration pending.
+- P4 partial: geometric checks, motion/coverage metrics and explicit rejection reports. Seam assessment and adaptive retries pending.
+- P5 partial: disk-backed tiled planar composition and disk-backed rotational accumulation. Full-frame source decode/export still allocate RAM; durable checkpoints, cancellation and thermal controls pending.
+- P6 partial: Radiance/EXR master (codec dependent), 16-bit PNG/TIFF preview. Color-managed export, Ultra HDR and GPano pending.
+- P7 partial: token-protected localhost job launcher with logs, preview and diagnostic report. Interactive group editing and panorama controls pending.
+- P8 partial: desktop regression CI; native Android validation, real photo datasets and quality/performance benchmarks pending.
+
+Next: real handheld bracket evaluation, exposure calibration and robust grouping, parallax-aware alignment/seams, true multiband compositing and resume support. Keep quality claims tied to test evidence.
 
 See [automatic workflow](automatic-workflow.md).
