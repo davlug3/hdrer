@@ -19,6 +19,7 @@ import time
 import urllib.parse
 import workflows
 import resources
+import performance
 
 BASE=Path(__file__).resolve().parent
 EXT={".jpg",".jpeg",".png",".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
@@ -65,6 +66,8 @@ def validate_settings(data):
     if workflow=="denoise":workflow="stack_merge"
     if purpose not in ("auto","noise_reduce","remove_people","clean_plate"):raise ValueError("Invalid stack purpose")
     quality=data.get("quality","best")
+    profile=data.get("performance","adaptive")
+    if profile not in performance.MODES:raise ValueError("Invalid performance profile")
     mp=data.get("mp",0)
     if mode not in ("jpeg","raw") or projection not in ("auto","planar","cylindrical","spherical") or workflow not in workflows.WORKFLOWS or quality not in ("best","fast"):
         raise ValueError("Invalid processing settings")
@@ -73,7 +76,7 @@ def validate_settings(data):
     return {"mode":mode,"workflow":workflow,"stack_purpose":purpose,"projection":projection,"quality":quality,"mp":mp,
             "crop":data.get("crop",True) is not False,
             "partial":data.get("partial") is True,
-            "fit_output":data.get("fit_output") is True}
+            "fit_output":data.get("fit_output") is True,"performance":profile}
 
 
 def prompt_browser(url):
@@ -149,6 +152,10 @@ def serve(root,port):
         env["HDRER_LIVE_PREVIEW_DIR"]=str(previews)
         env["HDRER_PROGRESS_FILE"]=str(progress_file)
         env["PYTHONUNBUFFERED"]="1"
+        env["HDRER_PERFORMANCE"]=s["settings"]["performance"]
+        # Keep numerical libraries from multiplying the OpenCV/worker pool.
+        for name in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS","NUMEXPR_NUM_THREADS"):
+            env[name]="1"
         # Fit is an explicit output-stage choice, never an implicit fallback.
         env.pop("HDRER_FIT_OUTPUT",None)
         if task=="render" and s["settings"].get("fit_output") and s["settings"]["mode"]=="jpeg" and s["settings"]["projection"]=="planar" and s.get("resolved_workflow")=="hdr_stitch":
