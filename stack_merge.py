@@ -12,13 +12,13 @@ import stitch_auto
 PURPOSES=("auto","noise_reduce","remove_people","clean_plate")
 
 
-def merge(aligned,reference,purpose="noise_reduce",linear_input=False,strip=48):
+def merge(aligned,reference,purpose="noise_reduce",linear_input=False,strip=48,store=None):
     if purpose not in PURPOSES:
         raise ValueError("Unknown stack purpose")
     if not aligned:
         raise ValueError("Empty registered stack")
     if purpose=="noise_reduce":
-        out,stats=denoise.merge(aligned,reference,linear_input=linear_input,linear_output=True)
+        out,stats=denoise.merge(aligned,reference,linear_input=linear_input,linear_output=True,store=store)
         return out,{**stats,"strategy":"noise_reduce"}
     target=next(im for i,im,mask,info in aligned if i==reference)
     h,w=target.shape[:2]
@@ -32,21 +32,24 @@ def merge(aligned,reference,purpose="noise_reduce",linear_input=False,strip=48):
         return np.sqrt(im.astype(np.float32)/65535) if linear_input else im.astype(np.float32)/255
     # Robust noise estimate; conservative ceiling prevents large foreground
     # differences from becoming the acceptance tolerance.
-    ref_sample=compare(target[::4,::4])
+    step=max(4,int(np.ceil(max(h,w)/800)))
+    ref_sample=compare(target[::step,::step])
     estimates=[]
     for i,im,mask,info in aligned:
         if i==reference:continue
-        diff=compare(im[::4,::4])-ref_sample
+        diff=compare(im[::step,::step])-ref_sample
         hp=diff-cv.GaussianBlur(diff,(5,5),1)
-        values=hp[mask[::4,::4]]
+        values=hp[mask[::step,::step]]
         if values.size:
             estimates.append(float(np.median(np.abs(values-np.median(values))))*1.4826)
     tolerance=float(np.clip(3*np.median(estimates) if estimates else .03,.025,.09))
-    out=np.empty((h,w,3),np.float32)
+    out=store.array((h,w,3),np.float32) if store else np.empty((h,w,3),np.float32)
     consensus_pixels=replaced_pixels=uncertain_pixels=0
     # Tile both dimensions to keep the temporal median memory bounded by the
     # number of frames, not image dimensions. Halo covers spatial comparisons.
-    tile_w=max(32,min(512,1_000_000//max(1,len(aligned)*(strip+8))))
+    if store:
+        strip=max(1,min(strip,store.budget//max(1,len(aligned)*512*128)))
+    tile_w=max(1,min(512,1_000_000//max(1,len(aligned)*(strip+8))))
     for y in range(0,h,strip):
         for x in range(0,w,tile_w):
             ye,xe=min(y+strip,h),min(x+tile_w,w)
