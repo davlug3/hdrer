@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import urllib.parse
+import workflows
 
 BASE=Path(__file__).resolve().parent
 EXT={".jpg",".jpeg",".png",".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
@@ -43,14 +44,16 @@ def project_path(root,pid):
 
 def validate_settings(data):
     mode=data.get("mode","jpeg")
-    projection=data.get("projection","spherical")
+    projection=data.get("projection","auto")
+    workflow=data.get("workflow","auto")
     quality=data.get("quality","best")
     mp=data.get("mp",24)
-    if mode not in ("jpeg","raw") or projection not in ("planar","cylindrical","spherical") or quality not in ("best","fast"):
+    if mode not in ("jpeg","raw") or projection not in ("auto","planar","cylindrical","spherical") or workflow not in workflows.WORKFLOWS or quality not in ("best","fast"):
         raise ValueError("Invalid processing settings")
     if type(mp) is not int or not 1<=mp<=200:
         raise ValueError("Pixel limit must be 1–200 MP")
-    return {"mode":mode,"projection":projection,"quality":quality,"mp":mp,
+    return {"mode":mode,"workflow":workflow,"projection":projection,"quality":quality,"mp":mp,
+            "crop":data.get("crop",True) is not False,
             "partial":data.get("partial") is True}
 
 
@@ -62,6 +65,9 @@ def serve(root,port):
 
     def state(path):
         s=read_json(path/"state.json")
+        if "workflow" not in s["settings"]:
+            s["settings"]["workflow"]="hdr_stitch" if s.get("attempt") else "auto"
+        s["settings"]=validate_settings(s["settings"])
         job=jobs.get(path.name)
         if job is not None:
             code=job["proc"].poll()
@@ -111,11 +117,12 @@ def serve(root,port):
             report["images"]=[Path(p).name for p in report["images"]]
             report["metadata"]=[{"sha256":r["sha256"],"exposure":r["exposure"],"tags":r["tags"]} for r in report["metadata"]]
             report.pop("pairs",None)
+            report["suggestion"]=workflows.infer(report,s.get("review")) if s["settings"]["mode"]=="jpeg" else {"workflow":None,"reason":"RAW grouping occurs during rendering"}
         attempt=s.get("attempt")
         out=path/"renders"/attempt if attempt else None
         artifacts=[]
         if out and out.is_dir() and s["status"] not in ("rendering","exporting"):
-            artifacts=[p.name for p in sorted(out.iterdir()) if p.is_file() and re.fullmatch(r"(panorama\.hdr|preview\.png|report\.json|panorama\.hdr\.json|export-[0-9a-f]{8}\.(hdr|exr|png|tiff|jpg))",p.name)]
+            artifacts=[p.name for p in sorted(out.iterdir()) if p.is_file() and re.fullmatch(r"(panorama\.hdr|stitched\.png|preview\.png|report\.json|panorama\.hdr\.json|export-[0-9a-f]{8}\.(hdr|exr|png|tiff|jpg))",p.name)]
         return {**s,"id":path.name,"count":len(list((path/"input").iterdir())),
                 "analysis":report,"log":tail,"artifacts":artifacts}
 
@@ -235,18 +242,35 @@ def serve(root,port):
                         if not (p/"analysis.json").exists():raise ValueError("Analyze photos first")
                         settings=validate_settings(data)
                         if settings["mode"]!=s["settings"]["mode"]:raise ValueError("Analyze again to change input mode")
+                        report=read_json(p/"analysis.json")
+                        chosen=workflows.choose(settings["workflow"],settings["mode"],report,s.get("review"))
                         s["settings"]=settings
+                        s["resolved_workflow"]=chosen
+                        projection=settings["projection"]
+                        if chosen in ("hdr_merge","denoise"):projection="planar"
+                        elif projection=="auto":projection="planar" if chosen=="photo_stitch" else "spherical"
                         attempt=secrets.token_hex(8);out=p/"renders"/attempt;out.mkdir(parents=True)
                         s["attempt"]=attempt
                         s["preview_file"]=None
-                        common=[p/"input","-o",out/"panorama.hdr","--projection",settings["projection"],"--max-mp",settings["mp"]]
-                        if settings["mode"]=="raw":
-                            cmd=[BASE/"raw_auto.py",*common,"--preview",out/"preview.png"]
+                        is_sdr=chosen in ("photo_stitch","denoise")
+                        s["master"]="stitched.png" if is_sdr else "panorama.hdr"
+                        common=[p/"input","-o",out/s["master"],"--max-mp",settings["mp"]]
+                        if is_sdr:
+                            cmd=[BASE/("denoise.py" if chosen=="denoise" else "stitch_auto.py"),*common,
+                                 "--report",out/"report.json","--preview",out/"preview.png","--quality",settings["quality"]]
+                            if chosen=="photo_stitch":
+                                cmd+=["--projection",projection]
+                                if not settings["crop"]:cmd+=["--no-crop"]
+                            elif s.get("review") is not None:cmd+=["--review",p/"review.json"]
+                        elif settings["mode"]=="raw":
+                            cmd=[BASE/"raw_auto.py",*common,"--projection",projection,"--preview",out/"preview.png"]
+                            if chosen!="raw_auto":cmd+=["--workflow",chosen]
                         else:
-                            cmd=[BASE/"auto.py",*common,"--report",out/"report.json","--preview",out/"preview.png",
+                            cmd=[BASE/"auto.py",*common,"--projection",projection,"--workflow",chosen,
+                                 "--report",out/"report.json","--preview",out/"preview.png",
                                  "--checkpoint-dir",p/"checkpoints"]
                             if settings["quality"]=="best":cmd+=["--local-refine","--blend","multiband","--seam","graphcut"]
-                            if settings["projection"]!="planar":cmd+=["--level"]
+                            if projection!="planar":cmd+=["--level"]
                             if s.get("review") is not None:cmd+=["--review",p/"review.json"]
                         if settings["partial"]:cmd+=["--allow-partial"]
                         start(p,s,"render",cmd)
@@ -257,9 +281,11 @@ def serve(root,port):
                         ev=data.get("ev",0)
                         if ext not in ("hdr","exr","png","tiff","jpg") or type(ev) not in (int,float) or not -4<=ev<=4:
                             raise ValueError("Invalid export settings")
-                        if not (out/"panorama.hdr").is_file():raise ValueError("No HDR master")
+                        master=out/s.get("master","panorama.hdr")
+                        if not master.is_file():raise ValueError("No completed master")
+                        if master.suffix==".png" and ext in ("hdr","exr"):raise ValueError("SDR output cannot be exported as reconstructed HDR")
                         filename="export-"+secrets.token_hex(4)+"."+ext
-                        start(p,s,"export",[BASE/"studio_worker.py","export",out/"panorama.hdr",out/filename,"--ev",ev])
+                        start(p,s,"export",[BASE/"studio_worker.py","export",master,out/filename,"--ev",ev])
                         if ext=="png" and data.get("preview") is True:
                             jobs[p.name]["preview_file"]=filename
                     else:raise ValueError("Unknown action")
