@@ -3,7 +3,7 @@ import cv2 as cv
 import numpy as np
 
 
-def refine(source,target,valid,limit=900,payload=None):
+def refine(source,target,valid,limit=900,payload=None,store=None):
     # A high-precision payload uses the same displacement as its proxy.
     if payload is not None and payload.shape!=source.shape:
         raise ValueError('Local warp payload geometry mismatch')
@@ -43,12 +43,18 @@ def refine(source,target,valid,limit=900,payload=None):
     for c in range(2):
         f[...,c]=cv.GaussianBlur(f[...,c]*good,(0,0),2)/np.maximum(weight,1e-5)
         f[...,c]*=np.clip((weight-.65)/.3,0,1)
-    warped=np.empty_like(pixels)
-    mask=np.zeros_like(valid)
-    valid_u8=valid.astype(np.uint8)*255
+    if store:
+        import frame_store
+        rows=frame_store.strip_rows(w,80,store.budget)
+        warped=store.array(pixels.shape,pixels.dtype);mask=store.array(valid.shape,np.bool_)
+        valid_u8=store.array(valid.shape,np.uint8)
+        for y in range(0,h,rows):valid_u8[y:y+rows]=valid[y:y+rows].astype(np.uint8)*255
+    else:
+        rows=256;warped=np.empty_like(pixels);mask=np.zeros_like(valid)
+        valid_u8=valid.astype(np.uint8)*255
     # Evaluate the proxy displacement field in strips, not a full-frame float map.
-    for y in range(0,h,256):
-        end=min(y+256,h)
+    for y in range(0,h,rows):
+        end=min(y+rows,h)
         yy,xx=np.mgrid[y:end,:w].astype(np.float32)
         px=(xx+.5)*sw/w-.5
         py=(yy+.5)*sh/h-.5
