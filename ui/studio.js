@@ -95,6 +95,31 @@ function renderResult(){
  let list=$("downloads");list.replaceChildren();
  for(let file of files){let link=node("a",file==="panorama.hdr"?"Download HDR master":file==="stitched.png"?"Download 16-bit SDR master":file==="preview.png"?"Download 16-bit PNG preview":file.endsWith(".json")?"Download diagnostic report":"Download "+file);link.href=routeFile(file,true);list.append(link);}
 }
+function duration(value){
+ if(value===null||value===undefined||!Number.isFinite(value))return "—";
+ let n=Math.max(0,Math.floor(value)),h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;
+ return h?h+"h "+m+"m":m?m+"m "+s+"s":s+"s";
+}
+function renderProgress(data,running){
+ const p=data.progress||{},measured=Number.isFinite(p.done)&&Number.isFinite(p.total)&&p.total>0;
+ const overall=$("renderprogress"),stage=$("stageprogress");
+ $("taskspinner").hidden=!running;
+ $("overallpercent").textContent=Number.isFinite(p.overall)?p.overall.toFixed(1)+"%":"Starting…";
+ if(Number.isFinite(p.overall))overall.value=p.overall;else overall.removeAttribute("value");
+ $("elapsed").textContent=duration(p.elapsed_seconds);
+ $("stageelapsed").textContent=duration(p.stage_elapsed_seconds+(running?(p.update_age_seconds||0):0));
+ $("stageeta").textContent=running&&p.stage_eta_seconds!=null?"~"+duration(p.stage_eta_seconds):"—";
+ $("stagepath").textContent=(p.path||[]).join(" / ");
+ $("stage").textContent=p.stage||"Starting worker";
+ $("stagedetail").textContent=p.detail||"";
+ $("stageunits").textContent=measured?p.done.toLocaleString()+" / "+p.total.toLocaleString()+" completed":"Waiting for measurable progress";
+ $("stagepercent").textContent=measured?Math.round(100*p.done/p.total)+"%":"";
+ if(measured)stage.value=100*p.done/p.total;else stage.removeAttribute("value");
+ $("activity").textContent=!running?"Task "+data.status+".":p.cancel_requested?"Cancellation requested…":p.update_age_seconds>20?"Engine is still in this operation. Last report "+duration(p.update_age_seconds)+" ago; native calls may not expose intermediate progress.":p.updated_at?"Last engine update "+duration(p.update_age_seconds)+" ago.":"Waiting for first engine report…";
+ $("stagehistory").replaceChildren(...(p.history||[]).map(entry=>node("li",entry)));
+ const log=$("log"),follow=log.scrollHeight-log.scrollTop-log.clientHeight<40;
+ log.textContent=data.log||"Starting…";if(follow)log.scrollTop=log.scrollHeight;
+}
 function renderInfo(data,initial=false){
  let prior=info?.status;info=data;$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
  $("files").disabled=data.status!=="import"||uploading;$("analyze").disabled=data.count===0||uploading||active.has(data.status);
@@ -103,12 +128,11 @@ function renderInfo(data,initial=false){
  if(active.has(data.status)){
    show("task");$("tasktitle").textContent={analyzing:"Analyzing photos",rendering:"Combining photos",exporting:"Creating export"}[data.status];
    $("taskdesc").textContent="Keep Termux running. Completed JPEG angle merges can be reused.";
-   $("log").textContent=data.log||"Starting…";let lines=(data.log||"").trim().split("\n");$("stage").textContent=lines.at(-1)||"Starting…";
-   let match=(lines.at(-1)||"").match(/(\d+)\/(\d+)/);let progress=$("renderprogress");if(match&&Number(match[2])>0){progress.max=Number(match[2]);progress.value=Number(match[1]);}else progress.removeAttribute("value");
-   $("cancel").hidden=false;$("cancel").disabled=false;$("retry").hidden=true;return;
+   renderProgress(data,true);
+   $("cancel").hidden=false;$("cancel").disabled=!!data.progress?.cancel_requested;$("retry").hidden=true;return;
  }
  if(["failed","cancelled","interrupted"].includes(data.status)&&(initial||prior!==data.status)){
-   show("task");$("tasktitle").textContent=data.status==="failed"?"Processing failed":"Task "+data.status;$("taskdesc").textContent="Inspect the log, then return to the workflow. Existing originals are safe.";$("log").textContent=data.log||"";$("stage").textContent="";$("cancel").hidden=true;$("retry").hidden=false;return;
+   show("task");$("tasktitle").textContent=data.status==="failed"?"Processing failed":"Task "+data.status;$("taskdesc").textContent="Inspect the log, then return to the workflow. Existing originals are safe.";renderProgress(data,false);$("cancel").hidden=true;$("retry").hidden=false;return;
  }
  if(initial||prior!==data.status){
    if(data.status==="review")show("review");
@@ -150,6 +174,8 @@ $("render").onclick=async()=>{if(info.settings.mode==="jpeg"&&$("workflow").valu
 $("workflow").onchange=workflowUI;
 $("stackpurpose").onchange=workflowUI;
 $("mode").onchange=workflowUI;
+$("copylog").onclick=async()=>{try{await navigator.clipboard.writeText($("log").textContent);$("copylog").textContent="Copied";setTimeout(()=>$("copylog").textContent="Copy log",1500);}catch(e){error(e);}};
+$("logbottom").onclick=()=>{$("log").scrollTop=$("log").scrollHeight;};
 $("cancel").onclick=async()=>{let r=await action("cancel",{});if(r)$("cancel").disabled=true;};
 $("retry").onclick=()=>{let target=info.last_task==="analyze"?"import":info.last_task==="export"&&allowed("result")?"result":"settings";show(target);if(target==="result")renderResult();};
 $("rerender").onclick=()=>show("settings");
