@@ -1,0 +1,64 @@
+# HDRer
+
+Offline high-quality HDR merging and panorama stitching for Android/Termux.
+
+## Status
+
+Experimental. Native Termux is the primary target; desktop Linux is a secondary target. No root, cloud, or graphical display is required. Do not treat the initial planar HDR panorama implementation as production-quality or as a full spherical stitcher.
+
+## Installation (Termux)
+
+```sh
+pkg update
+pkg install git x11-repo
+pkg install python python-numpy opencv-python
+git clone https://github.com/davlug3/hdrer.git
+cd hdrer
+python -c 'import cv2, numpy; print(cv2.__version__)'
+python hdrer.py --help
+```
+
+If the Python binding package name changes, run `pkg search opencv` and install the package that provides cv2. Do not install desktop opencv-python wheels into Termux. For shared photos run `termux-setup-storage` and use ~/storage/shared. Termux device installation has not yet been verified.
+
+## Commands (initial baseline)
+
+```sh
+python hdrer.py merge --times 0.002 0.016 0.125 -o merged.hdr -- dark.jpg middle.jpg bright.jpg
+python hdrer.py stitch -o panorama.jpg left.jpg center.jpg right.jpg
+python hdrer.py hdr-panorama project.json -o panorama.hdr
+```
+
+Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. No automatic bracket grouping yet. Outputs .hdr or .exr (EXR depends on the OpenCV build). Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
+
+Project JSON example:
+
+```json
+{"views":[{"images":["left-dark.jpg","left-mid.jpg","left-bright.jpg"],"times":[0.002,0.016,0.125]},{"images":["right-dark.jpg","right-mid.jpg","right-bright.jpg"],"times":[0.002,0.016,0.125]}]}
+```
+
+Paths are relative to the manifest. Use identical bracket schedules across views for the first prototype. Keep originals; outputs must not already exist.
+
+## Architecture and quality requirements
+
+1. Ingest: validate files, extract EXIF exposure/ISO/aperture/orientation, explicit override, deterministic bracket grouping, LibRaw linear RAW development, ICC handling.
+2. Register brackets: exposure-robust MTB plus subpixel refinement, valid masks, local motion detection and deghosting.
+3. Reconstruct scene radiance: calibrated response (Debevec/Robertson) for encoded inputs; noise/saturation-aware linear merge for RAW. Use a shared response across compatible bracket groups. Exposure fusion (Mertens) is an optional SDR mode, never labeled as true HDR.
+4. Solve panorama geometry using mid-exposure proxies: SIFT, robust matching, global bundle adjustment, lens distortion and spherical/cylindrical projections. Reuse the same geometry for linear HDR data and masks. Initial planar homography chaining is deliberately limited.
+5. Composite: float32 radiance through warping and blending, robust overlap gains, seam optimization and float multiband blending; never feed HDR radiance through the standard integer panorama blender. Preserve valid masks, scene-relative scale and highlight values above 1.0.
+6. Output: float EXR/RGBE HDR, global natural tone mapping to 16-bit TIFF/PNG or JPEG; optional GPano and Ultra HDR JPEG gain maps later.
+7. Resource control: proxy-resolution geometry, tile/stream full-resolution rendering, bounded memory and threads, resumable jobs, explicit progress and failure diagnostics. No silent downscaling or overwrites.
+
+## Roadmap
+
+- P0: baseline CLI and synthetic regression checks.
+- P1: actual ARM64 Termux install and benchmark; EXIF, RAW and masked subpixel alignment.
+- P2: global camera solve, spherical/cylindrical/multi-row/360 projection and robust float seams.
+- P3: motion deghosting, tile-based full-resolution rendering, color-managed export, tone mapping.
+- P4: local browser UI and Android shared-storage workflow.
+- Release gate: real bracketed datasets, measured reprojection and seam errors, HDR dynamic-range regression, peak RSS and device runtime, cross-platform tests. Never claim feature support before testing.
+
+## References
+
+- [Termux OpenCV package](https://github.com/termux/termux-packages/tree/master/x11-packages/opencv)
+- [OpenCV HDR tutorial](https://docs.opencv.org/4.12.0/d3/db7/tutorial_hdr_imaging.html)
+- [OpenCV stitching API](https://docs.opencv.org/4.x/d1/d46/group__stitching.html)
