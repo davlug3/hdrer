@@ -15,7 +15,7 @@ function show(step){
 }
 function allowed(step){
  if(!info)return step==="import";
- if(step==="import")return info.status==="import";
+ if(step==="import")return info.status==="import"||(!info.analysis&&!active.has(info.status));
  if(step==="review"||step==="settings")return !!info.analysis;
  if(step==="result")return info.artifacts?.includes("panorama.hdr");
  return false;
@@ -32,7 +32,7 @@ async function projects(){
  for(let p of list)select.append(new Option(p.name+" · "+p.status,p.id));select.value=project||"";
 }
 async function openProject(id){
- if(!id)return;clearError();project=id;info=null;revision="";previewKey="";let data=await api(id);if(project!==id)return;
+ if(!id||uploading||changing)return;clearError();project=id;info=null;revision="";previewKey="";let data=await api(id);if(project!==id)return;
  fillSettings(data.settings);renderInfo(data,true);await projects();
 }
 function renderGroups(){
@@ -108,7 +108,7 @@ async function saveGroups(){
 $("new").onclick=async()=>{if(uploading||changing)return;let name=prompt("Project name","My panorama");if(name===null)return;try{let p=await api("projects",{name:name.trim()||"My panorama"});await openProject(p.id);}catch(e){error(e);}};
 $("projects").onchange=()=>openProject($("projects").value).catch(error);
 $("files").onchange=async()=>{
- if(!project||uploading||info.status!=="import")return;let files=Array.from($("files").files);if(!files.length)return;uploading=true;clearError();
+ if(!project){error(Error("Create a project first using New project."));return;}if(uploading||info.status!=="import")return;let files=Array.from($("files").files);if(!files.length)return;uploading=true;clearError();
  $("files").disabled=true;$("analyze").disabled=true;$("new").disabled=true;$("projects").disabled=true;
  let progress=$("uploadprogress");progress.hidden=false;progress.max=files.length;progress.value=0;
  try{for(let i=0;i<files.length;i++){let file=files[i];$("uploadstatus").textContent="Importing "+(i+1)+" of "+files.length+": "+file.name;
@@ -123,12 +123,12 @@ $("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent=
 $("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
 $("render").onclick=()=>action("render",settings());
 $("cancel").onclick=async()=>{let r=await action("cancel",{});if(r)$("cancel").disabled=true;};
-$("retry").onclick=()=>show(info.last_task==="analyze"?"import":info.last_task==="export"&&allowed("result")?"result":"settings");
+$("retry").onclick=()=>{let target=info.last_task==="analyze"?"import":info.last_task==="export"&&allowed("result")?"result":"settings";show(target);if(target==="result")renderResult();};
 $("rerender").onclick=()=>show("settings");
 $("zoom").oninput=()=>{$("preview").style.width=$("zoom").value+"%";$("zoomvalue").textContent=$("zoom").value+"%";};
 $("ev").oninput=()=>{$("evvalue").textContent=$("ev").value+" EV";};
 $("export").onclick=()=>action("export",{format:$("format").value,ev:Number($("ev").value)});
 $("previewexport").onclick=()=>action("export",{format:"png",ev:Number($("ev").value),preview:true});
-for(let b of document.querySelectorAll("#steps button"))b.onclick=()=>{if(allowed(b.dataset.step))show(b.dataset.step);};
-(async()=>{try{await projects();let id=$("projects").options[1]?.value;if(id)await openProject(id);else show("import");}catch(e){error(e);}})();
+for(let b of document.querySelectorAll("#steps button"))b.onclick=()=>{if(allowed(b.dataset.step)){show(b.dataset.step);if(b.dataset.step==="result")renderResult();}};
+(async()=>{try{await projects();let id=$("projects").options[1]?.value;if(id)await openProject(id);else {$("files").disabled=true;$("analyze").disabled=true;show("import");$("uploadstatus").textContent="Create a project to begin.";} }catch(e){error(e);}})();
 setInterval(refresh,1700);
