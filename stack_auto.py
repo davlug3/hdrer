@@ -11,6 +11,7 @@ import numpy as np
 import analyze
 import auto
 import stack_merge
+import frame_store
 import hdrer
 import metadata
 import raw_auto
@@ -27,9 +28,10 @@ def check_exposures(records):
 
 
 def compatible(im,target,mask):
-    a=im[::4,::4].astype(np.float32)/255
-    b=target[::4,::4].astype(np.float32)/255
-    valid=mask[::4,::4] & (a.min(axis=2)>.06)&(a.max(axis=2)<.94)&(b.min(axis=2)>.06)&(b.max(axis=2)<.94)
+    step=max(4,int(np.ceil(max(target.shape[:2])/800)))
+    a=im[::step,::step].astype(np.float32)/255
+    b=target[::step,::step].astype(np.float32)/255
+    valid=mask[::step,::step] & (a.min(axis=2)>.06)&(a.max(axis=2)<.94)&(b.min(axis=2)>.06)&(b.max(axis=2)<.94)
     return valid.sum()>=32 and np.max(np.abs(np.median((a-b)[valid],axis=0)))<=8/255
 
 
@@ -46,11 +48,12 @@ def raw_inventory(folder,root,decoder,max_mp,partial):
     for i,r in enumerate(records):
         print(f"Develop RAW {i+1}/{len(records)}",flush=True)
         im=raw_auto.decode(r["path"],decoder,root)
-        if im.shape[0]*im.shape[1]>max_mp*1e6:raise ValueError("RAW frame exceeds pixel limit")
+        if frame_store.memory_budget()<im.nbytes:print('Large RAW frame decoded; subsequent processing uses disk-backed buffers',flush=True)
         path=root/f"linear-{i}.npy"
         np.save(path,im);raw_paths.append(path)
         if not cv.imwrite(str(proxy_dir/f"{i:08}.png"),raw_auto.proxy(im)):
             raise ValueError("Cannot write geometry proxy")
+        del im
     inv=analyze.analyze(proxy_dir)
     if inv["duplicates"]:raise ValueError("Identical RAW proxies cannot be independently grouped")
     if (inv["ambiguous"] or inv["rejected"]) and not partial:
@@ -63,19 +66,19 @@ def raw_inventory(folder,root,decoder,max_mp,partial):
     return inv,[raw_paths[i] for i in ids]
 
 
-def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_reduce'):
+def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_reduce',store=None):
+    if store is None:
+        with tempfile.TemporaryDirectory(prefix='hdrer-stack-angle-') as tmp:
+            return group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose,frame_store.Store(tmp))
     records=[inventory["metadata"][i] for i in group]
     check_exposures(records)
     if raw_paths is not None:
         data=[np.load(raw_paths[i],mmap_mode="r") for i in group]
         # Geometry uses gamma-encoded proxies only; averaging remains linear.
-        ims=[raw_auto.proxy(im) for im in data]
+        ims=store.load([inventory['images'][i] for i in group],hdrer.read_image)
     else:
-        ims=[hdrer.read_image(inventory["images"][i]) for i in group]
+        ims=store.load([inventory['images'][i] for i in group],hdrer.read_image)
         data=ims
-    pixels=sum(im.shape[0]*im.shape[1] for im in ims)
-    if any(im.shape[0]*im.shape[1]>max_mp*1e6 for im in ims):raise ValueError("Source exceeds pixel limit")
-    if pixels>max_mp*2e6:raise ValueError("Angle stack exceeds pixel working-set budget")
     ref,transforms,failures=registration.plan(ims)
     target=ims[ref]
     h,w=target.shape[:2]
@@ -84,19 +87,19 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
         im=ims[i]
         try:
             if i==ref:
-                aligned.append((i,data[i],np.ones((h,w),bool),info));continue
-            warped,mask=registration.warp(im,target,H)
+                aligned.append((i,data[i],store.mask((h,w)),info));continue
+            warped,mask=store.warp(im,target,H)
             info={**info,'valid_fraction':float(mask.mean())}
             if not compatible(warped,target,mask):
                 raise ValueError("Exposure/color mismatch or insufficient comparable pixels")
             guidance=warped
             if raw_paths is not None:
                 # Preserve linear uint16 values; never average 8-bit proxies.
-                warped=cv.warpPerspective(data[i],H,(w,h),flags=cv.INTER_LINEAR)
+                warped,mask=store.warp(data[i],target,H)
             if quality=="best" and purpose=="noise_reduce":
                 import meshwarp
                 try:
-                    warped,mask,details=meshwarp.best(guidance,target,mask,payload=warped)
+                    warped,mask,details=store.refine(guidance,target,mask,payload=warped)
                     info.update(details)
                 except (ValueError,cv.error,MemoryError) as exc:info.update(local_refinement="global-fallback",local_reason=str(exc))
             elif purpose!="noise_reduce":
@@ -109,9 +112,9 @@ def group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose='noise_
     if rejected and not partial:raise ValueError("Rejected stack frames: "+str(rejected))
     if len(group)>1 and len(aligned)<2 and not partial:
         raise ValueError("No usable repeated exposure")
-    linear,stats=stack_merge.merge(aligned,ref,purpose,linear_input=raw_paths is not None)
+    linear,stats=stack_merge.merge(aligned,ref,purpose,linear_input=raw_paths is not None,store=store)
     return linear,target,{"sources":group,"reference":group[ref],"rejected":rejected,
-                          "registration":[{"source":group[i],**info} for i,im,mask,info in aligned],**stats}
+                          "registration":[{"source":group[i],**info} for i,im,mask,info in aligned],"resources":store.report(),**stats}
 
 
 def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best",
@@ -148,26 +151,30 @@ def run(folder,output,report_path,preview,max_mp=24,mode="planar",quality="best"
             files=[];features=[];proxies=[]
             for i,group in enumerate(groups):
                 print(f"Merge angle {i+1}/{len(groups)}",flush=True)
-                linear,target,stats=group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose)
+                scratch=tempfile.TemporaryDirectory(prefix='angle-',dir=root)
+                store=frame_store.Store(scratch.name)
+                linear,target,stats=group_merge(inventory,group,raw_paths,quality,partial,max_mp,purpose,store)
                 h,w=target.shape[:2]
                 report["groups"].append(stats)
                 if len(group)==1:report["warnings"].append(f"Angle {i+1} has one frame; no temporal merge")
                 path=root/f"view-{i}.npz"
-                np.savez(path,hdr=linear,mask=np.ones((h,w),bool))
+                np.savez(path,hdr=linear,mask=store.mask((h,w)))
                 files.append(path)
                 features.append(hdrer.proxy(target) if len(groups)>1 else (None,None,None,(w,h)))
                 if mode!="planar" and len(groups)>1:proxies.append(registration.proxy(target,1200)[0])
                 del linear,target
+                scratch.cleanup()
             if not any(g["aligned_frames"]>1 for g in report["groups"]):
                 raise ValueError("No angle retained multiple usable frames")
             if len(files)==1:
                 with np.load(files[0]) as data:
                     im,mask=data["hdr"],data["mask"]
+                if im.shape[0]*im.shape[1]>max_mp*1e6:raise ValueError('Output exceeds configured megapixel limit; increase output limit or use automatic')
                 report["geometry"]={"mode":"single-angle"}
             else:
                 im,mask=stitch_auto.compose_views(files,features,proxies,max_mp,mode,quality,root,report)
             x0,y0,x1,y1=stitch_auto.crop_bounds(mask,crop)
-            output16=np.empty((y1-y0,x1-x0,3),np.uint16)
+            output16=frame_store.Store(root/"output").array((y1-y0,x1-x0,3),np.uint16)
             for y in range(y0,y1,128):
                 end=min(y+128,y1)
                 output16[y-y0:end-y0]=stitch_auto.encode(im[y:end,x0:x1])
