@@ -20,6 +20,7 @@ def _corr(a,b,mask):
 
 
 def field(source,target,valid,limit=900):
+    if not hasattr(cv,"phaseCorrelate"):return None,{"mesh_refinement":"unavailable"}
     h,w=valid.shape
     scale=min(1.,limit/max(h,w))
     sw,sh=max(1,round(w*scale)),max(1,round(h*scale))
