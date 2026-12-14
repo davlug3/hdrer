@@ -15,7 +15,7 @@ _history=[]
 _highwater=0.
 
 
-def update(stage,done=None,total=None,detail=""):
+def update(stage,done=None,total=None,detail="",fraction=None):
     global _last,_last_write,_stage_started,_stage_key,_highwater
     path=os.environ.get("HDRER_PROGRESS_FILE")
     if not path:return
@@ -30,7 +30,7 @@ def update(stage,done=None,total=None,detail=""):
         _history.append(" / ".join(key))
         del _history[:-8]
     measurable=total is not None and total>0 and done is not None
-    fraction=max(0.,min(1.,done/total)) if measurable else 0.
+    fraction=max(0.,min(1.,float(fraction))) if fraction is not None else (max(0.,min(1.,done/total)) if measurable else 0.)
     _highwater=max(_highwater,min(.99,lo+(hi-lo)*fraction))
     if not changed and now-_last_write<.7 and not (measurable and done>=total):return
     elapsed=now-_stage_started
