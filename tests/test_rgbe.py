@@ -46,6 +46,22 @@ class RGBETests(unittest.TestCase):
             self.assertTrue(cv.imwrite(str(p),im))
             np.testing.assert_array_equal(rgbe.read(p),im)
 
+    def test_android_without_hard_links(self):
+        im=np.full((12,24,3),12.,np.float32)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"android.hdr"
+            with patch.object(rgbe.os,"link",None,create=True):
+                rgbe.write(p,im)
+                np.testing.assert_array_equal(rgbe.read(p),im)
+                original=p.read_bytes()
+                with self.assertRaises(ValueError):rgbe.write(p,im*2)
+                self.assertEqual(p.read_bytes(),original)
+                other=Path(tmp)/"failed.hdr"
+                with patch("rgbe.shutil.copyfileobj",side_effect=OSError("disk full")):
+                    with self.assertRaises(OSError):rgbe.write(other,im)
+                self.assertFalse(other.exists())
+                self.assertFalse(list(Path(tmp).glob(".rgbe-*")))
+
     def test_invalid_and_truncated_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"bad.hdr"
