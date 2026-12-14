@@ -16,12 +16,13 @@ PAGE="""<!doctype html><html lang="en"><meta charset="utf-8">
 <title>HDRer</title><style>
 *{box-sizing:border-box}body{font:16px system-ui;background:#141719;color:#eef2f3;margin:0}
 main{max-width:780px;margin:auto;padding:24px}section{background:#22272b;border:1px solid #394147;border-radius:14px;padding:20px;margin:16px 0}
-h1{font-size:30px}h2{font-size:20px}label{display:block;margin:14px 0 5px}input,button{font:inherit;padding:12px;border-radius:8px}input{width:100%;color:inherit;background:#15191b;border:1px solid #646c72}button{background:#b6e5ce;border:0;color:#14251e;font-weight:700;margin-top:16px}
+h1{font-size:30px}h2{font-size:20px}label{display:block;margin:14px 0 5px}input,select,button{font:inherit;padding:12px;border-radius:8px}input,select{width:100%;color:inherit;background:#15191b;border:1px solid #646c72}button{background:#b6e5ce;border:0;color:#14251e;font-weight:700;margin-top:16px}
 p,small{color:#c1cbd0;line-height:1.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}img{width:100%;border-radius:8px}a{color:#b6e5ce}
-</style><main><h1>HDRer</h1><p>Offline handheld HDR panorama · experimental planar engine</p>
+</style><main><h1>HDRer</h1><p>Offline handheld HDR panorama · experimental engine</p>
 <section><h2>Import photos</h2><form method="post" action="start">
 <label for="folder">Photo folder (Termux path)</label><input id="folder" name="folder" required placeholder="/data/data/com.termux/files/home/storage/shared/DCIM/Brackets">
 <label for="mp">Maximum output megapixels</label><input id="mp" name="mp" type="number" value="12" min="1" max="200">
+<label for="projection">Projection</label><select id="projection" name="projection"><option value="planar">Planar (experimental)</option><option value="cylindrical">Cylindrical</option><option value="spherical">Spherical (partial panorama)</option></select>
 <small>Limit is not a guarantee of peak RAM. EXIF and fixed camera/ISO/aperture required. Originals are never modified.</small>
 <br><button type="submit">Analyze and render</button></form></section>
 <section><h2>Processing jobs</h2><div id="jobs" aria-live="polite">Loading…</div></section>
@@ -115,6 +116,9 @@ def serve(root, port):
                 fields=urllib.parse.parse_qs(self.rfile.read(size).decode(),strict_parsing=True)
                 source=Path(fields["folder"][0]).expanduser().resolve()
                 mp=int(fields["mp"][0])
+                projection=fields["projection"][0]
+                if projection not in ("planar","spherical","cylindrical"):
+                    raise ValueError("Invalid projection")
                 if not source.is_dir() or not 1<=mp<=200:
                     raise ValueError("Invalid folder or pixel limit")
                 with lock:
@@ -126,7 +130,8 @@ def serve(root, port):
                     with (d/"render.log").open("wb") as log:
                         process=subprocess.Popen([sys.executable,str(script),str(source),
                             "-o",str(d/"panorama.hdr"),"--report",str(d/"report.json"),
-                            "--preview",str(d/"preview.png"),"--max-mp",str(mp)],
+                            "--preview",str(d/"preview.png"),"--max-mp",str(mp),
+                            "--projection",projection],
                             stdout=log,stderr=subprocess.STDOUT)
                     jobs[job_id]={"process":process,"dir":d}
                 self.send_response(303)
