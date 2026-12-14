@@ -8,6 +8,7 @@ import errno
 import shutil
 from pathlib import Path
 import tempfile
+import progress
 import numpy as np
 
 
@@ -42,6 +43,7 @@ def write(path,image):
         with os.fdopen(fd,"wb") as f:
             f.write(f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {h} +X {w}\n".encode("ascii"))
             for y in range(h):
+                progress.update('Encode HDR scanlines',y,h,'Radiance RGBE')
                 row=_encode_row(image[y])
                 if 8<=w<=32767:
                     f.write(bytes((2,2,w>>8,w&255)))
@@ -147,6 +149,7 @@ def read(path,store=None):
         if min(h,w)<1 or h*w>200_000_000:raise ValueError("Invalid RGBE dimensions")
         out=store.array((h,w,3),np.float32) if store else np.empty((h,w,3),np.float32)
         for y in range(h):
+            progress.update('Decode HDR scanlines',y,h,'Radiance RGBE')
             row=_row(f,w)
             exponent=row[:,3].astype(np.int32)
             values=np.ldexp(row[:,:3].astype(np.float32),(exponent-136)[:,None])
