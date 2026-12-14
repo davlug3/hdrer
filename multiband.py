@@ -58,7 +58,7 @@ def blend_patch(sources, shape, levels):
     bands=[_divide(s,w) for s,w in zip(sums,weights)]
     out=bands[-1]
     for i in range(levels-1,-1,-1):
-        support=(weights[i+1]>1e-8).astype(np.float32)
+        support=weights[i+1]
         out=bands[i]+_divide(_up(out*support[...,None],dims[i]),_up(support,dims[i]))
     # Small negative ringing is not physically meaningful radiance.
     np.maximum(out,0,out=out)
@@ -75,6 +75,8 @@ def compose(files,features,transforms,max_mp,workspace,tile=512,levels=4):
     w,h=map(int,hi-lo)
     if min(w,h)<=0 or max(w,h)>=32767 or w*h>max_mp*1e6:
         raise ValueError("Multiband canvas exceeds configured limits")
+    if any(np.any(b<=a) or max(b-a)>=32767 for a,b in boxes):
+        raise ValueError("Invalid multiband source bounds")
     root=Path(workspace)
     need=w*h*13+sum(int(np.prod(b-a))*13 for a,b in boxes)
     if shutil.disk_usage(root).free<need:
