@@ -14,7 +14,7 @@ import numpy as np
 def fingerprint(report,settings):
     root=Path(__file__).resolve().parent
     modules=["auto.py","analyze.py","metadata.py","registration.py",
-             "localwarp.py","radiance.py","lens.py","hdrer.py","checkpoint.py"]
+             "localwarp.py","meshwarp.py","radiance.py","lens.py","hdrer.py","checkpoint.py"]
     data={"records":report["metadata"],"groups":report["groups"],"settings":settings,
           "opencv":cv.__version__,"numpy":np.__version__,
           "code":{p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in modules}}
