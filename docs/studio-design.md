@@ -1,7 +1,9 @@
 # Studio design implementation
 
-The project-level [DESIGN.md](../DESIGN.md) defines Open Serif. UI/UX Pro Max's minimalism, readable contrast, focus and touch-spacing guidance supports that direction; its unrelated palette and sans-serif recommendation are not used.
+[DESIGN.md](../DESIGN.md) defines Verdana Health. Studio uses its navy and white palette, sage accents, Plus Jakarta Sans headings, DM Sans body text and Fira Code numerical readouts and logs. UI/UX Pro Max informs accessibility, spacing, validation and responsive controls; the supplied design takes precedence over generated design suggestions.
 
-Studio uses the supplied serif families, flat white content, gray navigation, blue controls, 2px corner radius and a 256px desktop sidebar. Fonts are bundled under their open licenses for offline operation. The Wiki Blue token remains the focus and active-border accent; interactive text and button backgrounds use a darker blue to improve contrast. Neutral text, visited links and semantic status text also use darker shades where needed. The desktop control minimum is 32px; coarse pointers and phones retain 48px controls. The full-width image preview is retained because image inspection is the application's main task, rather than an editorial hero. The design document's article layout and single-column recommendations are adapted to the existing task workspace, including the settings inspector and processing stage indicators.
+The imaging workspace retains its existing navigation, photo previews, progressive disclosure and processing indicators. Cards use 8px corners and restrained borders, with subtle button elevation. The desktop control minimum is 42px; phones and coarse pointers retain 48px controls. Sage and status colors use darker text variants where needed for contrast. Focus outlines, reduced motion, and explicit status labels remain available.
 
-Verification covers representative text contrast pairs, syntax and local font serving. This is not a comprehensive WCAG AAA conformance assessment; browser layout, keyboard and assistive-technology tests remain necessary.
+The fonts are served locally under their open licenses. No external font requests are made during use.
+
+Checks cover representative contrast pairs, syntax, and local HTTP delivery. Full browser layout and assistive-technology verification are separate from these checks.

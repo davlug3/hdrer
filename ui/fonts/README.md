@@ -1,9 +1,9 @@
 # Studio fonts
 
-These fonts are redistributed under the SIL Open Font License, with the original license files alongside them. They were retrieved from the Google Fonts repository:
+These fonts are redistributed under the SIL Open Font License. Their license files are bundled alongside them. Source: Google Fonts repository.
 
-- Libre Baskerville: https://github.com/google/fonts/tree/main/ofl/librebaskerville
-- Source Serif 4: https://github.com/google/fonts/tree/main/ofl/sourceserif4
-- Source Code Pro: https://github.com/google/fonts/tree/main/ofl/sourcecodepro
+- Plus Jakarta Sans: https://github.com/google/fonts/tree/main/ofl/plusjakartasans
+- DM Sans: https://github.com/google/fonts/tree/main/ofl/dmsans
+- Fira Code: https://github.com/google/fonts/tree/main/ofl/firacode
 
-HDRer serves the fonts from its local HTTP server; Studio makes no external font requests.
+Studio serves fonts locally without external requests.
