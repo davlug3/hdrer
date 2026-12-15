@@ -19,12 +19,14 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
       - run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
       - run: sh mobile/fetch-opencv.sh android
       - working-directory: app
         run: |
-          flutter create --platforms=android --org com.hdrer --project-name hdrer_studio --no-pub .
+          flutter create --empty --platforms=android --org com.hdrer --project-name hdrer_studio --no-pub .
           python platform/configure.py android
           flutter pub get
           flutter analyze --no-fatal-infos
@@ -48,14 +50,16 @@ jobs:
       - working-directory: app
         run: |
           flutter config --no-enable-swift-package-manager
-          flutter create --platforms=ios --org com.hdrer --project-name hdrer_studio --no-pub .
+          flutter create --empty --platforms=ios --org com.hdrer --project-name hdrer_studio --no-pub .
           flutter pub get
           if [ ! -f ios/Podfile ]; then
             flutter build ios --config-only --no-codesign
           fi
           python platform/configure.py ios
           flutter build ios --release --no-codesign
-          nm -gU build/ios/iphoneos/Runner.app/Runner | grep '_hdrer_project_run'
+          for symbol in hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_analyze_paths; do
+            nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_${symbol}$"
+          done
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qry HDRer-Flutter-unsigned.ipa Payload

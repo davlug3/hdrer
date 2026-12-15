@@ -1,6 +1,6 @@
 """Configure Flutter-generated Android and iOS runners; never overwrite user projects."""
 from pathlib import Path
-import shutil, sys
+import sys
 
 app = Path(__file__).resolve().parents[1]
 platform = sys.argv[1]
@@ -45,5 +45,18 @@ elif platform == "ios":
     if "platform :ios," not in s:
         s = "platform :ios, '16.0'\n" + s
     podfile.write_text(s)
+    # Flutter's Runner must link and export these C ABI functions even when
+    # no Swift/Objective-C source references them.
+    symbols = ["create_grouped", "create_rotational", "create_calibrated",
+               "create_stack", "completed", "run", "reset"]
+    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths"]
+    flags = " ".join("-Wl,-u,_" + x + " -Wl,-exported_symbol,_" + x for x in symbols)
+    for xcconfig in (runner / "Flutter").glob("*.xcconfig"):
+        if xcconfig.name == "Generated.xcconfig":
+            continue
+        contents = xcconfig.read_text()
+        if "// HDRer FFI exports" not in contents:
+            xcconfig.write_text(contents + "\n// HDRer FFI exports\nOTHER_LDFLAGS = $(inherited) " + flags + "\n")
+
 else:
     raise SystemExit("Usage: configure.py android|ios")
