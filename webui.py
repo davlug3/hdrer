@@ -151,6 +151,7 @@ def serve(root,port):
         env=worker_environment()
         env["HDRER_LIVE_PREVIEW_DIR"]=str(previews)
         env["HDRER_PROGRESS_FILE"]=str(progress_file)
+        env["HDRER_ANALYSIS_FILE"]=str(path/"analysis.json")
         env["PYTHONUNBUFFERED"]="1"
         env["HDRER_PERFORMANCE"]=s["settings"]["performance"]
         # Keep numerical libraries from multiplying the OpenCV/worker pool.
