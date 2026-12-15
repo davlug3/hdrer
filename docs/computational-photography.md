@@ -20,3 +20,5 @@ Preserve originals, validity masks, shared scene-linear scale and explicit failu
 Native stack project integration: HDRER3 manifest, strict equal-exposure metadata, existing registration and stage recovery, bounded strip conversion, 16-bit sRGB SDR master and thumbnail. Mobile creation/export UI is not yet wired. Fixed tolerance and simple averaging remain experimental; Python parity and real-device validation pending.
 
 Android and iOS now expose the experimental stack modes through their native bridges, use mode-specific stage labels and select the SDR master on export/reopen. Build and physical-device verification are required.
+
+Native read-only analyzer: up to 24 JPEG/PNG inputs, sequential decode and 640-pixel proxies, exact byte duplicate confirmation, conservative near-identity complete-link group suggestions, strict EXIF single-angle HDR/stack recommendations, cancellation. Multiple groups always require review until overlap geometry is verified. Not exposed in mobile UI yet; thresholds require real-photo validation.

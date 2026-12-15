@@ -113,9 +113,39 @@ def run(path):
     curve=np.zeros((256,3),np.float32)
     assert lib.hdrer_calibrate_response(frames,len(frames),64,64,ptr(curve,F32))==0
     assert np.isfinite(curve).all() and np.all(curve>0) and np.all(np.diff(curve,axis=0)>=0)
+    analysis_test(lib)
     project_test(lib)
     print("Native photo module: EXIF endian parity, metadata gate, decode, translation, strip mask and calibrated LUT passed")
 
+
+def analysis_test(lib):
+    class Analysis(C.Structure):
+        _fields_=[("group_count",C.c_uint32),("duplicate_count",C.c_uint32),
+                  ("ambiguous_pairs",C.c_uint32),("suggestion",C.c_int)]
+    callback=C.CFUNCTYPE(C.c_int,C.c_void_p,C.c_uint32,C.c_uint32)
+    P=C.POINTER(C.c_uint32)
+    lib.hdrer_analyze_paths.argtypes=[C.POINTER(C.c_char_p),C.c_size_t,P,P,C.POINTER(Analysis),callback,C.c_void_p]
+    @callback
+    def progress(_,done,total):return 0
+    @callback
+    def cancel(_,done,total):return 1
+    rng=np.random.default_rng(82)
+    base=rng.integers(40,110,(320,480,3),np.uint8)
+    with tempfile.TemporaryDirectory() as folder:
+        paths=[]
+        for i,(image,den) in enumerate(((base,125),(base*2,62),(base,125))):
+            ok,png=cv.imencode(".png",image);assert ok
+            tiff=exif("<",den);chunk=b"eXIf"+tiff
+            data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
+            p=Path(folder)/f"{i}.png";p.write_bytes(data);paths.append(str(p).encode())
+        ids=(C.c_uint32*3)();dups=(C.c_uint32*3)();report=Analysis()
+        pair=(C.c_char_p*2)(*paths[:2])
+        assert lib.hdrer_analyze_paths(pair,2,ids,dups,C.byref(report),cancel,None)!=0
+        assert lib.hdrer_analyze_paths(pair,2,ids,dups,C.byref(report),progress,None)==0
+        assert report.group_count==1 and report.suggestion==1 and report.duplicate_count==0
+        all_paths=(C.c_char_p*3)(*paths)
+        assert lib.hdrer_analyze_paths(all_paths,3,ids,dups,C.byref(report),progress,None)==0
+        assert report.duplicate_count==1 and dups[2]==0 and ids[2]==ids[0] and report.suggestion==0
 
 def project_test(lib):
     callback=C.CFUNCTYPE(C.c_int,C.c_void_p,C.c_uint32,C.c_uint32)
