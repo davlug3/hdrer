@@ -31,7 +31,7 @@ let calSamples=[],calImage=null,calPoints=[],calSequence=0;
 function focalPayload(){
  const source=$("focalsource").value;
  if(source==="auto")return {source};
- if(source==="measured-target")return {source,object_mm:Number($("targetsize").value),samples:calSamples.map(s=>({...s}))};
+ if(source==="measured-target")return {source,object_mm:Number($("targetsize").value),distance_mode:$("caldistancemode").value,samples:calSamples.map(s=>({...s}))};
  return {source,value:Number($("focalvalue").value),sensor_diagonal_mm:Number($("sensordiagonal").value),width:Number($("focalwidth").value),height:Number($("focalheight").value)};
 }
 function focalUI(){
@@ -61,7 +61,10 @@ function clearCalPhoto(){
  for(const id of ["caldistance","calwidth","calheight","calspan"])$(id).value="";
  $("calstatus").textContent="Choose a photo, then tap its two endpoints. Or enter pixel measurements below.";
 }
+function calDepthUI(){const relative=$("caldistancemode").value==="relative";$("caldistancelabel").textContent=relative?"Z displacement from first photo (mm)":"Distance to target (mm)";$("caldepthhint").textContent=relative?"Start at 0 mm, move directly away from the target, and record cumulative movement.":"Measure from the same lens reference point each time.";$("caldistancemode").disabled=calSamples.length>0;}
+$("caldistancemode").onchange=calDepthUI;
 function calList(){
+ calDepthUI();
  const list=$("calsamples");list.replaceChildren(...calSamples.map((s,i)=>{
    const li=node("li");li.append(node("span",s.distance_mm+" mm · "+s.span_px.toFixed(1)+" px · "+s.width+" × "+s.height));
    const b=node("button","Remove");b.type="button";b.setAttribute("aria-label","Remove measurement "+(i+1));b.onclick=()=>{calSamples.splice(i,1);calList();$("calresult").textContent="Measurements changed. Estimate again.";};li.append(b);return li;
@@ -70,7 +73,7 @@ function calList(){
 }
 function formatFocal(result){
  if(!result||result.source==="auto")return "Automatic focal estimation.";
- return result.equivalent_mm.toFixed(2)+" mm (35 mm equivalent) · focal / image diagonal "+result.ratio.toFixed(5)+(result.source==="measured-target"?"\nDistance-fit RMS: "+result.rms_mm.toFixed(2)+" mm; max relative residual: "+(100*result.max_relative_error).toFixed(1)+"%.":"");
+ return result.equivalent_mm.toFixed(2)+" mm (35 mm equivalent) · focal / image diagonal "+result.ratio.toFixed(5)+(result.source==="measured-target"?"\nDistance-fit RMS: "+result.rms_mm.toFixed(2)+" mm; nearest estimated depth: "+result.nearest_distance_mm.toFixed(0)+" mm; max relative residual: "+(100*result.max_relative_error).toFixed(1)+"%.":"");
 }
 function fillFocal(f){
  f=f||{source:"auto"};
@@ -79,7 +82,8 @@ function fillFocal(f){
  $("focalvalue").value=f.value??"";$("sensordiagonal").value=f.sensor_diagonal_mm??"";
  $("focalwidth").value=f.width??"";$("focalheight").value=f.height??"";
  $("targetsize").value=f.object_mm??"";
- calSamples=(f.samples||[]).map(s=>({...s}));
+ $("caldistancemode").value=f.distance_mode||"absolute";
+ calSamples=(f.samples||[]).map(s=>({...s}));calDepthUI();
  calList();focalUI();
  $("calresult").textContent=f.source==="measured-target"?formatFocal(f):"Add at least three measurements.";
  $("focalsaved").textContent=formatFocal(f);
@@ -119,12 +123,12 @@ $("calcanvas").onclick=e=>{
 $("calclear").onclick=()=>{calPoints=[];$("calspan").value="";calDraw();$("calstatus").textContent="Tap the two endpoints again or enter pixel span manually.";};
 $("caladd").onclick=()=>{
  const s={distance_mm:Number($("caldistance").value),width:Number($("calwidth").value),height:Number($("calheight").value),span_px:Number($("calspan").value)};
- if(!Object.values(s).every(v=>Number.isFinite(v)&&v>0)){ $("calresult").textContent="Enter positive distance, dimensions and measured span.";return; }
+ if($("caldistance").value===""||!Number.isFinite(s.distance_mm)||s.distance_mm<0||($("caldistancemode").value==="absolute"&&s.distance_mm===0)||![s.width,s.height,s.span_px].every(v=>Number.isFinite(v)&&v>0)){ $("calresult").textContent="Enter a valid depth, positive image dimensions and measured span.";return; }
  if(calSamples.length>=20){$("calresult").textContent="Maximum 20 measurements.";return;}
  calSamples.push(s);calList();clearCalPhoto();$("calresult").textContent="Added measurement "+calSamples.length+". "+(calSamples.length>=3?"Estimate focal length or add more samples.":"Add another depth.");
 };
 $("calestimate").onclick=async()=>{
- const result=await action("calibrate-focal",{object_mm:Number($("targetsize").value),samples:calSamples});
+ const result=await action("calibrate-focal",{object_mm:Number($("targetsize").value),samples:calSamples,distance_mode:$("caldistancemode").value});
  if(result)$("calresult").textContent=formatFocal(result);
 };
 $("focalsave").onclick=async()=>{
