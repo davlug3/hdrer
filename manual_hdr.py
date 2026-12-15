@@ -28,7 +28,7 @@ import seams
 import stitch_auto
 import tiles
 
-STAGES=("register","calibrate","merge","geometry","blend","master","preview")
+from manual_state import STAGES, RESPONSES
 
 
 def read(path):
@@ -117,19 +117,22 @@ def calibrate(root,out,report,groups,times,settings,capture):
 
 def merge(root,out,report,groups,times,settings,capture):
     crf=np.load(root/"calibrate/response.npy",allow_pickle=False)
+    method=settings.get("response_method","calibrated")
+    if method not in RESPONSES:raise ValueError("Unknown camera response method")
+    selected=diagnostics.srgb_curve(crf) if method=="srgb" else crf
     entries=[]
     for index,group in enumerate(groups):
         progress.phase(f"Angle {index+1} of {len(groups)}",index/len(groups),(index+1)/len(groups))
         entry,aligned=aligned_at(root,index)
         store=frame_store.Store(out/f"scratch-{index}")
         progress.segment("Merge scene-linear HDR",0,.95)
-        hdr,mask,quality=radiance.merge(aligned,times[group],crf,entry["reference"],store=store)
+        hdr,mask,quality=radiance.merge(aligned,times[group],selected,entry["reference"],store=store)
         inspect=capture if settings.get("diagnostic_angle")==report["groups"].index(group)+1 else None
-        diagnostics.safely(inspect,"compare_response",aligned,times[group],crf,entry["reference"],hdr,mask)
+        diagnostics.safely(inspect,"compare_response",aligned,times[group],crf,entry["reference"],hdr,mask,method=method)
         live_preview.publish(hdr,f"Angle {index+1} · merged HDR",mask=mask,linear=True,force=True)
         frame_store.require_disk(out,hdr.nbytes+mask.nbytes)
         np.savez(out/f"{index}.npz",hdr=hdr,mask=mask)
-        entries.append({**entry,**quality})
+        entries.append({**entry,**quality,"response_method":method})
         del hdr,mask,aligned
         shutil.rmtree(store.root)
     write(out/"angles.json",entries)
@@ -231,7 +234,7 @@ def run(project,attempt,stage):
     project=Path(project);attempt=Path(attempt)
     root=attempt/"manual";root.mkdir(exist_ok=True)
     config=read(attempt/"manual-config.json")
-    settings=config["settings"]
+    settings={**config["settings"],"response_method":config.get("response_method","calibrated")}
     performance.configure(cv)
     index=STAGES.index(stage)
     for prerequisite in STAGES[:index]:
@@ -265,7 +268,8 @@ def run(project,attempt,stage):
             os.replace(tmp/name,attempt/name)
         if stage=="preview":
             result={**report,**read(root/"blend/blend.json"),"status":"completed","workflow":config["workflow"],
-                    "render_groups":read(root/"merge/angles.json"),"manual_stages":list(STAGES)}
+                    "render_groups":read(root/"merge/angles.json"),"manual_stages":list(STAGES),
+                    "response_method":settings["response_method"]}
             write(attempt/"report.json",result)
         os.replace(tmp,root/stage)
         progress.update("Stage completed",1,1,stage)
