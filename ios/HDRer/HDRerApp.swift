@@ -18,6 +18,8 @@ final class CancelFlag {
 
 final class Studio: ObservableObject {
     let stackModes = ["Average / noise reduction", "Majority consensus", "Clean plate"]
+    @Published var projection = -1
+    @Published var focalRatioText = ""
     @Published var draftMode = -1
     @Published var activeStack = false
     private func isStack(_ root: URL) -> Bool {
@@ -204,6 +206,9 @@ final class Studio: ObservableObject {
         let groups = draftGroups
         guard groups.count <= 16, groups.allSatisfy({ (2...16).contains($0.count) }) else { status = "Each group must have 2–16 photos; maximum 16 groups."; return }
         let mode = draftMode
+        let selectedProjection = mode < 0 ? projection : -1
+        let focalRatio = Double(focalRatioText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        guard selectedProjection < 0 || (groups.count >= 2 && focalRatio.isFinite && (0.15...10.0).contains(focalRatio)) else { status = "Rotational panoramas require at least two angles and a calibrated focal ratio (0.15–10)."; return }
         guard mode < 0 || groups.count == 1 else { status = "Select one group for a stack."; return }
         busy = true; cancelled.set(false); fraction = 0; status = "Validating and saving project…"
         let root = projectsDirectory.appendingPathComponent("project-" + UUID().uuidString)
@@ -215,8 +220,11 @@ final class Studio: ObservableObject {
                     DispatchQueue.main.async { self.busy = false; self.status = "Import cancelled." }; return
                 }
                 let paths = groups.flatMap { $0 }.map(\.path)
-                let code = mode >= 0 ? HDRerBridge.createStack(root: root.path, paths: paths, mode: mode) :
-                    HDRerBridge.createGrouped(root: root.path, paths: paths, groupSizes: groups.map { NSNumber(value: $0.count) }, method: method)
+                let sizes = groups.map { NSNumber(value: $0.count) }
+                let code: Int
+                if mode >= 0 { code = HDRerBridge.createStack(root: root.path, paths: paths, mode: mode) }
+                else if selectedProjection >= 0 { code = HDRerBridge.createRotational(root: root.path, paths: paths, groupSizes: sizes, method: method, projection: selectedProjection, focalRatio: focalRatio) }
+                else { code = HDRerBridge.createGrouped(root: root.path, paths: paths, groupSizes: sizes, method: method) }
                 if code == 0 {
                     for directory in Set(groups.flatMap { $0 }.map { $0.deletingLastPathComponent() }) { try? FileManager.default.removeItem(at: directory) }
                 }
@@ -313,6 +321,15 @@ struct StudioView: View {
                         ForEach(studio.stackModes.indices, id: \.self) { i in Text(studio.stackModes[i]).tag(i) }
                     }.disabled(studio.busy || (!studio.draftGroups.isEmpty && !studio.autoReview))
                     if studio.draftMode < 0 {
+                    Picker("Panorama projection", selection: $studio.projection) {
+                        Text("Planar").tag(-1)
+                        Text("Spherical (partial)").tag(0)
+                        Text("Cylindrical (partial)").tag(1)
+                    }.disabled(studio.busy)
+                    if studio.projection >= 0 {
+                        TextField("Calibrated focal length / image width", text: $studio.focalRatioText).keyboardType(.decimalPad).disabled(studio.busy)
+                        Text("Use focal length in pixels divided by encoded image width; e.g. 3000 / 4000 = 0.75. Not EXIF millimeters. Same lens and framing required.").font(.caption)
+                    }
                     Toggle("Standard inverse sRGB", isOn: $studio.srgb).disabled(studio.busy)
                     Text(studio.srgb ? "Explicit standard sRGB approximation" : "Estimate calibrated camera response").font(.caption)
                     Text("Select all brackets for one viewing angle at a time. Use overlapping angles for a panorama.").font(.caption)
@@ -346,7 +363,7 @@ struct StudioView: View {
                     }
                     Button(studio.draftMode >= 0 ? "Select stack photos" : "Add angle") { autoImport = false; importing = true }
                         .disabled(studio.busy || (studio.draftMode >= 0 && !studio.draftGroups.isEmpty) || studio.draftGroups.count >= 16 || studio.draftGroups.flatMap { $0 }.count >= 64)
-                    Button(studio.draftMode >= 0 ? "Create SDR stack" : studio.draftGroups.count > 1 ? "Create planar panorama" : "Create HDR project") { studio.createProject() }
+                    Button(studio.draftMode >= 0 ? "Create SDR stack" : studio.projection == 0 ? "Create spherical panorama" : studio.projection == 1 ? "Create cylindrical panorama" : studio.draftGroups.count > 1 ? "Create planar panorama" : "Create HDR project") { studio.createProject() }
                         .disabled(studio.busy || studio.draftGroups.isEmpty)
                     Text("Draft copies are temporary until the project is created. Saved projects are not overwritten.").font(.caption)
                 }
@@ -412,7 +429,7 @@ struct StudioView: View {
                     }
                 }
                 Section {
-                    Text("Offline computational photography development build. Keep the app open during processing. Completed stages survive interruptions. Panoramas use experimental planar feather blending. RAW and spherical projection are not available yet.").font(.caption)
+                    Text("Offline computational photography development build. Keep the app open during processing. Completed stages survive interruptions. Panoramas use experimental feather blending. Rotational projections require calibration and support partial views only. RAW is not available yet.").font(.caption)
                 }
             }
             .navigationTitle("HDRer")

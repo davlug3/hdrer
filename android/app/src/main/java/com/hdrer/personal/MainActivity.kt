@@ -26,6 +26,7 @@ import kotlin.concurrent.thread
 object Native {
     init { System.loadLibrary("hdrer_jni") }
     external fun create(root: String, paths: Array<String>, method: Int): Int
+    external fun createRotational(root: String, paths: Array<String>, sizes: IntArray, method: Int, projection: Int, focalRatio: Double): Int
     external fun createGrouped(root: String, paths: Array<String>, sizes: IntArray, method: Int): Int
     external fun analyze(paths: Array<String>): IntArray?
     external fun createStack(root: String, paths: Array<String>, mode: Int): Int
@@ -38,6 +39,8 @@ object Native {
 
 class MainActivity : ComponentActivity() {
     private val stackModes = listOf("Average / noise reduction", "Majority consensus", "Clean plate")
+    private var projection by mutableIntStateOf(-1)
+    private var focalRatioText by mutableStateOf("")
     private var draftMode by mutableIntStateOf(-1)
     private var activeStack by mutableStateOf(false)
     private fun isStack(root: File): Boolean = runCatching {
@@ -207,11 +210,17 @@ class MainActivity : ComponentActivity() {
         if (groups.size > 16 || groups.any { it.size !in 2..16 }) { status = "Each group must have 2–16 photos; maximum 16 groups."; return }
         val method = if (srgb) 1 else 0
         val mode = draftMode
+        val selectedProjection = if (mode < 0) projection else -1
+        val focalRatio = focalRatioText.trim().toDoubleOrNull()
+        if (selectedProjection >= 0 && (groups.size < 2 || focalRatio == null || !focalRatio.isFinite() || focalRatio !in 0.15..10.0)) {
+            status = "Rotational panoramas require at least two angles and a calibrated focal ratio (0.15–10)."; return
+        }
         if (mode >= 0 && groups.size != 1) { status = "Select one group for a stack."; return }
         job("Validating and saving project…") {
             val root = File(filesDir, "project-" + UUID.randomUUID())
             val paths = groups.flatten().map { it.absolutePath }.toTypedArray()
             val code = if (mode >= 0) Native.createStack(root.absolutePath, paths, mode)
+                else if (selectedProjection >= 0) Native.createRotational(root.absolutePath, paths, groups.map { it.size }.toIntArray(), method, selectedProjection, focalRatio!!)
                 else Native.createGrouped(root.absolutePath, paths, groups.map { it.size }.toIntArray(), method)
             check(code == 0) { if (mode >= 0) "Stack rejected ($code). Use equal-exposure, same-size photos with compatible EXIF." else "Project rejected ($code). Check compatible EXIF metadata, orientation and distinct exposures in every angle." }
             getPreferences(MODE_PRIVATE).edit().putString("current", root.name).apply()
@@ -282,6 +291,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (draftMode < 0) {
+                Text("Panorama projection")
+                for (option in -1..1) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = projection == option, onClick = { projection = option }, enabled = !busy)
+                        Text(when(option) { 0 -> "Spherical (partial)"; 1 -> "Cylindrical (partial)"; else -> "Planar" })
+                    }
+                }
+                if (projection >= 0) {
+                    OutlinedTextField(value = focalRatioText, onValueChange = { focalRatioText = it }, enabled = !busy,
+                        singleLine = true, label = { Text("Calibrated focal length / image width") },
+                        modifier = Modifier.fillMaxWidth())
+                    Text("Use focal length in pixels divided by encoded image width; e.g. 3000 / 4000 = 0.75. Not EXIF millimeters. Same lens and framing required.")
+                }
                 Text("Camera response for new projects")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(checked = srgb, onCheckedChange = { srgb = it }, enabled = !busy)
@@ -315,7 +337,7 @@ class MainActivity : ComponentActivity() {
                     Text(if (draftMode >= 0) "Select stack photos" else "Add angle")
                 }
                 Button(onClick = { createProject() }, enabled = !busy && draftGroups.isNotEmpty()) {
-                    Text(if (draftMode >= 0) "Create SDR stack" else if (draftGroups.size > 1) "Create planar panorama" else "Create HDR project")
+                    Text(if (draftMode >= 0) "Create SDR stack" else if (projection == 0) "Create spherical panorama" else if (projection == 1) "Create cylindrical panorama" else if (draftGroups.size > 1) "Create planar panorama" else "Create HDR project")
                 }
                 Text("Draft copies are temporary until the project is created. Saved projects are not overwritten.")
             } }
@@ -372,7 +394,7 @@ class MainActivity : ComponentActivity() {
                     exportFile = File(project, "preview/preview.png"); exporter.launch("preview.png")
                 }) { Text("Export PNG preview") }
             }
-            Text("Keep the app open during processing. Completed stages survive an interruption. Panoramas use experimental planar feather blending. RAW and spherical projection are not available yet.",
+            Text("Keep the app open during processing. Completed stages survive an interruption. Panoramas use experimental feather blending. Rotational projections require calibration and support partial views only. RAW is not available yet.",
                 style = MaterialTheme.typography.bodySmall)
         }
         if (confirmClear) {

@@ -98,3 +98,23 @@ extern "C" JNIEXPORT jintArray JNICALL Java_com_hdrer_personal_Native_analyze(JN
         return out;
     }catch(...){return nullptr;}
 }
+
+extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_createRotational(JNIEnv* env,jobject,jstring root,jobjectArray files,jintArray sizes,jint method,jint projection,jdouble focalRatio){
+    if(!root||!files||!sizes)return HDRER_INVALID_ARGUMENT;
+    jsize n=env->GetArrayLength(files),g=env->GetArrayLength(sizes);
+    if(n<4||n>64||g<2||g>16)return HDRER_INVALID_ARGUMENT;
+    try{
+        std::vector<jint> raw(g);env->GetIntArrayRegion(sizes,0,g,raw.data());
+        if(env->ExceptionCheck())return HDRER_INVALID_ARGUMENT;
+        std::vector<uint32_t> groups;
+        for(auto k:raw){if(k<2||k>16)return HDRER_INVALID_ARGUMENT;groups.push_back(uint32_t(k));}
+        std::vector<std::string> paths;std::vector<const char*> ptrs;
+        for(jsize i=0;i<n;++i){
+            auto s=static_cast<jstring>(env->GetObjectArrayElement(files,i));
+            paths.push_back(str(env,s));env->DeleteLocalRef(s);
+            if(env->ExceptionCheck()||paths.back().empty())return HDRER_INVALID_ARGUMENT;
+        }
+        for(auto& s:paths)ptrs.push_back(s.c_str());
+        return hdrer_project_create_rotational(str(env,root).c_str(),ptrs.data(),ptrs.size(),groups.data(),groups.size(),method,projection,focalRatio);
+    }catch(...){return HDRER_NUMERIC_ERROR;}
+}
