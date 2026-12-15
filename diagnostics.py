@@ -122,10 +122,10 @@ class Capture:
         self.publish()
 
 
-def safely(capture,method,*args,**kwargs):
+def safely(capture,operation,*args,**kwargs):
     if capture is None:return
     try:
-        getattr(capture,method)(*args,**kwargs)
+        getattr(capture,operation)(*args,**kwargs)
     except (OSError,ValueError,cv.error,MemoryError) as exc:
         print(f"Diagnostic capture incomplete: {exc}",flush=True)
         try:capture.warn(str(exc))
