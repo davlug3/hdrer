@@ -50,11 +50,12 @@
 </dialog>
 <section id="import" class="panel">
 <div class="page-heading"><h2>Import photos</h2><p>Add overlapping views, exposure brackets or repeated shots in any order.</p></div><div class="import-layout"><div class="import-media">
+<label for="mode">Photo type to import</label><select id="mode"><option value="jpeg">JPEG / PNG</option><option value="raw">Camera RAW (experimental)</option></select>
+<p id="importtypehint" class="hint">Select photos of any type together. Only files matching your selected photo type will be imported.</p>
 <label class="drop" for="files"><svg class="uploadicon" width="44" height="44" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="2"/><circle cx="11" cy="12" r="2.5"/><path d="m3 23 8-7 5 5 5-6 8 8"/></svg><strong>Select photos</strong><span>Choose files from your device</span></label>
-<input type="file" id="files" multiple accept="image/jpeg,image/png,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef" class="visually-hidden">
+<input type="file" id="files" multiple class="visually-hidden">
 <p id="uploadstatus" aria-live="polite"></p><progress id="uploadprogress" hidden></progress><p id="count">No photos imported</p></div><div class="inspector"><h2>Import settings</h2>
-<label for="mode">Photo type</label><select id="mode"><option value="jpeg">JPEG / PNG</option><option value="raw">Camera RAW (experimental)</option></select>
-<p class="hint">Use one photo type per project. RAW requires the native LibRaw decoder.</p>
+<p class="hint">RAW requires the native LibRaw decoder. Nonmatching files stay on your device and are not copied to the project.</p>
 <button id="analyze" class="primary">Analyze photos</button><p class="hint">Review detected viewing angles after analysis.</p></div></div>
 </section>
 <section id="review" class="panel" hidden>
