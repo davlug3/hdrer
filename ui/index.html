@@ -7,7 +7,7 @@
 <div class="local-status"><span class="local-dot" aria-hidden="true"></span> Local workspace</div>
 <button id="new" class="secondary">+ New project</button>
 <div id="persistentprogress" class="persistent-progress" hidden>
-  <div class="persistent-progress-heading"><span id="compacttask">Processing photos</span><span class="compact-eta">Stage ETA <strong id="compacteta">—</strong></span><strong id="overallpercent">Starting…</strong></div>
+  <div class="persistent-progress-heading"><span id="compacttask">Processing photos</span><span id="compactstagecount" class="compact-stage-count" hidden></span><span class="compact-eta">Stage ETA <strong id="compacteta">—</strong></span><strong id="overallpercent">Starting…</strong></div>
   <progress id="renderprogress" max="100" aria-label="Estimated overall progress"></progress>
   <div class="compact-operation" id="compactstage" title="Current processing operation">Starting worker</div>
 </div>
@@ -66,6 +66,17 @@
 <section id="task" class="panel" hidden>
 <div class="taskhead page-heading"><span id="taskspinner" class="spinner" aria-hidden="true"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep Termux running.</p></div></div>
 <div class="task-layout"><div class="task-main">
+<div id="pipeline" class="pipeline" hidden>
+ <div class="pipeline-heading"><h3>Processing stages</h3><span id="pipelinecount"></span></div>
+ <ol id="pipelinestages" class="pipeline-stages" aria-label="Processing stages"></ol>
+ <div id="angleprogress" class="angle-progress" hidden>
+  <div class="pipeline-heading"><h3 id="anglecounter">Angle</h3><span id="framecounter"></span></div>
+  <progress id="anglebar" max="1" value="0" aria-label="Completed viewing angles"></progress>
+  <p id="angledetail" class="hint"></p>
+  <div class="pipeline-heading"><h3>Angle steps</h3><span id="stepcounter"></span></div>
+  <ol id="anglesteps" class="angle-steps" aria-label="Current angle steps"></ol>
+ </div>
+</div>
 <div class="live-view">
 <div class="live-view-heading"><h3>Processing preview</h3><span id="liveage" class="hint">Waiting for image</span></div>
 <div class="live-canvas"><img id="liveimage" alt="Current processing preview" hidden><div id="liveempty">The first image will appear when the engine produces a preview.</div></div>
