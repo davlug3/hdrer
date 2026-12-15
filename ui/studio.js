@@ -10,7 +10,7 @@ async function api(route,data,options={}){
 function error(e){$("error").textContent=e.message||String(e);$("error").hidden=false;}
 function clearError(){$("error").hidden=true;}
 function show(step){
- screen=step;document.body.dataset.screen=step;$("persistentprogress").hidden=step!=="task";for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
+ if(step!=="settings"&&screen==="settings")stopCalibrationDevices();screen=step;document.body.dataset.screen=step;$("persistentprogress").hidden=step!=="task";for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
  for(let b of document.querySelectorAll("#steps button")){b.classList.toggle("active",b.dataset.step===step);if(b.dataset.step===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");b.disabled=!info||active.has(info.status)||uploading||!allowed(b.dataset.step);}
 }
 function allowed(step){
@@ -27,7 +27,107 @@ function fillSettings(s){
  $("quality").disabled=s.mode==="raw";
  $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
 }
-let calSamples=[],calImage=null,calPoints=[],calSequence=0;
+let calSamples=[],calImage=null,calPoints=[],calSequence=0,calPose=null,calSource="manual";
+let motionEnabled=false,motionEpoch=0,motionOrientation=null,motionReference=null,motionHistory=[],motionTimer=null,calStream=null,cameraEpoch=0;
+function orientationQuaternion(a,b,c){
+ const rad=Math.PI/360;
+ const A=a*rad,B=b*rad,C=c*rad;
+ const ca=Math.cos(A),sa=Math.sin(A),cb=Math.cos(B),sb=Math.sin(B),cc=Math.cos(C),sc=Math.sin(C);
+ // DeviceOrientation intrinsic Z-X-Y rotations.
+ return [ca*cb*cc-sa*sb*sc,ca*sb*cc-sa*cb*sc,ca*cb*sc+sa*sb*cc,sa*cb*cc+ca*sb*sc];
+}
+function orientationEvent(e){
+ if(![e.alpha,e.beta,e.gamma].every(Number.isFinite))return;
+ motionOrientation={q:orientationQuaternion(e.alpha,e.beta,e.gamma),time:performance.now()};
+}
+function motionEvent(e){
+ const r=e.rotationRate,a=e.acceleration;
+ const rate=r&&[r.alpha,r.beta,r.gamma].every(Number.isFinite)?Math.hypot(r.alpha,r.beta,r.gamma):null;
+ const accel=a&&[a.x,a.y,a.z].every(Number.isFinite)?Math.hypot(a.x,a.y,a.z):null;
+ const now=performance.now();
+ motionHistory.push({time:now,rate,accel});motionHistory=motionHistory.filter(s=>now-s.time<=750).slice(-100);
+}
+function sensorSnapshot(){
+ if(!motionEnabled)return null;
+ const now=performance.now();
+ const o=motionOrientation&&now-motionOrientation.time<750?motionOrientation:null;
+ const drift=o&&motionReference?2*Math.acos(Math.min(1,Math.abs(o.q.reduce((sum,v,i)=>sum+v*motionReference[i],0))))*180/Math.PI:null;
+ const recent=motionHistory.filter(s=>now-s.time<=500);
+ const rates=recent.filter(s=>s.rate!==null).map(s=>s.rate);
+ const accels=recent.filter(s=>s.accel!==null).map(s=>s.accel);
+ const rate=rates.length>=2?Math.max(...rates):null;
+ const accel=accels.length>=2?Math.max(...accels):null;
+ if(drift===null&&rate===null&&accel===null)return null;
+ return {orientation_drift_deg:drift,rotation_rate_deg_s:rate,linear_accel_m_s2:accel};
+}
+function updateMotion(){
+ const p=sensorSnapshot();
+ $("motionreference").disabled=!motionEnabled||!motionOrientation||performance.now()-motionOrientation.time>=750;
+ const display=(n,unit)=>Number.isFinite(n)?n.toFixed(1)+" "+unit:"—";
+ $("motiontilt").textContent=display(p?.orientation_drift_deg,"°");
+ $("motionrate").textContent=display(p?.rotation_rate_deg_s,"°/s");
+ $("motionaccel").textContent=display(p?.linear_accel_m_s2,"m/s²");
+ const warn=p&&(p.orientation_drift_deg>3||p.rotation_rate_deg_s>8||p.linear_accel_m_s2>.5);
+ $("motionstatus").dataset.warning=String(!!warn);
+ $("motionstatus").textContent=!motionEnabled?"Sensors are off. Imported photos have no synchronized motion data.":warn?"Hold still and match the aligned reference before capturing.":!p&&!motionOrientation?"Waiting for motion readings. Your browser or device may restrict sensor access.":!motionReference?"Align the camera with the target, then set the reference.":p?"Live motion guidance; unavailable readings are shown as —.":"Reference set; waiting for fresh readings.";
+}
+function stopMotion(){
+ motionEpoch++;motionEnabled=false;window.removeEventListener("deviceorientation",orientationEvent);window.removeEventListener("devicemotion",motionEvent);
+ if(motionTimer!==null)clearInterval(motionTimer);motionTimer=null;
+ motionOrientation=null;motionReference=null;motionHistory=[];
+ $("motionenable").textContent="Enable motion sensors";updateMotion();
+}
+function stopCamera(){
+ cameraEpoch++;if(calStream)for(const track of calStream.getTracks())track.stop();
+ calStream=null;$("calvideo").srcObject=null;$("calvideo").hidden=true;$("calcapture").disabled=true;$("calcamera").textContent="Open rear camera";
+}
+function stopCalibrationDevices(){stopCamera();stopMotion();}
+$("motionenable").onclick=async()=>{
+ if(motionEnabled){stopMotion();return;}
+ const epoch=++motionEpoch;
+ try{
+   if(!window.DeviceOrientationEvent&&!window.DeviceMotionEvent)throw Error("Motion sensors are unavailable in this browser.");
+   const requested=[window.DeviceOrientationEvent,window.DeviceMotionEvent].filter(Boolean).map(T=>typeof T.requestPermission==="function"?T.requestPermission():"granted");
+   const permissions=await Promise.allSettled(requested);
+   if(epoch!==motionEpoch)return;
+   if(!permissions.some(p=>p.status==="fulfilled"&&p.value==="granted"))throw Error("Motion sensor permission was denied.");
+   motionEnabled=true;window.addEventListener("deviceorientation",orientationEvent);window.addEventListener("devicemotion",motionEvent);
+   $("motionenable").textContent="Disable motion sensors";motionTimer=setInterval(updateMotion,250);updateMotion();
+ }catch(e){if(epoch===motionEpoch)$("motionstatus").textContent=e.message;}
+};
+$("motionreference").onclick=()=>{
+ if(calSamples.some(s=>s.motion?.orientation_drift_deg!=null)){ $("motionstatus").textContent="Remove existing motion-tagged measurements before changing the reference.";return; }
+ if(motionOrientation&&performance.now()-motionOrientation.time<750){motionReference=motionOrientation.q.slice();updateMotion();}
+};
+$("calcamera").onclick=async()=>{
+ if(calStream){stopCamera();return;}
+ const epoch=++cameraEpoch;
+ try{
+   if(!navigator.mediaDevices?.getUserMedia)throw Error("Browser camera access is unavailable. Import a photo instead.");
+   $("calstatus").textContent="Requesting camera access…";
+   const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1440}}});
+   if(epoch!==cameraEpoch){stream.getTracks().forEach(t=>t.stop());return;}
+   calStream=stream;const video=$("calvideo");video.srcObject=stream;video.hidden=false;
+   await video.play();
+   if(epoch!==cameraEpoch)return;
+   $("calcapture").disabled=false;$("calcamera").textContent="Close camera";
+   $("calstatus").textContent="Align the target, hold steady, and capture a measurement frame.";
+ }catch(e){if(epoch===cameraEpoch){stopCamera();$("calstatus").textContent=e.message+" You can import an external photo instead.";}}
+};
+$("calcapture").onclick=()=>{
+ const video=$("calvideo"),w=video.videoWidth,h=video.videoHeight;
+ if(!calStream||!w||!h)return;
+ calSequence++;calPoints=[];calPose=sensorSnapshot();calSource="browser-camera";
+ const scale=Math.min(1,1600/Math.max(w,h));calImage=document.createElement("canvas");
+ calImage.width=Math.max(1,Math.round(w*scale));calImage.height=Math.max(1,Math.round(h*scale));
+ calImage.getContext("2d").drawImage(video,0,0,calImage.width,calImage.height);
+ $("calcanvas").width=calImage.width;$("calcanvas").height=calImage.height;
+ $("calwidth").value=w;$("calheight").value=h;$("calspan").value="";$("calphoto").value="";
+ calDraw();$("calstatus").textContent="Frame captured"+(calPose?" with synchronized motion readings":" (motion unavailable)")+". Tap the two target endpoints.";
+};
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCalibrationDevices();});
+window.addEventListener("pagehide",stopCalibrationDevices);
+$("calmotionpanel").addEventListener("toggle",()=>{if(!$("calmotionpanel").open)stopCalibrationDevices();});
 function focalPayload(){
  const source=$("focalsource").value;
  if(source==="auto")return {source};
@@ -56,7 +156,7 @@ function calDraw(){
  }
 }
 function clearCalPhoto(){
- calSequence++;calImage=null;calPoints=[];
+ calSequence++;calImage=null;calPoints=[];calPose=null;calSource="manual";
  $("calphoto").value="";$("calcanvas").hidden=true;
  for(const id of ["caldistance","calwidth","calheight","calspan"])$(id).value="";
  $("calstatus").textContent="Choose a photo, then tap its two endpoints. Or enter pixel measurements below.";
@@ -66,16 +166,17 @@ $("caldistancemode").onchange=calDepthUI;
 function calList(){
  calDepthUI();
  const list=$("calsamples");list.replaceChildren(...calSamples.map((s,i)=>{
-   const li=node("li");li.append(node("span",s.distance_mm+" mm · "+s.span_px.toFixed(1)+" px · "+s.width+" × "+s.height));
+   const li=node("li");li.append(node("span",s.distance_mm+" mm · "+s.span_px.toFixed(1)+" px · "+s.width+" × "+s.height+(s.motion?" · motion recorded":"")));
    const b=node("button","Remove");b.type="button";b.setAttribute("aria-label","Remove measurement "+(i+1));b.onclick=()=>{calSamples.splice(i,1);calList();$("calresult").textContent="Measurements changed. Estimate again.";};li.append(b);return li;
  }));
  $("calestimate").disabled=calSamples.length<3;
 }
 function formatFocal(result){
  if(!result||result.source==="auto")return "Automatic focal estimation.";
- return result.equivalent_mm.toFixed(2)+" mm (35 mm equivalent) · focal / image diagonal "+result.ratio.toFixed(5)+(result.source==="measured-target"?"\nDistance-fit RMS: "+result.rms_mm.toFixed(2)+" mm; nearest estimated depth: "+result.nearest_distance_mm.toFixed(0)+" mm; max relative residual: "+(100*result.max_relative_error).toFixed(1)+"%.":"");
+ return result.equivalent_mm.toFixed(2)+" mm (35 mm equivalent) · focal / image diagonal "+result.ratio.toFixed(5)+(result.source==="measured-target"?"\nDistance-fit RMS: "+result.rms_mm.toFixed(2)+" mm; nearest estimated depth: "+result.nearest_distance_mm.toFixed(0)+" mm; max relative residual: "+(100*result.max_relative_error).toFixed(1)+"%."+(result.motion_warnings?.length?"\n"+result.motion_warnings.join("\n"):""):"");
 }
 function fillFocal(f){
+ stopCalibrationDevices();
  f=f||{source:"auto"};
  clearCalPhoto();
  $("focalsource").value=f.source||"auto";
@@ -91,7 +192,7 @@ function fillFocal(f){
 $("focalsource").onchange=focalUI;
 $("calphoto").onchange=async()=>{
  const file=$("calphoto").files[0];if(!file)return;
- const seq=++calSequence;calImage=null;calPoints=[];$("calcanvas").hidden=true;
+ const seq=++calSequence;calImage=null;calPoints=[];calPose=null;calSource="imported";$("calcanvas").hidden=true;
  $("calspan").value="";$("calstatus").textContent="Reading photo…";
  try{
    if(file.size>64*1024**2)throw Error("Choose a JPEG or PNG smaller than 64 MiB.");
@@ -125,7 +226,7 @@ $("caladd").onclick=()=>{
  const s={distance_mm:Number($("caldistance").value),width:Number($("calwidth").value),height:Number($("calheight").value),span_px:Number($("calspan").value)};
  if($("caldistance").value===""||!Number.isFinite(s.distance_mm)||s.distance_mm<0||($("caldistancemode").value==="absolute"&&s.distance_mm===0)||![s.width,s.height,s.span_px].every(v=>Number.isFinite(v)&&v>0)){ $("calresult").textContent="Enter a valid depth, positive image dimensions and measured span.";return; }
  if(calSamples.length>=20){$("calresult").textContent="Maximum 20 measurements.";return;}
- calSamples.push(s);calList();clearCalPhoto();$("calresult").textContent="Added measurement "+calSamples.length+". "+(calSamples.length>=3?"Estimate focal length or add more samples.":"Add another depth.");
+ s.capture_source=calSource;if(calPose)s.motion={...calPose};calSamples.push(s);calList();clearCalPhoto();$("calresult").textContent="Added measurement "+calSamples.length+". "+(calSamples.length>=3?"Estimate focal length or add more samples.":"Add another depth.");
 };
 $("calestimate").onclick=async()=>{
  const result=await action("calibrate-focal",{object_mm:Number($("targetsize").value),samples:calSamples,distance_mode:$("caldistancemode").value});
