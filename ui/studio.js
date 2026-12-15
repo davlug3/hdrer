@@ -21,12 +21,116 @@ function allowed(step){
  return false;
 }
 function routeFile(name,download=false){return "api/"+project+"/"+(download?"download":"file")+"/"+encodeURIComponent(name);}
-function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked,fit_output:$("fitoutput").checked&&!$("fitoutputrow").hidden,performance:$("performance").value};}
+function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked,fit_output:$("fitoutput").checked&&!$("fitoutputrow").hidden,performance:$("performance").value,focal:focalPayload()};}
 function fillSettings(s){
- $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;$("fitoutput").checked=!!s.fit_output;$("performance").value=s.performance||"adaptive";
+ $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;$("fitoutput").checked=!!s.fit_output;$("performance").value=s.performance||"adaptive";fillFocal(s.focal);
  $("quality").disabled=s.mode==="raw";
  $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
 }
+let calSamples=[],calImage=null,calPoints=[],calSequence=0;
+function focalPayload(){
+ const source=$("focalsource").value;
+ if(source==="auto")return {source};
+ if(source==="measured-target")return {source,object_mm:Number($("targetsize").value),samples:calSamples.map(s=>({...s}))};
+ return {source,value:Number($("focalvalue").value),sensor_diagonal_mm:Number($("sensordiagonal").value),width:Number($("focalwidth").value),height:Number($("focalheight").value)};
+}
+function focalUI(){
+ const source=$("focalsource").value;
+ $("focalmanual").hidden=["auto","measured-target"].includes(source);
+ $("focalcalibration").hidden=source!=="measured-target";
+ $("focalsensor").hidden=source!=="physical-mm";
+ $("focaldimensions").hidden=source!=="pixels";
+ $("focalvaluelabel").textContent=source==="pixels"?"Focal length (px)":source==="physical-mm"?"Physical lens focal length (mm)":"35 mm-equivalent focal length (mm)";
+}
+function calDraw(){
+ const canvas=$("calcanvas");
+ canvas.hidden=!calImage;
+ if(!calImage)return;
+ const ctx=canvas.getContext("2d");
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ ctx.drawImage(calImage,0,0);
+ ctx.strokeStyle="#ffd180";ctx.fillStyle="#ffd180";ctx.lineWidth=3;
+ for(const [x,y] of calPoints){ctx.beginPath();ctx.arc(x,y,6,0,2*Math.PI);ctx.fill();}
+ if(calPoints.length===2){
+   ctx.beginPath();ctx.moveTo(...calPoints[0]);ctx.lineTo(...calPoints[1]);ctx.stroke();
+ }
+}
+function clearCalPhoto(){
+ calSequence++;calImage=null;calPoints=[];
+ $("calphoto").value="";$("calcanvas").hidden=true;
+ for(const id of ["caldistance","calwidth","calheight","calspan"])$(id).value="";
+ $("calstatus").textContent="Choose a photo, then tap its two endpoints. Or enter pixel measurements below.";
+}
+function calList(){
+ const list=$("calsamples");list.replaceChildren(...calSamples.map((s,i)=>{
+   const li=node("li");li.append(node("span",s.distance_mm+" mm · "+s.span_px.toFixed(1)+" px · "+s.width+" × "+s.height));
+   const b=node("button","Remove");b.type="button";b.setAttribute("aria-label","Remove measurement "+(i+1));b.onclick=()=>{calSamples.splice(i,1);calList();$("calresult").textContent="Measurements changed. Estimate again.";};li.append(b);return li;
+ }));
+ $("calestimate").disabled=calSamples.length<3;
+}
+function formatFocal(result){
+ if(!result||result.source==="auto")return "Automatic focal estimation.";
+ return result.equivalent_mm.toFixed(2)+" mm (35 mm equivalent) · focal / image diagonal "+result.ratio.toFixed(5)+(result.source==="measured-target"?"\nDistance-fit RMS: "+result.rms_mm.toFixed(2)+" mm; max relative residual: "+(100*result.max_relative_error).toFixed(1)+"%.":"");
+}
+function fillFocal(f){
+ f=f||{source:"auto"};
+ clearCalPhoto();
+ $("focalsource").value=f.source||"auto";
+ $("focalvalue").value=f.value??"";$("sensordiagonal").value=f.sensor_diagonal_mm??"";
+ $("focalwidth").value=f.width??"";$("focalheight").value=f.height??"";
+ $("targetsize").value=f.object_mm??"";
+ calSamples=(f.samples||[]).map(s=>({...s}));
+ calList();focalUI();
+ $("calresult").textContent=f.source==="measured-target"?formatFocal(f):"Add at least three measurements.";
+ $("focalsaved").textContent=formatFocal(f);
+}
+$("focalsource").onchange=focalUI;
+$("calphoto").onchange=async()=>{
+ const file=$("calphoto").files[0];if(!file)return;
+ const seq=++calSequence;calImage=null;calPoints=[];$("calcanvas").hidden=true;
+ $("calspan").value="";$("calstatus").textContent="Reading photo…";
+ try{
+   if(file.size>64*1024**2)throw Error("Choose a JPEG or PNG smaller than 64 MiB.");
+   const bitmap=await createImageBitmap(file);
+   try{
+     if(seq!==calSequence)return;
+     const w=bitmap.width,h=bitmap.height;
+     if(w<1||h<1)throw Error("Invalid image dimensions");
+     const scale=Math.min(1,1600/Math.max(w,h));
+     calImage=document.createElement("canvas");calImage.width=Math.max(1,Math.round(w*scale));calImage.height=Math.max(1,Math.round(h*scale));
+     calImage.getContext("2d").drawImage(bitmap,0,0,calImage.width,calImage.height);
+     $("calcanvas").width=calImage.width;$("calcanvas").height=calImage.height;
+     $("calwidth").value=w;$("calheight").value=h;
+     calDraw();$("calstatus").textContent="Tap the first endpoint, then the second endpoint of the same known segment.";
+   }finally{bitmap.close();}
+ }catch(e){if(seq===calSequence){$("calstatus").textContent=e.message+" Enter image dimensions and pixel span manually if needed.";}}
+};
+$("calcanvas").onclick=e=>{
+ if(!calImage)return;const canvas=$("calcanvas"),r=canvas.getBoundingClientRect();
+ const x=(e.clientX-r.left)*canvas.width/r.width,y=(e.clientY-r.top)*canvas.height/r.height;
+ if(calPoints.length===2)calPoints=[];
+ calPoints.push([x,y]);calDraw();
+ if(calPoints.length===2){
+   const dx=(calPoints[1][0]-calPoints[0][0])*Number($("calwidth").value)/canvas.width;
+   const dy=(calPoints[1][1]-calPoints[0][1])*Number($("calheight").value)/canvas.height;
+   $("calspan").value=Math.hypot(dx,dy).toFixed(2);$("calstatus").textContent="Endpoints measured. Enter the target distance and add this measurement.";
+ }else $("calstatus").textContent="Tap the second endpoint.";
+};
+$("calclear").onclick=()=>{calPoints=[];$("calspan").value="";calDraw();$("calstatus").textContent="Tap the two endpoints again or enter pixel span manually.";};
+$("caladd").onclick=()=>{
+ const s={distance_mm:Number($("caldistance").value),width:Number($("calwidth").value),height:Number($("calheight").value),span_px:Number($("calspan").value)};
+ if(!Object.values(s).every(v=>Number.isFinite(v)&&v>0)){ $("calresult").textContent="Enter positive distance, dimensions and measured span.";return; }
+ if(calSamples.length>=20){$("calresult").textContent="Maximum 20 measurements.";return;}
+ calSamples.push(s);calList();clearCalPhoto();$("calresult").textContent="Added measurement "+calSamples.length+". "+(calSamples.length>=3?"Estimate focal length or add more samples.":"Add another depth.");
+};
+$("calestimate").onclick=async()=>{
+ const result=await action("calibrate-focal",{object_mm:Number($("targetsize").value),samples:calSamples});
+ if(result)$("calresult").textContent=formatFocal(result);
+};
+$("focalsave").onclick=async()=>{
+ const result=await action("save-focal",{focal:focalPayload()});
+ if(result?.focal){if(info)info.settings.focal=result.focal;$("focalsaved").textContent="Saved · "+formatFocal(result.focal);}
+};
 async function projects(){
  let list=await api("projects");let select=$("projects");select.replaceChildren(new Option("Choose a project",""));
  for(let p of list)select.append(new Option(p.name+" · "+p.status,p.id));select.value=project||"";
