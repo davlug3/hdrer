@@ -50,10 +50,22 @@ class AutomaticTests(unittest.TestCase):
         rng=np.random.default_rng(18)
         texture=rng.integers(0,256,(300,1050,3),np.uint8)
         views=[texture[:,450:950].copy(),texture[:,:500].copy(),texture[:,225:725].copy()]
-        transforms,loops=auto.geometry([hdrer.proxy(im) for im in views])
-        expected=[0,-450,-225]
-        for H,x in zip(transforms,expected):
-            np.testing.assert_allclose(H[:2,2],[x,0],atol=4)
+        # The solver may choose any well-conditioned reference view.
+        # Compare relative geometry at multiple points, not the global origin.
+        import panorama_geometry
+        transforms,loops,anchor=panorama_geometry.solve([hdrer.proxy(im) for im in views])
+        self.assertIn(anchor,range(len(views)))
+        np.testing.assert_allclose(transforms[anchor],np.eye(3),atol=1e-8)
+        points=np.float32([[[0,0],[499,0],[0,299],[499,299],[250,150]]])
+        offsets=[450,0,225]
+        for i in range(len(views)):
+            for j in range(len(views)):
+                H=np.linalg.inv(transforms[i])@transforms[j]
+                actual=cv.perspectiveTransform(points,H)
+                expected=points+np.float32([offsets[j]-offsets[i],0])
+                np.testing.assert_allclose(actual,expected,atol=4)
+        self.assertTrue(loops)
+        self.assertTrue(all(e["max_disagreement_px"]<=10 for e in loops))
 
     def test_float_composition_and_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
