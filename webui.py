@@ -267,7 +267,7 @@ def serve(root,port):
             if route=="":
                 self.issue_session=True
                 return self.file(BASE/"ui/index.html")
-            if route in ("studio.js","studio.css"):
+            if route in ("studio.js","studio.css","fonts/LibreBaskerville.ttf","fonts/SourceSerif4.ttf","fonts/SourceCodePro.ttf"):
                 return self.file(BASE/"ui"/route)
             if route and route.startswith("api/") and not self.authorized():
                 return self.send(403,{"error":"Open the Studio home page to start a local session"})
