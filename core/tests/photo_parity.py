@@ -1,0 +1,118 @@
+"""Exercise optional OpenCV module through its C ABI."""
+import ctypes as C
+from pathlib import Path
+import struct
+import sys
+import zlib
+import cv2 as cv
+import numpy as np
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from parity import Frame, U8, F32, ptr
+
+
+class Meta(C.Structure):
+    _fields_=[("width",C.c_uint32),("height",C.c_uint32),("orientation",C.c_uint32),
+              ("seconds",C.c_double),("f_number",C.c_double),("iso",C.c_double),
+              ("present",C.c_uint32),("make",C.c_char*128),("model",C.c_char*128),
+              ("lens",C.c_char*128),("focal_mm",C.c_double),
+              ("white_balance",C.c_uint32),("color_space",C.c_uint32)]
+
+
+class Registration(C.Structure):
+    _fields_=[("model",C.c_uint32),("inliers",C.c_uint32),
+              ("median_error_proxy_px",C.c_float),("feature_coverage",C.c_float)]
+
+
+def exif(endian="<"):
+    # Minimal self-contained TIFF IFD0 and Exif IFD, both byte orders.
+    pack=lambda fmt,*v:struct.pack(endian+fmt,*v)
+    def entry(tag,typ,count,value):
+        return pack("HHI",tag,typ,count)+value.ljust(4,b"\0")
+    first_size=2+4*12+4
+    child=8+first_size
+    data=child+2+3*12+4
+    return ((b"II" if endian=="<" else b"MM")+pack("HI",42,8)+pack("H",4)+
+            entry(0x010f,2,4,b"Cam\0")+entry(0x0110,2,4,b"Mod\0")+
+            entry(0x0112,3,1,pack("H",1))+entry(0x8769,4,1,pack("I",child))+pack("I",0)+
+            pack("H",3)+entry(0x829a,5,1,pack("I",data))+
+            entry(0x829d,5,1,pack("I",data+8))+entry(0x8827,3,1,pack("H",100))+
+            pack("I",0)+pack("IIII",1,125,4,1))
+
+
+def run(path):
+    lib=C.CDLL(str(Path(path).resolve()))
+    handle=C.c_void_p
+    D=C.POINTER(C.c_double)
+    lib.hdrer_photo_metadata.argtypes=[U8,C.c_size_t,C.POINTER(Meta)]
+    lib.hdrer_photo_exposure_schedule.argtypes=[C.POINTER(Meta),C.c_size_t,F32]
+    lib.hdrer_photo_decode.argtypes=[U8,C.c_size_t,C.POINTER(handle)]
+    lib.hdrer_photo_view.argtypes=[handle,C.POINTER(U8),C.POINTER(C.c_uint32),C.POINTER(C.c_uint32),C.POINTER(C.c_size_t)]
+    lib.hdrer_photo_close.argtypes=[handle];lib.hdrer_photo_close.restype=None
+    lib.hdrer_register_pair.argtypes=[U8,C.c_uint32,C.c_uint32,C.c_size_t,U8,C.c_uint32,C.c_uint32,C.c_size_t,D,C.POINTER(Registration)]
+    lib.hdrer_warp_rows.argtypes=[U8,C.c_uint32,C.c_uint32,C.c_size_t,C.c_uint32,C.c_uint32,D,C.c_uint32,C.c_uint32,U8,U8]
+    lib.hdrer_calibrate_response.argtypes=[C.POINTER(Frame),C.c_size_t,C.c_uint32,C.c_uint32,F32]
+    rng=np.random.default_rng(49)
+    h,w=320,480
+    target=rng.integers(0,256,(h,w,3),np.uint8)
+    ok,png=cv.imencode(".png",target);assert ok
+    ok,jpg=cv.imencode(".jpg",target);assert ok
+    meta=Meta()
+    for endian in ("<",">"):
+        tiff=exif(endian)
+        payload=b"Exif\0\0"+tiff
+        data=np.frombuffer(jpg.tobytes()[:2]+b"\xff\xe1"+struct.pack(">H",len(payload)+2)+payload+jpg.tobytes()[2:],np.uint8)
+        assert lib.hdrer_photo_metadata(ptr(data,U8),data.size,C.byref(meta))==0
+        assert meta.width==w and meta.height==h and meta.make==b"Cam" and meta.model==b"Mod"
+        assert meta.seconds==1/125 and meta.iso==100 and meta.f_number==4 and meta.orientation==1
+        assert meta.present&31==31
+        # PNG eXIf before the IDAT stream.
+        chunk=b"eXIf"+tiff
+        data=np.frombuffer(png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:],np.uint8)
+        assert lib.hdrer_photo_metadata(ptr(data,U8),data.size,C.byref(meta))==0
+        assert meta.seconds==1/125
+    pair=(Meta*2)(meta,meta);pair[1].seconds=1/30
+    times=np.zeros(2,np.float32)
+    assert lib.hdrer_photo_exposure_schedule(pair,2,ptr(times,F32))==0
+    np.testing.assert_allclose(times,[1/125,1/30])
+    pair[1].iso=200
+    assert lib.hdrer_photo_exposure_schedule(pair,2,ptr(times,F32))!=0
+    invalid=np.frombuffer(b"\xff\xd8\xff\xe1\xff\xffbad",np.uint8)
+    assert lib.hdrer_photo_metadata(ptr(invalid,U8),invalid.size,C.byref(meta))!=0
+    photo=handle()
+    assert lib.hdrer_photo_decode(ptr(png,U8),png.size,C.byref(photo))==0
+    try:
+        pixels=U8();dw=C.c_uint32();dh=C.c_uint32();stride=C.c_size_t()
+        assert lib.hdrer_photo_view(photo,C.byref(pixels),C.byref(dw),C.byref(dh),C.byref(stride))==0
+        assert (dw.value,dh.value)==(w,h)
+        view=np.ctypeslib.as_array(pixels,shape=(h*stride.value,)).reshape(h,stride.value)[:,:w*3].reshape(h,w,3)
+        np.testing.assert_array_equal(view,target)
+    finally:lib.hdrer_photo_close(photo)
+    source=cv.warpAffine(target,np.float32([[1,0,9],[0,1,-6]]),(w,h))
+    transform=np.zeros((3,3),np.float64);info=Registration()
+    assert lib.hdrer_register_pair(ptr(source,U8),w,h,w*3,ptr(target,U8),w,h,w*3,ptr(transform,D),C.byref(info))==0
+    np.testing.assert_allclose(transform[:2,2],[-9,6],atol=1.5)
+    assert info.inliers>=14 and info.feature_coverage>=.06
+    # Use an integer transform for exact interpolation/mask parity.
+    transform=np.array([[1.,0,-9],[0,1.,6],[0,0,1.]],np.float64)
+    warped=np.empty_like(source);mask=np.empty((h,w),np.uint8)
+    for first in range(0,h,37):
+        rows=min(37,h-first)
+        assert lib.hdrer_warp_rows(ptr(source,U8),w,h,w*3,w,h,ptr(transform,D),first,rows,ptr(warped[first:],U8),ptr(mask[first:],U8))==0
+    expected=cv.warpPerspective(source,transform,(w,h))
+    expected_mask=cv.erode(cv.warpPerspective(np.full((h,w),255,np.uint8),transform,(w,h),flags=cv.INTER_NEAREST),np.ones((3,3),np.uint8),borderType=cv.BORDER_CONSTANT,borderValue=0)
+    np.testing.assert_array_equal(warped,expected)
+    np.testing.assert_array_equal(mask,expected_mask)
+    # Synthetic gamma response with sufficient code range and exposure overlap.
+    scene=rng.uniform(.01,2.,(64,64,3)).astype(np.float32)
+    exposures=[.125,.25,.5,1.]
+    images=[np.round(np.clip(scene*t,0,1)**(1/2.2)*255).astype(np.uint8) for t in exposures]
+    valid=np.ones((64,64),np.uint8)
+    frames=(Frame*len(images))(*(Frame(ptr(im,U8),ptr(valid,U8),192,64,t) for im,t in zip(images,exposures)))
+    curve=np.zeros((256,3),np.float32)
+    assert lib.hdrer_calibrate_response(frames,len(frames),64,64,ptr(curve,F32))==0
+    assert np.isfinite(curve).all() and np.all(curve>0) and np.all(np.diff(curve,axis=0)>=0)
+    print("Native photo module: EXIF endian parity, metadata gate, decode, translation, strip mask and calibrated LUT passed")
+
+
+if __name__=="__main__":run(sys.argv[1])
