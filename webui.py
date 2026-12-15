@@ -27,6 +27,13 @@ import project_cleanup
 BASE=Path(__file__).resolve().parent
 EXT={".jpg",".jpeg",".png",".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
 ENCODED={".jpg",".jpeg",".png"}
+RAW=EXT-ENCODED
+
+
+def photo_mode(paths):
+    kinds={("jpeg" if p.suffix.lower() in ENCODED else "raw" if p.suffix.lower() in RAW else "unsupported") for p in paths}
+    if not kinds:return None
+    return next(iter(kinds)) if kinds in ({"jpeg"},{"raw"}) else "mixed"
 MAX_FILE=256*1024**2
 MAX_FILES=250
 
@@ -235,7 +242,8 @@ def _serve(root,port,lease_fd):
             visual=None
         worker=jobs.get(path.name)
         usage=resource_monitor.sample(path,worker["proc"].pid if worker else None)
-        return {**s,"id":path.name,"count":len(list((path/"input").iterdir())),
+        inputs=list((path/"input").iterdir())
+        return {**s,"id":path.name,"count":len(inputs),"import_mode":photo_mode(inputs),
                 "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage,"live_preview":visual}
 
     class Handler(BaseHTTPRequestHandler):
@@ -323,7 +331,17 @@ def _serve(root,port,lease_fd):
                         filename=Path(urllib.parse.unquote(self.headers.get("X-Filename",""))).name
                         ext=Path(filename).suffix.lower()
                         if ext not in EXT:raise ValueError("Unsupported photo type")
-                        count=len(list((p/"input").iterdir()))
+                        inputs=list((p/"input").iterdir())
+                        existing_mode=photo_mode(inputs)
+                        file_mode="jpeg" if ext in ENCODED else "raw"
+                        requested_mode=self.headers.get("X-Photo-Type") or existing_mode or file_mode
+                        if requested_mode not in ("jpeg","raw"):
+                            raise ValueError("Choose JPEG / PNG or Camera RAW before importing")
+                        if file_mode!=requested_mode:
+                            raise ValueError("This file does not match the selected photo type")
+                        if existing_mode is not None and existing_mode!=requested_mode:
+                            raise ValueError("Imported photos use a different type. Create a new project for another photo type.")
+                        count=len(inputs)
                         if count>=MAX_FILES:raise ValueError("Maximum 250 files per project")
                         n=int(self.headers.get("Content-Length","0"))
                         if not 0<n<=MAX_FILE or shutil.disk_usage(p).free<n+32*1024**2:raise ValueError("File too large or insufficient disk")
@@ -336,10 +354,11 @@ def _serve(root,port,lease_fd):
                                     if not chunk:raise ValueError("Incomplete upload")
                                     f.write(chunk);remaining-=len(chunk)
                             names=s.setdefault("names",{});names[dst.name]=filename[:240]
+                            s["settings"]["mode"]=requested_mode
                             save_json(p/"state.json",s)
                         except Exception:
                             dst.unlink(missing_ok=True);raise
-                        return self.send(200,{"count":count+1})
+                        return self.send(200,{"count":count+1,"import_mode":requested_mode})
                     data=json.loads(self.body() or b"{}")
                     if action=="cancel":
                         job=jobs.get(p.name)
@@ -380,9 +399,8 @@ def _serve(root,port,lease_fd):
                         settings=validate_settings(data);s["settings"]=settings
                         inputs=list((p/"input").iterdir())
                         if not inputs:raise ValueError("Import photos first")
-                        ext={x.suffix.lower() for x in inputs}
-                        if (settings["mode"]=="jpeg" and not ext<=ENCODED) or (settings["mode"]=="raw" and ext&ENCODED):
-                            raise ValueError("Use a JPEG/PNG-only or RAW-only project")
+                        if photo_mode(inputs)!=settings["mode"]:
+                            raise ValueError("Imported files must match the selected photo type. For legacy mixed imports, create a new project and select the same photos with the desired type filter.")
                         (p/"analysis.json").unlink(missing_ok=True)
                         start(p,s,"analyze",[BASE/"studio_worker.py","analyze",p/"input",p,settings["mode"]])
                     elif action=="review":
