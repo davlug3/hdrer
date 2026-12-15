@@ -26,6 +26,7 @@ import kotlin.concurrent.thread
 object Native {
     init { System.loadLibrary("hdrer_jni") }
     external fun create(root: String, paths: Array<String>, method: Int): Int
+    external fun createGrouped(root: String, paths: Array<String>, sizes: IntArray, method: Int): Int
     external fun completed(root: String): Int
     external fun run(root: String, stage: Int): Int
     external fun reset(root: String, stage: Int): Int
@@ -34,11 +35,11 @@ object Native {
 }
 
 class MainActivity : ComponentActivity() {
-    private val labels = listOf("Register exposures", "Camera response", "Merge HDR", "Write HDR master", "Generate preview")
+    private val labels = listOf("Register exposures", "Shared camera response", "Merge / stitch HDR", "Write HDR master", "Generate preview")
     private var project by mutableStateOf<File?>(null)
     private var completed by mutableIntStateOf(0)
     private var busy by mutableStateOf(false)
-    private var status by mutableStateOf("Import 2–16 compatible exposure-bracketed JPEG or PNG photos.")
+    private var status by mutableStateOf("Add an angle containing 2–16 compatible exposure-bracketed JPEG or PNG photos.")
     private var fraction by mutableFloatStateOf(0f)
     private var srgb by mutableStateOf(false)
     private val cancelled = AtomicBoolean(false)
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
     private data class SavedProject(val root: File, val stages: Int, val bytes: Long)
     private var savedProjects by mutableStateOf<List<SavedProject>>(emptyList())
     private var freeBytes by mutableLongStateOf(0L)
+    private var draftGroups by mutableStateOf<List<List<File>>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,9 +108,13 @@ class MainActivity : ComponentActivity() {
 
     private fun importPhotos(uris: List<Uri>) {
         if (uris.size !in 2..16) { status = "Select 2–16 photos."; return }
-        val method = if (srgb) 1 else 0
-        job("Importing original files…") {
+        if (draftGroups.size >= 16 || draftGroups.sumOf { it.size } + uris.size > 64) {
+            status = "Maximum 16 angles and 64 photos per project."; return
+        }
+        val previous = draftGroups
+        job("Copying bracket photos…") {
             val staging = File(cacheDir, "import-" + UUID.randomUUID()).apply { mkdirs() }
+            var retain = false
             try {
                 val paths = uris.mapIndexed { i, uri ->
                     if (cancelled.get()) error("Import cancelled.")
@@ -127,14 +133,43 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     } ?: error("Cannot read selected photo.")
-                    file.absolutePath
+                    file
                 }
-                val root = File(filesDir, "project-" + UUID.randomUUID())
-                val result = Native.create(root.absolutePath, paths.toTypedArray(), method)
-                check(result == 0) { "Import rejected ($result). Check JPEG/PNG, EXIF shutter/aperture/ISO, camera compatibility and orientation." }
-                getPreferences(MODE_PRIVATE).edit().putString("current", root.name).apply()
-                runOnUiThread { project = root; completed = 0; status = "Project saved. Run registration first." }
-            } finally { staging.deleteRecursively() }
+                if (cancelled.get()) error("Import cancelled.")
+                retain = true
+                runOnUiThread {
+                    draftGroups = previous + listOf(paths)
+                    status = "Angle ${draftGroups.size} added. Add another angle or create the project."
+                }
+            } finally { if (!retain) staging.deleteRecursively() }
+        }
+    }
+
+    private fun removeDraftGroup(index: Int) {
+        if (busy || index !in draftGroups.indices) return
+        val group = draftGroups[index]
+        draftGroups = draftGroups.filterIndexed { i, _ -> i != index }
+        job("Removing draft copies…") {
+            group.firstOrNull()?.parentFile?.deleteRecursively()
+            runOnUiThread { status = "Draft angle removed. Original photos are unchanged." }
+        }
+    }
+
+    private fun createProject() {
+        if (busy || draftGroups.isEmpty()) return
+        val groups = draftGroups
+        val method = if (srgb) 1 else 0
+        job("Validating and saving project…") {
+            val root = File(filesDir, "project-" + UUID.randomUUID())
+            val code = Native.createGrouped(root.absolutePath, groups.flatten().map { it.absolutePath }.toTypedArray(),
+                groups.map { it.size }.toIntArray(), method)
+            check(code == 0) { "Project rejected ($code). Check compatible EXIF metadata, orientation and distinct exposures in every angle." }
+            getPreferences(MODE_PRIVATE).edit().putString("current", root.name).apply()
+            groups.forEach { it.firstOrNull()?.parentFile?.deleteRecursively() }
+            runOnUiThread {
+                project = root; completed = 0; draftGroups = emptyList()
+                status = "Project saved with ${groups.size} angle(s). Run registration first."
+            }
         }
     }
 
@@ -185,15 +220,28 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("HDRer", style = MaterialTheme.typography.headlineLarge)
-            Text("Offline single-angle HDR · development build", style = MaterialTheme.typography.bodyMedium)
+            Text("Offline HDR / planar panorama · development build", style = MaterialTheme.typography.bodyMedium)
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Camera response for new projects")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(checked = srgb, onCheckedChange = { srgb = it }, enabled = !busy)
                     Spacer(Modifier.width(8.dp)); Text(if (srgb) "Standard inverse sRGB" else "Calibrated Debevec")
                 }
-                Button(onClick = { picker.launch(arrayOf("image/jpeg", "image/png")) }, enabled = !busy) { Text("Import bracket photos") }
-                Text("New imports create a separate project. Previously saved files are not overwritten.")
+                Text("Select all brackets for one viewing angle at a time. Use overlapping angles for a panorama.")
+                for ((index, group) in draftGroups.withIndex()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Angle ${index + 1} · ${group.size} photos", modifier = Modifier.weight(1f))
+                        TextButton(onClick = { removeDraftGroup(index) }, enabled = !busy) { Text("Remove") }
+                    }
+                }
+                OutlinedButton(onClick = { picker.launch(arrayOf("image/jpeg", "image/png")) },
+                    enabled = !busy && draftGroups.size < 16 && draftGroups.sumOf { it.size } < 64) {
+                    Text("Add angle")
+                }
+                Button(onClick = { createProject() }, enabled = !busy && draftGroups.isNotEmpty()) {
+                    Text(if (draftGroups.size > 1) "Create planar panorama" else "Create HDR project")
+                }
+                Text("Draft copies are temporary until the project is created. Saved projects are not overwritten.")
             } }
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,7 +295,7 @@ class MainActivity : ComponentActivity() {
                     exportFile = File(project, "preview/preview.png"); exporter.launch("preview.png")
                 }) { Text("Export PNG preview") }
             }
-            Text("Keep the app open during processing. Completed stages survive an interruption. Panorama stitching and RAW imports are not available in this prototype.",
+            Text("Keep the app open during processing. Completed stages survive an interruption. Panoramas use experimental planar feather blending. RAW and spherical projection are not available yet.",
                 style = MaterialTheme.typography.bodySmall)
         }
         if (confirmClear) {
