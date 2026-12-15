@@ -8,6 +8,8 @@ First incremental port, not an Android or iOS application yet. Existing Python a
 - Coherent BGR HDR merging of pre-aligned 8-bit exposures using a supplied camera response LUT; reference-first motion rejection, 7×7 dilation, clipping and coverage diagnostics.
 - Bounded row-range output with three-row motion halo. Caller manages input storage and output buffers. For very wide images request fewer rows to reduce memory.
 - Shared-key 16-bit sRGB display encoding; the linear HDR input is not modified.
+- Callback-based Radiance RGBE scanline codec, standard -Y +X orientation, bounded-width reader/writer and explicit incomplete-write checks.
+- Response validation/monotonization, inverse-sRGB LUT and sampled shared exposure key.
 - C caller smoke test and numerical parity checks against the Python engine.
 - Desktop CMake build plus Android/iOS ARM64 cross-compilation workflow. These are libraries, not APKs or IPAs.
 
@@ -30,4 +32,8 @@ Use libhdrer_core.dylib on macOS. Python parity requires NumPy and OpenCV; the C
 4. Android Kotlin/Compose app and JNI bridge, iOS SwiftUI app and Objective-C++ bridge. Photo/file pickers, stage controls, progress/cancellation, diagnostic viewer, storage cleanup and exports. Maintain a common stage contract.
 5. Signed APK for personal installation. Unsigned iOS build package for compatible user-managed provisioning/SideStore; actual installation needs signing and periodic renewal. No store publication or cloud rendering is required.
 
-The core currently has no file codec, EXIF reader, registration, calibration, panorama compositor, RAW decoder, mobile UI or signing support. CI compilation does not establish performance, iPhone compatibility or actual visual improvement. Verify on physical devices before declaring a release.
+The core currently has no ordinary photo decoder, EXIF reader, registration, actual camera response estimation, panorama compositor, RAW decoder, mobile UI or signing support. CI compilation does not establish performance, iPhone compatibility or actual visual improvement. Verify on physical devices before declaring a release.
+
+## RGBE streaming
+
+See include/hdrer/codec.h. Native callers supply read/write callbacks on a buffered file or stream. Close handles after errors. Write into a new temporary file, finish all rows, close/flush the platform stream, and publish without replacing an existing file. The codec does not create or rename files itself. It limits width to 32767 pixels and total area to 200 MP; it does not rescale. RGBE is shared-exponent quantization rather than lossless float storage. Response utilities do not estimate a camera response from brackets; calibration and registration remain the next porting work.
