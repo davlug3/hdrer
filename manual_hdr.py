@@ -233,19 +233,19 @@ def run(project,attempt,stage):
     config=read(attempt/"manual-config.json")
     settings=config["settings"]
     performance.configure(cv)
+    index=STAGES.index(stage)
+    for prerequisite in STAGES[:index]:
+        if not (root/prerequisite/"done.json").is_file():raise ValueError(f"Run {prerequisite} first")
+    if (root/stage/"done.json").exists():raise ValueError("Stage already completed")
     report=auto.analyze.analyze(project/"input") if stage=="register" else read(root/"register/report.json")
     if stage=="register":
-        if (project/"review.json").is_file():report=review.load(report,project/"review.json")
+        if config.get("review") is not None:report=review.apply(report,config["review"])
         if (report["ambiguous"] or report["rejected"]) and not settings["partial"]:
             raise ValueError("Review ambiguous or rejected photos first")
         from workflows import choose
         choose(config["workflow"],"jpeg",report)
     times=auto.exposure_schedule(report["metadata"])
     groups=sorted(report["groups"],key=lambda g:-len(set(times[g])))
-    index=STAGES.index(stage)
-    for prerequisite in STAGES[:index]:
-        if not (root/prerequisite/"done.json").is_file():raise ValueError(f"Run {prerequisite} first")
-    if (root/stage/"done.json").exists():raise ValueError("Stage already completed")
     capture=None
     if settings.get("diagnostic_angle"):
         # Existing crops must survive each independently launched worker.
