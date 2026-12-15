@@ -574,7 +574,7 @@ function renderManual(data){
  $("manual-controls").hidden=!m;
  if(!m)return;
  $("manual-summary").textContent=m.completed.length+" of 7 stages saved · "+(m.running?"Running "+manualLabels[m.running]:m.next?"Ready: "+manualLabels[m.next]:"All stages completed");
- const signature=JSON.stringify([data.id,data.attempt,m,running]);
+ const signature=JSON.stringify([data.id,data.attempt,m,running,data.status]);
  const root=$("manual-stages");
  if(root.dataset.signature===signature)return;
  root.dataset.signature=signature;
@@ -582,11 +582,27 @@ function renderManual(data){
    const done=m.completed.includes(id),ready=m.next===id&&!running;
    const li=node("li",undefined,"manual-stage");
    li.append(node("span",(i+1)+". "+label));
-   const b=node("button",done?"Saved":m.running===id?"Running…":ready?(["failed","cancelled","interrupted"].includes(data.status)?"Retry":"Run"):"Waiting","secondary");
-   b.disabled=!ready;
-   b.setAttribute("aria-label",(ready?"Run ":"")+label);
-   b.onclick=()=>action("manual-next",{stage:id});
-   li.append(b);return li;
+   const controls=node("div",undefined,"manual-stage-actions");
+   let response=null;
+   if(id==="merge"){
+     response=document.createElement("select");
+     response.setAttribute("aria-label","Camera response method");
+     response.append(new Option("Calibrated response","calibrated"),new Option("Standard inverse sRGB","srgb"));
+     response.value=m.response_method||"calibrated";
+     response.disabled=running||(!ready&&!done);
+     controls.append(response);
+   }
+   const b=node("button",done?(running?"Saved":"Rerun"):m.running===id?"Running…":ready?(["failed","cancelled","interrupted"].includes(data.status)?"Retry":"Run"):"Waiting","secondary");
+   b.disabled=running||(!ready&&!done);
+   b.setAttribute("aria-label",(done?"Rerun ":"Run ")+label);
+   b.onclick=()=>{
+     if(done&&!confirm("Rerun "+label+"? This deletes this stage and all later generated outputs, including affected results, exports and diagnostic crops. Download anything you want to keep first. Earlier stages and original photos are retained."))return;
+     const payload={stage:id,attempt:data.attempt,confirmed:done};
+     if(response)payload.response_method=response.value;
+     action(done?"manual-rerun":"manual-next",payload);
+   };
+   if(done)li.firstChild.textContent+=" · Saved";
+   controls.append(b);li.append(controls);return li;
  }));
 }
 function renderInfo(data,initial=false){
