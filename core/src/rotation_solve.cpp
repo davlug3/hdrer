@@ -61,8 +61,8 @@ bool focal_edge(const Feature& a,const Feature& b,const hdrer_panorama_reference
     double area=std::min(cv::contourArea(hx)/(cb.width*double(cb.height)*b.sx*b.sy),cv::contourArea(hy)/(ca.width*double(ca.height)*a.sx*a.sy));
     if(area<.05)return false;
     M H;h.convertTo(h,CV_64F);std::copy_n(h.ptr<double>(),9,H.val);
-    M A(1/(a.sx*ca.width),0,-(ca.width-1)*.5/ca.width,0,1/(a.sy*ca.width),-(ca.height-1)*.5/ca.width,0,0,1);
-    M B(1/(b.sx*cb.width),0,-(cb.width-1)*.5/cb.width,0,1/(b.sy*cb.width),-(cb.height-1)*.5/cb.width,0,0,1);
+    M A(1/(a.sx*ca.width),0,-(double(ca.width)-1)*.5/ca.width,0,1/(a.sy*ca.width),-(double(ca.height)-1)*.5/ca.width,0,0,1);
+    M B(1/(b.sx*cb.width),0,-(double(cb.width)-1)*.5/cb.width,0,1/(b.sy*cb.width),-(double(cb.height)-1)*.5/cb.width,0,0,1);
     H=A*H*B.inv();
     double determinant=cv::determinant(H);
     if(!std::isfinite(determinant)||std::abs(determinant)<1e-12)return false;
