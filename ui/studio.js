@@ -1,5 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id);
+let requestEpoch=0;
 let project=null, info=null, assignments=[], groupCount=0, revision="", screen="import", uploading=false, polling=false, changing=false, previewKey="";
 const active=new Set(["analyzing","rendering","exporting"]);
 function node(tag,text,cls){let n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
@@ -289,9 +290,12 @@ async function openProject(id){
 function workflowUI(){
  let selected=$("workflow").value;
  let raw=$("mode").value==="raw";
- for(let option of $("workflow").options)option.disabled=raw&&option.value==="photo_stitch";
+ const groups=info?.analysis&&!raw?currentGroups():null;
+ for(let option of $("workflow").options){option.disabled=(raw&&option.value==="photo_stitch")||(!raw&&groups!==null&&((option.value==="hdr_merge"&&(groups.length!==1||groups[0].length<2))||(option.value==="hdr_stitch"&&groups.length<2)||(option.value==="stack_merge"&&!groups.some(g=>g.length>1))));}
+ if(!raw&&$("workflow").selectedOptions[0]?.disabled){$("workflow").value="auto";selected="auto";}
  if(raw&&selected==="photo_stitch"){$("workflow").value="auto";selected="auto";}
  let suggestion=info?.analysis?.suggestion;
+ if(groups!==null&&JSON.stringify(groups)!==JSON.stringify(info.review||info.analysis.groups)){suggestion=null;}
  let resolved=selected==="auto"?suggestion?.workflow:selected;
  const labels={photo_stitch:"Photo Stitching",hdr_merge:"HDR Merge",hdr_stitch:"HDR Stitching",stack_merge:"Stack Merge"};
  const help={photo_stitch:"Combine ordinary overlapping photographs, with no exposure metadata required.",hdr_merge:"Merge different exposures of one viewing angle.",hdr_stitch:"Combine exposure brackets across multiple angles.",stack_merge:"Combine repeated photos to reduce noise or remove transient foregrounds. Each angle is aligned and merged before stitching. Supports JPEG/PNG and RAW."};
@@ -323,7 +327,7 @@ function renderGroups(){
      let card=node("div",undefined,"photo"),im=node("img");im.loading="lazy";im.src="api/"+project+"/thumb/"+i;im.alt=info.names?.[a.images[i]]||a.images[i];card.append(im,node("small",im.alt));
      let ex=a.metadata[i].exposure,t=ex.shutter_seconds;
      card.append(node("small",t?(t<1?"1/"+Math.round(1/t):t)+" s · ISO "+(ex.iso??"?")+" · f/"+(ex.f_number??"?"):"Exposure metadata unavailable"));
-     if(!raw){let sel=node("select");sel.setAttribute("aria-label","Angle for "+im.alt);for(let j=0;j<groupCount;j++)sel.append(new Option("Angle "+(j+1),j));sel.value=g;sel.onchange=()=>{assignments[i]=Number(sel.value);renderGroups();};card.append(sel);}
+     if(!raw){let sel=node("select");sel.setAttribute("aria-label","Angle for "+im.alt);for(let j=0;j<groupCount;j++)sel.append(new Option("Angle "+(j+1),j));sel.value=g;sel.onchange=()=>{assignments[i]=Number(sel.value);renderGroups();workflowUI();};card.append(sel);}
      photos.append(card);
    }
    section.append(photos);root.append(section);
@@ -507,16 +511,17 @@ function renderInfo(data,initial=false){
  if(screen==="import")show("import");
 }
 async function refresh(){
- if(polling||uploading||changing||!project)return;polling=true;let id=project;
- try{let data=await api(id);if(id===project)renderInfo(data);}catch(e){error(e);}finally{polling=false;}
+ if(polling||uploading||changing||!project)return;polling=true;let id=project,epoch=requestEpoch;
+ try{let data=await api(id);if(id===project&&epoch===requestEpoch&&!changing)renderInfo(data);}catch(e){error(e);}finally{polling=false;}
 }
 async function action(name,payload){
- if(!project||changing)return;changing=true;clearError();
+ if(!project||changing)return;changing=true;requestEpoch++;clearError();
  try{let data=await api(project+"/"+name,payload);if(data.id)renderInfo(data);return data;}catch(e){error(e);$("error").focus();return null;}finally{changing=false;}
 }
+function currentGroups(){return Array.from({length:groupCount},(_,g)=>assignments.map((v,i)=>v===g?i:-1).filter(i=>i>=0)).filter(g=>g.length);}
 async function saveGroups(){
  if(info.settings.mode==="raw")return true;
- let groups=Array.from({length:groupCount},(_,g)=>assignments.map((v,i)=>v===g?i:-1).filter(i=>i>=0)).filter(g=>g.length);
+ let groups=currentGroups();
  return !!await action("review",{groups});
 }
 $("new").onclick=async()=>{if(uploading||changing)return;let name=prompt("Project name","My panorama");if(name===null)return;try{let p=await api("projects",{name:name.trim()||"My panorama"});await openProject(p.id);}catch(e){error(e);}};
@@ -535,7 +540,7 @@ $("analyze").onclick=()=>action("analyze",settings());
 $("addgroup").onclick=()=>{groupCount++;renderGroups();};
 $("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent="Groups saved";};
 $("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
-$("render").onclick=async()=>{if(!validateFocalFields())return;if(!$("mp").checkValidity()||$("mp").value===""){$("mp").reportValidity();$("mp").focus();return;}if(info.settings.mode==="jpeg"&&$("workflow").value!=="photo_stitch"&&!await saveGroups())return;await action("render",settings());};
+$("render").onclick=async()=>{if(!validateFocalFields())return;if(!$("mp").checkValidity()||$("mp").value===""){$("mp").reportValidity();$("mp").focus();return;}const payload=settings();if(info.settings.mode==="jpeg"&&payload.workflow!=="photo_stitch"){payload.groups=currentGroups();payload.hashes=info.analysis.metadata.map(r=>r.sha256);}await action("render",payload);};
 $("workflow").onchange=workflowUI;
 $("projection").onchange=workflowUI;
 $("stackpurpose").onchange=workflowUI;
