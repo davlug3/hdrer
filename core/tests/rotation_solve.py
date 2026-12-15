@@ -30,3 +30,38 @@ for projection in [0,1]:
 blank=np.zeros_like(a);refs[1]=Ref(blank.ctypes.data_as(C.POINTER(C.c_uint8)),w,h,blank.strides[0])
 assert lib.hdrer_rotation_solve(refs,(C.c_double*2)(f,f),2,cams,C.byref(loop))!=0
 print("Rotational solve and partial canvas checks passed")
+
+# End-to-end staged rotational project with real encoded synthetic brackets.
+import tempfile,struct,zlib
+from pathlib import Path
+from photo_parity import exif
+callback=C.CFUNCTYPE(C.c_int,C.c_void_p,C.c_uint32,C.c_uint32)
+@callback
+def progress(_,done,total):return 0
+@callback
+def cancel(_,done,total):return 1
+lib.hdrer_project_create_rotational.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.POINTER(C.c_uint32),C.c_size_t,C.c_int,C.c_int,C.c_double]
+lib.hdrer_project_run.argtypes=[C.c_char_p,C.c_uint32,callback,C.c_void_p]
+lib.hdrer_project_reset.argtypes=[C.c_char_p,C.c_uint32]
+with tempfile.TemporaryDirectory() as tmp:
+    parent=Path(tmp);paths=[]
+    for view in [a,b]:
+        for image,den in [(view//2,125),(view,62)]:
+            ok,png=cv.imencode(".png",image);assert ok
+            tiff=exif("<",den);chunk=b"eXIf"+tiff
+            data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
+            p=parent/f"{len(paths)}.png";p.write_bytes(data);paths.append(str(p).encode())
+    array=(C.c_char_p*4)(*paths);groups=(C.c_uint32*2)(2,2)
+    for projection in [0,1]:
+        root=parent/f"project-{projection}";r=str(root).encode()
+        assert lib.hdrer_project_create_rotational(r,array,4,groups,2,1,projection,f/w)==0
+        assert (root/"project.txt").read_text().startswith("HDRER4 ")
+        for stage in range(5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
+        assert (root/"merge/geometry.txt").read_text().startswith(f"HDRER_ROTATION {projection} ")
+        assert (root/"master/panorama.hdr").stat().st_size>0
+        assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+        assert lib.hdrer_project_reset(r,2)==0
+        assert lib.hdrer_project_run(r,2,cancel,None)!=0
+        assert not (root/"pending-merge").exists()
+print("Rotational project stage, export and cancellation checks passed")

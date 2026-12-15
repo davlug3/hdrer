@@ -2,6 +2,7 @@
 #include "hdrer/photo.h"
 #include "hdrer/codec.h"
 #include "hdrer/panorama.h"
+#include "hdrer/rotation_solve.h"
 #include "hdrer/stack.h"
 #include <sstream>
 #include <opencv2/core.hpp>
@@ -84,17 +85,18 @@ struct Map{
     void sync(){require(!writable|| (msync(data,length,MS_SYNC)==0&&fsync(fd)==0));}
 };
 using Photo=std::unique_ptr<hdrer_photo,decltype(&hdrer_photo_close)>;
-struct Config{size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;};
+struct Config{size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;};
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
-    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2"||version=="HDRER3")&&c.count>=2&&c.count<=(version=="HDRER2"?64:16)&&(c.method==0||c.method==1));
+    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2"||version=="HDRER3"||version=="HDRER4")&&c.count>=2&&c.count<=((version=="HDRER2"||version=="HDRER4")?64:16)&&(c.method==0||c.method==1));
     for(size_t i=0;i<c.count;++i){float t;require(bool(in>>t)&&std::isfinite(t)&&t>0);c.times.push_back(t);}
-    if(version=="HDRER2"){
+    if(version=="HDRER2"||version=="HDRER4"){
         size_t n=0,total=0;require(bool(in>>n)&&n>=2&&n<=16);
         for(size_t i=0;i<n;++i){size_t k;require(bool(in>>k)&&k>=2&&k<=16);c.groups.push_back(k);total+=k;}
         require(total==c.count);
     }else c.groups.push_back(c.count);
+    if(version=="HDRER4"){require(bool(in>>c.projection>>c.focal_ratio)&&(c.projection==0||c.projection==1)&&std::isfinite(c.focal_ratio)&&c.focal_ratio>=.15&&c.focal_ratio<=10);}
     if(version=="HDRER3"){require(c.method==1&&bool(in>>c.stack_mode)&&c.stack_mode>=0&&c.stack_mode<=2);}
     return c;
 }
@@ -289,10 +291,17 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         ref_storage.push_back(std::move(ref));
     }
     std::vector<double> matrices(n*9);hdrer_panorama_geometry geometry{};
-    check(hdrer_panorama_solve(refs.data(),n,200000000,matrices.data(),&geometry));
+    std::vector<hdrer_rotation_camera> cameras(n);hdrer_rotation_canvas canvas{};double loop=0;
+    bool rotational=c.projection>=0;
+    if(rotational){
+        std::vector<double> focal;for(auto s:sizes)focal.push_back(c.focal_ratio*s.w);
+        check(hdrer_rotation_solve(refs.data(),focal.data(),n,cameras.data(),&loop));
+        auto ordered=focal;std::sort(ordered.begin(),ordered.end());
+        check(hdrer_rotation_bounds(cameras.data(),n,static_cast<hdrer_projection>(c.projection),ordered[n/2],200000000,&canvas));
+    }else check(hdrer_panorama_solve(refs.data(),n,200000000,matrices.data(),&geometry));
     ref_storage.clear();refs.clear();
     tick(cb,ctx,1000,uint32_t((n+2)*1000));
-    std::vector<std::unique_ptr<Map>> stores;std::vector<hdrer_panorama_view> views;
+    std::vector<std::unique_ptr<Map>> stores;std::vector<hdrer_panorama_view> views;std::vector<hdrer_rotational_view> rotational_views;
     for(size_t i=0;i<n;++i){
         auto dir=angle_dir(out,i);fs::create_directory(dir);
         GroupProgress gp{cb,ctx,uint32_t(i+1),uint32_t(n+2)};
@@ -302,26 +311,38 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         size_t area=size_t(s.w)*s.h;
         require(hdr->length==area*3*sizeof(float)&&mask->length==area);
         hdrer_panorama_view view{hdr->ptr<float>(),mask->ptr<uint8_t>(),s.w,s.h,size_t(s.w)*3,s.w,{}};
-        std::copy(matrices.data()+9*i,matrices.data()+9*i+9,view.transform);
-        views.push_back(view);stores.push_back(std::move(hdr));stores.push_back(std::move(mask));
+        if(rotational){
+            const auto& cam=cameras[i];
+            hdrer_rotational_view rv{hdr->ptr<float>(),mask->ptr<uint8_t>(),s.w,s.h,size_t(s.w)*3,s.w,cam.fx,cam.fy,cam.cx,cam.cy,{}};
+            std::copy_n(cam.rotation,9,rv.rotation);rotational_views.push_back(rv);
+        }else{
+            std::copy_n(matrices.data()+9*i,9,view.transform);views.push_back(view);
+        }
+        stores.push_back(std::move(hdr));stores.push_back(std::move(mask));
     }
-    uint32_t w=geometry.width,h=geometry.height;size_t area=size_t(w)*h,covered=0;
+    uint32_t w=rotational?canvas.width:geometry.width,h=rotational?canvas.height:geometry.height;size_t area=size_t(w)*h,covered=0;
     Map hdr(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
     GroupProgress gp{cb,ctx,uint32_t(n+1),uint32_t(n+2)};
     for(uint32_t first=0;first<h;first+=32){
         uint32_t rows=std::min(32u,h-first);size_t offset=size_t(first)*w;
-        check(hdrer_panorama_blend_rows(views.data(),n,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
+        if(rotational)check(hdrer_rotation_blend_rows(rotational_views.data(),n,static_cast<hdrer_projection>(c.projection),canvas.scale,canvas.theta0,canvas.v0,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
+        else check(hdrer_panorama_blend_rows(views.data(),n,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
         for(size_t j=0;j<size_t(rows)*w;++j)covered+=mask.ptr<uint8_t>()[offset+j]!=0;
         tick(group_tick,&gp,first+rows,h);
     }
     require(covered>0);hdr.sync();mask.sync();
     std::ostringstream report;
+    if(rotational){
+        report<<std::setprecision(17)<<"HDRER_ROTATION "<<c.projection<<" "<<w<<" "<<h<<" "<<canvas.scale<<" "<<canvas.theta0<<" "<<canvas.v0<<" "<<loop<<" "<<double(covered)/area<<"\n";
+        for(const auto& cam:cameras){report<<cam.width<<" "<<cam.height<<" "<<cam.fx<<" "<<cam.fy<<" "<<cam.cx<<" "<<cam.cy<<" ";for(double v:cam.rotation)report<<v<<" ";report<<"\n";}
+    }else{
     report<<std::setprecision(17)<<geometry.width<<" "<<geometry.height<<" "<<geometry.anchor<<" "<<geometry.verified_edges<<" "<<geometry.max_loop_error_px<<" "<<double(covered)/area<<"\n";
     for(size_t i=0;i<n;++i){for(size_t j=0;j<9;++j)report<<matrices[i*9+j]<<" ";report<<"\n";}
+    }
     save(out/"geometry.txt",report.str());
     save(out/"size.txt",std::to_string(w)+" "+std::to_string(h)+" "+std::to_string(geometry.anchor));
     // Retain only the composed master buffers and geometry report.
-    views.clear();stores.clear();
+    views.clear();rotational_views.clear();stores.clear();
     for(size_t i=0;i<n;++i)fs::remove_all(angle_dir(out,i));
 }
 size_t write_bytes(void* f,const uint8_t* p,size_t n){return std::fwrite(p,1,n,static_cast<FILE*>(f));}
@@ -361,8 +382,9 @@ void preview(const fs::path& root,const fs::path& out,Size s,hdrer_project_progr
     fs::remove(out/"scratch.u16");
 }
 }
-extern "C" hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method){
+static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio){
     if(!root||!paths||!groups||!group_count||group_count>16||count<2||count>64||(method!=0&&method!=1))return HDRER_INVALID_ARGUMENT;
+    if(projection!=-1&&(group_count<2||(projection!=0&&projection!=1)||!std::isfinite(focal_ratio)||focal_ratio<.15||focal_ratio>10))return HDRER_INVALID_ARGUMENT;
     size_t sum=0;
     for(size_t i=0;i<group_count;++i){if(groups[i]<2||groups[i]>16)return HDRER_INVALID_ARGUMENT;sum+=groups[i];}
     if(sum!=count)return HDRER_INVALID_ARGUMENT;
@@ -384,14 +406,22 @@ extern "C" hdrer_status hdrer_project_create_grouped(const char* root,const char
                 auto begin=times.begin()+start,end=begin+groups[i];
                 require(*std::min_element(begin,end)<*std::max_element(begin,end));start+=groups[i];
             }
-            std::ofstream out(r/"project.txt");out<<(group_count==1?"HDRER1 ":"HDRER2 ")<<count<<" "<<method<<" "<<std::setprecision(9);
+            std::ofstream out(r/"project.txt");out<<(projection>=0?"HDRER4 ":group_count==1?"HDRER1 ":"HDRER2 ")<<count<<" "<<method<<" "<<std::setprecision(9);
             for(auto t:times)out<<t<<" ";
             if(group_count>1){out<<group_count<<" ";for(size_t i=0;i<group_count;++i)out<<groups[i]<<" ";}
+            if(projection>=0)out<<projection<<" "<<std::setprecision(17)<<focal_ratio;
             out.close();require(bool(out));
             return HDRER_OK;
         }catch(...){fs::remove_all(r);throw;}
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_INVALID_ARGUMENT;}
+}
+extern "C" hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method){
+    return create_grouped(root,paths,count,groups,group_count,method,-1,0);
+}
+extern "C" hdrer_status hdrer_project_create_rotational(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio){
+    if(projection!=0&&projection!=1)return HDRER_INVALID_ARGUMENT;
+    return create_grouped(root,paths,count,groups,group_count,method,projection,focal_ratio);
 }
 extern "C" hdrer_status hdrer_project_create(const char* root,const char* const* paths,size_t count,int method){
     if(count>16)return HDRER_INVALID_ARGUMENT;

@@ -17,6 +17,12 @@ hdrer_status hdrer_project_create(const char* root,const char* const* paths,size
  * Existing single-angle projects remain compatible. */
 hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method);
+/* Experimental partial rotational panorama. projection: 0 spherical,
+ * 1 cylindrical. focal_ratio is calibrated focal pixels / encoded image
+ * width (same lens and framing across all views), not EXIF millimeters.
+ * No automatic fallback to planar. Existing project stages and HDR output. */
+hdrer_status hdrer_project_create_rotational(const char* root,const char* const* paths,size_t count,
+    const uint32_t* group_sizes,size_t group_count,int method,int projection,double focal_ratio);
 /* Experimental SDR stack: 2..16 equal-exposure compatible JPEG/PNG inputs.
  * mode: 0 average, 1 majority, 2 clean plate. Uses inverse sRGB.
  * Output master/stack.png is 16-bit SDR, never panorama.hdr. */
