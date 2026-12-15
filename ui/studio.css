@@ -253,3 +253,20 @@ pre{font:14px/1.6 "Fira Code",monospace}
 @media(pointer:coarse){:root{--control:48px}button,select,input[type=number]{min-height:48px}}
 
 .storage-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:-8px 0 20px}.storage-actions .hint{margin:0}#storage-dialog{width:min(520px,calc(100% - 32px));max-height:85vh;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}#storage-dialog::backdrop{background:rgba(15,23,42,.55)}.cleanup-option{border-top:1px solid var(--line);padding:12px 0}.cleanup-option p{font-size:13px;color:var(--muted)}#cleanup-restart{color:var(--error);border-color:var(--error)}#cleanup-close{margin-top:8px}
+
+#diagnostic-dialog{width:min(1100px,calc(100% - 24px));max-height:90dvh;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
+#diagnostic-dialog::backdrop{background:rgba(15,23,42,.65)}
+.diagnostic-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.diagnostic-heading h2{margin:0}
+.diagnostic-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 16px;margin:12px 0}
+.diagnostic-controls label{margin:0}
+.diagnostic-controls select,.diagnostic-controls input{grid-row:2;width:100%}
+.diagnostic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.diagnostic-grid>div{min-width:0}
+.diagnostic-grid select{width:100%;margin-bottom:8px}
+.diagnostic-pane{height:min(42dvh,420px);overflow:auto;background:#111827;border:1px solid var(--line);overscroll-behavior:contain;touch-action:pan-x pan-y}
+.diagnostic-pane img{display:block;max-width:none;max-height:none;image-rendering:auto}
+#diagnostic-plot{display:block;width:100%;height:auto;max-width:720px}
+#diagnostic-message{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+#diagnostic-actions{margin:20px 0}
+@media(max-width:600px){#diagnostic-dialog{padding:12px}.diagnostic-heading h2{font-size:20px}.diagnostic-grid{gap:8px}.diagnostic-grid select{font-size:13px}.diagnostic-pane{height:32dvh}.diagnostic-grid .hint{font-size:11px}}
