@@ -20,6 +20,7 @@ import urllib.parse
 import workflows
 import resources
 import performance
+import focal_calibration
 
 BASE=Path(__file__).resolve().parent
 EXT={".jpg",".jpeg",".png",".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
@@ -76,7 +77,8 @@ def validate_settings(data):
     return {"mode":mode,"workflow":workflow,"stack_purpose":purpose,"projection":projection,"quality":quality,"mp":mp,
             "crop":data.get("crop",True) is not False,
             "partial":data.get("partial") is True,
-            "fit_output":data.get("fit_output") is True,"performance":profile}
+            "fit_output":data.get("fit_output") is True,"performance":profile,
+            "focal":focal_calibration.validate(data.get("focal"))}
 
 
 def prompt_browser(url):
@@ -157,6 +159,12 @@ def serve(root,port):
         env["HDRER_TASK"]=task
         env["HDRER_WORKFLOW"]=s.get("resolved_workflow") or s["settings"]["workflow"]
         env["HDRER_MODE"]=s["settings"]["mode"]
+        env.pop("HDRER_FOCAL_RATIO",None)
+        env.pop("HDRER_FOCAL_SOURCE",None)
+        focal=s["settings"]["focal"]
+        if task=="render" and focal["source"]!="auto" and s["settings"]["projection"]!="planar":
+            env["HDRER_FOCAL_RATIO"]=str(focal["ratio"])
+            env["HDRER_FOCAL_SOURCE"]=focal["source"]
         # Keep numerical libraries from multiplying the OpenCV/worker pool.
         for name in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS","NUMEXPR_NUM_THREADS"):
             env[name]="1"
@@ -330,6 +338,9 @@ def serve(root,port):
                             except ProcessLookupError:pass
                         return self.send(200,{"status":"cancelling"})
                     if p.name in jobs:raise ValueError("Project is busy")
+                    if action=="calibrate-focal":
+                        result=focal_calibration.fit(data.get("object_mm"),data.get("samples"))
+                        return self.send(200,result)
                     if action=="analyze":
                         if busy():raise ValueError("Another task is running")
                         settings=validate_settings(data);s["settings"]=settings
