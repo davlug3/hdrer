@@ -87,35 +87,23 @@ def compose(files,features,transforms,max_mp):
 
 
 def tone_map(hdr,mask,store=None):
-    """Global luminance compression, sRGB encoding; no per-angle tone mapping."""
-    if not np.any(mask):
-        raise ValueError("No valid output coverage")
-    coeff=np.array([.0722,.7152,.2126],np.float32)
-    stride=max(1,int(np.sqrt(mask.size/250000)))
-    sample_mask=mask[::stride,::stride]
-    sample=(hdr[::stride,::stride]@coeff)[sample_mask]
-    if not sample.size:
-        sample=np.array([1.],np.float32)
-    key=max(float(np.median(sample)),1e-8)
+    """Shared natural display mapping; no changes to the HDR master."""
+    import display_tone
+    if not mask.any():raise ValueError("No valid output coverage")
+    key=display_tone.exposure_key(hdr,mask)
     result=store.array(hdr.shape,np.uint16) if store else np.empty(hdr.shape,np.uint16)
     rows=frame_store.strip_rows(hdr.shape[1],100,store.budget if store else None,256)
     for y in range(0,hdr.shape[0],rows):
         progress.update('Tone map preview',y,hdr.shape[0],'Image rows')
         sl=slice(y,min(y+rows,hdr.shape[0]))
-        block=hdr[sl]
-        luminance=block@coeff
-        l=luminance/key
-        compressed=l/(1+l)
-        linear=block*(compressed/np.maximum(luminance,1e-8))[...,None]
-        linear=np.clip(linear,0,1)
-        srgb=np.where(linear<=.0031308,12.92*linear,1.055*linear**(1/2.4)-.055)
-        result[sl]=np.round(np.clip(srgb,0,1)*65535).astype(np.uint16)
+        result[sl]=display_tone.encode(hdr[sl],key)
+        result[sl][~mask[sl]]=0
     return result
 
 
 def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False,
         seam_mode="feather",local_refine=False,tile_size=512,blend_mode="feather",bands=4,
-        lens_profile=None,checkpoint_dir=None,review_path=None,workflow=None):
+        lens_profile=None,checkpoint_dir=None,review_path=None,workflow=None,crop=False):
     if blend_mode not in ("feather","multiband") or not 1<=bands<=5 or tile_size<128 or tile_size%(2**bands):
         raise ValueError("Invalid blending or tile settings")
     paths=[Path(output),Path(report_path)]+([Path(preview)] if preview else [])
@@ -228,6 +216,8 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     merged,mask,quality=radiance.merge(aligned,times,crf,ref,store=store)
                     entry['resources']=store.report()
                     entry.update(quality)
+                    if quality["no_unclipped_rgb_fraction"]>.01:
+                        report["warnings"].append(f"Angle {angle+1}: {quality['no_unclipped_rgb_fraction']:.1%} of pixels have no fully usable RGB exposure; colors there are uncertain.")
                     reference=ims[ref]
                     del ims,aligned
                     distinct=None;item=None
@@ -288,6 +278,17 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
             report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
             if report["coverage_fraction"]<.20:
                 raise ValueError(f"Panorama geometry rejected: only {report['coverage_fraction']:.1%} of the canvas contains valid image data. Try another projection.")
+            report["quality_diagnostics"]={"motion_fallback_fraction_by_angle":[g.get("motion_fraction") for g in report["render_groups"]],
+                "unclipped_rgb_missing_fraction_by_angle":[g.get("no_unclipped_rgb_fraction") for g in report["render_groups"]],
+                "coverage_before_crop":report["coverage_fraction"],"residual_local_warp":bool(local_refine)}
+            if crop:
+                import stitch_auto
+                x0,y0,x1,y1=stitch_auto.crop_bounds(mask,True)
+                report["crop"]=[x0,y0,x1,y1]
+                report["crop_retained_fraction"]=(x1-x0)*(y1-y0)/mask.size
+                hdr,mask=hdr[y0:y1,x0:x1],mask[y0:y1,x0:x1]
+                report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
+                report["coverage_fraction"]=float(mask.mean())
             progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
             hdrer.output(output,hdr,True)
             progress.phase('Generate preview and report',.98,.99)
@@ -318,7 +319,8 @@ def main():
     p.add_argument("--level",action="store_true",help="Optional horizontal wave correction in rotational mode")
     p.add_argument("--threads",type=int,default=None,help="Override automatic processing thread selection")
     p.add_argument("--seam",choices=["feather","graphcut"],default="feather")
-    p.add_argument("--local-refine",action="store_true")
+    p.add_argument("--local-refine",action="store_true",help="Opt-in residual mesh/flow correction; may distort moving details")
+    p.add_argument("--crop",action="store_true",help="Crop to fully covered rectangle without resampling")
     p.add_argument("--tile",type=int,choices=[128,256,512,1024],default=512)
     p.add_argument("--blend",choices=["feather","multiband"],default="feather")
     p.add_argument("--bands",type=int,choices=range(1,6),default=4)
@@ -331,7 +333,7 @@ def main():
         p.error("Positive finite pixel budget and thread count required")
     performance.configure(cv,a.threads)
     try:
-        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir,a.review,a.workflow)
+        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir,a.review,a.workflow,a.crop)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
         print(f"hdrer auto: {exc}",file=sys.stderr)
