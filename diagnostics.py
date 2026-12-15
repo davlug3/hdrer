@@ -1,6 +1,7 @@
 """Opt-in stage inspection. Never modify reconstruction data."""
 import json
 import os
+import shutil
 from pathlib import Path
 
 import cv2 as cv
@@ -11,7 +12,7 @@ import radiance
 
 LIMIT=128*1024**2
 PATCH=512
-REGIONS=("top-left","top-center","top-right","center","bottom-left","bottom-center","bottom-right")
+REGIONS=("top-left","top-center","top-right","middle-left","center","middle-right","bottom-left","bottom-center","bottom-right")
 
 
 def regions(shape):
@@ -38,7 +39,7 @@ class Capture:
         self.entries={}
         self.curves=None
         self.warnings=[]
-        self.used=0
+        self.used=sum(p.stat().st_size for p in self.root.glob("*.png") if p.is_file() and not p.is_symlink())
         self.publish()
 
     def publish(self):
@@ -53,11 +54,13 @@ class Capture:
 
     def put(self,stage,label,region,img,shape,bounds,space,detail=""):
         name=f"{stage}-{region}.png"
-        if self.used>=LIMIT:return
         ok,buf=cv.imencode(".png",img,[cv.IMWRITE_PNG_COMPRESSION,3])
         if not ok:raise ValueError("Diagnostic PNG encoding failed")
         dst=self.root/name
         previous=dst.stat().st_size if dst.exists() else 0
+        if shutil.disk_usage(self.root).free < buf.nbytes+64*1024**2:
+            self.warn("Low free storage; remaining diagnostic crops were omitted.")
+            return
         if self.used+buf.nbytes-previous>LIMIT:
             self.warn("Diagnostic storage limit reached; some crops were omitted.")
             return
