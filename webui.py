@@ -484,7 +484,9 @@ def _serve(root,port,lease_fd):
                         is_sdr=chosen in ("photo_stitch","stack_merge")
                         s["master"]="stitched.png" if is_sdr else "panorama.hdr"
                         if data.get("manual") is True:
-                            save_json(out/"manual-config.json",{"settings":settings,"workflow":chosen})
+                            save_json(out/"manual-config.json",{"settings":settings,"workflow":chosen,
+                                "review":{"hashes":[r["sha256"] for r in report["metadata"]],
+                                          "groups":groups if groups is not None else report["groups"]}})
                             start(p,s,"render",[BASE/"manual_hdr.py",p,out,"register"])
                             jobs[p.name]["manual_stage"]="register"
                             return self.send(200,describe(p))
@@ -512,6 +514,8 @@ def _serve(root,port,lease_fd):
                         if settings["partial"]:cmd+=["--allow-partial"]
                         start(p,s,"render",cmd)
                     elif action=="export":
+                        if s.get("attempt") and (p/"renders"/s["attempt"]/"manual-config.json").is_file() and not (p/"renders"/s["attempt"]/"manual/preview/done.json").is_file():
+                            raise ValueError("Finish the manual preview stage before exporting")
                         if not s.get("attempt"):raise ValueError("Render first")
                         out=p/"renders"/s["attempt"]
                         ext=data.get("format")
