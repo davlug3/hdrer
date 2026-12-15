@@ -38,6 +38,24 @@ class FocalCalibrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):focal.fit(150,self.samples()[:2])
         with self.assertRaises(ValueError):focal.fit(150,self.samples(),"relative")
 
+    def test_motion_warnings_and_roundtrip(self):
+        rows=self.samples()
+        for row in rows:row["capture_source"]="browser-camera"
+        rows[0]["motion"]={"orientation_drift_deg":5.,"rotation_rate_deg_s":12.,"linear_accel_m_s2":None}
+        result=focal.fit(150,rows)
+        self.assertAlmostEqual(result["ratio"],.7)
+        self.assertEqual(len(result["motion_warnings"]),2)
+        self.assertEqual(result["samples"][0]["motion"]["orientation_drift_deg"],5.)
+        self.assertEqual(focal.validate(result),result)
+        rows[0]["capture_source"]="imported"
+        with self.assertRaises(ValueError):focal.fit(150,rows)
+
+    def test_reject_mixed_capture_sources(self):
+        rows=self.samples()
+        rows[0]["capture_source"]="imported"
+        rows[1]["capture_source"]="browser-camera"
+        with self.assertRaisesRegex(ValueError,"Do not mix"):focal.fit(150,rows)
+
     def test_manual_equivalent_units(self):
         for data in (
             {"source":"equivalent-mm","value":.7*focal.DIAGONAL_35},
