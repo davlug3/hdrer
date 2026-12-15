@@ -98,23 +98,26 @@ class Capture:
             self.put(stage,label,region,out,image.shape,(y,x,h,w),space,detail)
         self.publish()
 
-    def compare_response(self,aligned,times,crf,ref,merged,mask):
+    def compare_response(self,aligned,times,crf,ref,merged,mask,method="calibrated"):
         alt=srgb_curve(crf)
         self.curves={"calibrated":crf[:,0,:].tolist(),"srgb":alt[:,0,:].tolist(),
                      "channels":["B","G","R"],"normalization":"sRGB matched to geometric mean of calibrated code 128"}
         key=display_tone.exposure_key(merged,mask)
-        self.capture("merged","Merged HDR · calibrated response",merged,mask=mask,key=key,
-                     detail="Same display exposure as sRGB comparison")
+        actual_id,actual_label,other_id,other_label,other_curve=(
+            ("srgb","Merged HDR · sRGB assumption","merged","Merged HDR · calibrated response",crf)
+            if method=="srgb" else ("merged","Merged HDR · calibrated response","srgb","Merged HDR · sRGB assumption",alt))
+        self.capture(actual_id,actual_label,merged,mask=mask,key=key,
+                     detail="Selected reconstruction · same display exposure as alternative")
         for region,(y,x,h,w) in regions(merged.shape):
             # Match the full merge's three-pixel dilation halo in both axes.
             t,l=max(0,y-3),max(0,x-3)
             b,r=min(merged.shape[0],y+h+3),min(merged.shape[1],x+w+3)
             sub=[(i,im[t:b,l:r],valid[t:b,l:r],info) for i,im,valid,info in aligned]
-            result,valid,_,_,_=radiance._merge_strip(sub,times,alt,ref)
+            result,valid,_,_,_=radiance._merge_strip(sub,times,other_curve,ref)
             core=(slice(y-t,y-t+h),slice(x-l,x-l+w))
             out=display_tone.encode(result[core],key)
             out[~valid[core]]=0
-            self.put("srgb","Merged HDR · sRGB assumption",region,out,merged.shape,(y,x,h,w),
+            self.put(other_id,other_label,region,out,merged.shape,(y,x,h,w),
                      "angle","Diagnostic alternative only; not used for the master")
         self.publish()
 
