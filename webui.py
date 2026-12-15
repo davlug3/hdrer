@@ -370,7 +370,20 @@ def serve(root,port):
                         settings=validate_settings(data)
                         if settings["mode"]!=s["settings"]["mode"]:raise ValueError("Analyze again to change input mode")
                         report=read_json(p/"analysis.json")
-                        chosen=workflows.choose(settings["workflow"],settings["mode"],report,s.get("review"))
+                        # Validate the reviewed grouping and requested workflow together.
+                        # Never infer a workflow from stale state while accepting new groups.
+                        payload=None
+                        groups=s.get("review")
+                        if settings["mode"]=="jpeg" and "groups" in data:
+                            import review
+                            payload={"hashes":data.get("hashes"),"groups":data["groups"]}
+                            review.apply(report,payload)
+                            groups=report["groups"]
+                            payload["groups"]=groups
+                        chosen=workflows.choose(settings["workflow"],settings["mode"],report,groups)
+                        if payload is not None:
+                            save_json(p/"review.json",payload)
+                            s["review"]=groups
                         s["settings"]=settings
                         s["resolved_workflow"]=chosen
                         projection=settings["projection"]
