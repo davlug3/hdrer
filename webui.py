@@ -2,6 +2,7 @@
 """Private localhost HDRer studio. One processing task at a time."""
 import argparse
 import errno
+import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie, CookieError
 import json
@@ -21,6 +22,7 @@ import workflows
 import resources
 import performance
 import focal_calibration
+import project_cleanup
 
 BASE=Path(__file__).resolve().parent
 EXT={".jpg",".jpeg",".png",".dng",".cr2",".cr3",".nef",".arw",".raf",".orf",".rw2",".pef"}
@@ -54,7 +56,7 @@ def project_path(root,pid):
     if not re.fullmatch(r"[0-9a-f]{16}",pid):
         raise ValueError("Invalid project")
     path=root/pid
-    if not path.is_dir() or not (path/"state.json").is_file():
+    if path.is_symlink() or not path.is_dir() or not (path/"state.json").is_file():
         raise ValueError("Unknown project")
     return path
 
@@ -102,6 +104,15 @@ def prompt_browser(url):
 
 def serve(root,port):
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True)
+    with (root/".studio.lock").open("a+b") as lease:
+        try:
+            fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("This workspace is already in use by another Studio server or worker. Stop it first, or use --workspace with a different directory.") from exc
+        _serve(root,port,lease.fileno())
+
+
+def _serve(root,port,lease_fd):
     session_token=secrets.token_urlsafe(32)
     cookie_name=f"hdrer_session_{port}"
     origin=f"http://127.0.0.1:{port}"
@@ -174,7 +185,7 @@ def serve(root,port):
             env["HDRER_FIT_OUTPUT"]="1"
         with (path/"task.log").open("wb") as log:
             proc=subprocess.Popen([sys.executable,*map(str,cmd)],stdout=log,
-                                  stderr=subprocess.STDOUT,start_new_session=True,env=env)
+                                  stderr=subprocess.STDOUT,start_new_session=True,env=env,pass_fds=(lease_fd,))
         s["task_started_at"]=time.time()
         s.pop("task_finished_at",None)
         s.pop("exit_code",None)
@@ -338,6 +349,24 @@ def serve(root,port):
                             except ProcessLookupError:pass
                         return self.send(200,{"status":"cancelling"})
                     if p.name in jobs:raise ValueError("Project is busy")
+                    if action=="cleanup":
+                        if busy():raise ValueError("Stop active processing before cleaning project storage")
+                        if data.get("confirmed") is not True:
+                            raise ValueError("Confirm storage cleanup first")
+                        mode=data.get("mode")
+                        if mode not in ("cache","restart"):
+                            raise ValueError("Invalid cleanup mode")
+                        # Persist reset state before removing generated data. A
+                        # failed deletion can be retried without losing originals.
+                        if mode=="restart":
+                            settings=validate_settings({"mode":s["settings"]["mode"],
+                                "focal":s["settings"]["focal"],"performance":s["settings"]["performance"]})
+                            s={"name":s["name"],"names":s.get("names",{}),"status":"import",
+                               "settings":settings,"attempt":None}
+                            save_json(p/"state.json",s)
+                        released=project_cleanup.clean(p,s,mode)
+                        resource_monitor.storage.pop(p,None)
+                        return self.send(200,{**describe(p),"cleanup":{"mode":mode,"released_bytes":released}})
                     if action=="save-focal":
                         focal=focal_calibration.validate(data.get("focal"))
                         s["settings"]["focal"]=focal
@@ -469,4 +498,7 @@ if __name__=="__main__":
     p.add_argument("--port",type=int,default=8765,help="Starting localhost port; increment if occupied")
     a=p.parse_args()
     if not 1024<=a.port<=65535:p.error("Port must be 1024–65535")
-    serve(a.workspace,a.port)
+    try:
+        serve(a.workspace,a.port)
+    except ValueError as exc:
+        p.exit(1,f"HDRer: {exc}\n")
