@@ -5,6 +5,7 @@
 #include "hdrer/rotation_solve.h"
 #include "hdrer/stack.h"
 #include "seam_policy.h"
+#include "multiband.h"
 #include <opencv2/stitching/detail/seam_finders.hpp>
 #include <sstream>
 #include <opencv2/core.hpp>
@@ -287,7 +288,9 @@ hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
     int projection,uint32_t w,uint32_t h,hdrer_project_progress cb,void* ctx){
     hdrer::SeamMap seam;
     size_t n=projection>=0?rv.size():views.size();
+    const bool periodic=projection>=0&&std::abs(w/canvas.scale-2*std::acos(-1.))<1e-8;
     seam.scale=std::min(1.,384./std::max(w,h));
+    if(periodic)seam.scale=std::max(1.,std::floor(w*seam.scale))/w;
     seam.width=std::max(1u,uint32_t(std::floor(w*seam.scale)));
     seam.height=std::max(1u,uint32_t(std::floor(h*seam.scale)));
     const uint32_t pw=seam.width,ph=seam.height;
@@ -315,14 +318,51 @@ hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
         originals.push_back(mask.clone());
         images.push_back(image.getUMat(cv::ACCESS_READ));masks.push_back(mask.getUMat(cv::ACCESS_RW));
     }
+    // Duplicate a narrow longitude halo for graph-cut context at the wrap.
+    int wrap=periodic?std::min(32,int(pw)/4):0;
+    if(wrap)for(size_t i=0;i<n;++i){cv::Mat a,b;cv::copyMakeBorder(images[i].getMat(cv::ACCESS_READ),a,0,0,wrap,wrap,cv::BORDER_WRAP);cv::copyMakeBorder(masks[i].getMat(cv::ACCESS_READ),b,0,0,wrap,wrap,cv::BORDER_WRAP);images[i]=a.getUMat(cv::ACCESS_READ);masks[i]=b.getUMat(cv::ACCESS_RW);}
     cv::detail::GraphCutSeamFinder finder(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
     finder.find(images,corners,masks);
     seam.labels.assign(size_t(pw)*ph,0);
-    for(size_t i=0;i<n;++i){auto mask=masks[i].getMat(cv::ACCESS_READ);for(uint32_t y=0;y<ph;++y)for(uint32_t x=0;x<pw;++x){size_t j=size_t(y)*pw+x;if(!seam.labels[j]&&mask.at<uint8_t>(y,x)&&originals[i].at<uint8_t>(y,x))seam.labels[j]=uint8_t(i+1);}}
+    for(size_t i=0;i<n;++i){auto mask=masks[i].getMat(cv::ACCESS_READ);for(uint32_t y=0;y<ph;++y)for(uint32_t x=0;x<pw;++x){size_t j=size_t(y)*pw+x;if(!seam.labels[j]&&mask.at<uint8_t>(y,x+wrap)&&originals[i].at<uint8_t>(y,x))seam.labels[j]=uint8_t(i+1);}}
     // Never require a proxy label to establish full-resolution coverage.
     // Any uncovered/ambiguous proxy cell falls back to the robust compositor.
     tick(cb,ctx,uint32_t((n+1)*ph),uint32_t((n+1)*ph));
     return seam;
+}
+// Reconstruct finite-support Laplacian bands in independent halo tiles.
+// Rendering coordinates remain at native output resolution.
+size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
+    const std::vector<hdrer_rotational_view>& rv,const hdrer_rotation_canvas& canvas,
+    int projection,uint32_t w,uint32_t h,uint32_t first,uint32_t rows,
+    const hdrer::SeamMap& seam,float* output,hdrer_project_progress cb,void* ctx){
+    if(seam.labels.empty())return 0;
+    size_t n=projection>=0?rv.size():views.size(),changed=0;
+    constexpr uint32_t halo=hdrer::MultibandTile::halo;
+    const bool periodic=projection>=0&&std::abs(w/canvas.scale-2*std::acos(-1.))<1e-8&&w>2*halo;
+    uint32_t top=first>halo?first-halo:0,bottom=std::min(h,first+rows+halo);
+    for(uint32_t left=0;left<w;left+=256){
+        uint32_t right=std::min(w,left+256);
+        int x0=periodic?int(left)-int(halo):int(left>halo?left-halo:0),x1=periodic?int(right)+int(halo):int(std::min(w,right+halo));
+        uint32_t tw=uint32_t(x1-x0),th=bottom-top;
+        hdrer::MultibandTile bands{cv::Size(int(tw),int(th))};
+        for(size_t i=0;i<n;++i){
+            cv::Mat color(int(th),int(tw),CV_32FC3),valid(int(th),int(tw),CV_8U),selection(int(th),int(tw),CV_8U);
+            if(projection>=0){
+                // Split narrow rings into chunks no wider than one revolution.
+                for(uint32_t start=0;start<tw;){uint32_t cols=std::min(w,tw-start);cv::Mat cpart(int(th),int(cols),CV_32FC3),mpart(int(th),int(cols),CV_8U);check(hdrer_rotation_blend_rows(&rv[i],1,static_cast<hdrer_projection>(projection),canvas.scale,canvas.theta0+(x0+int(start))/canvas.scale,canvas.v0+top/canvas.scale,cols,th,0,th,cpart.ptr<float>(),mpart.ptr<uint8_t>()));cpart.copyTo(color.colRange(start,start+cols));mpart.copyTo(valid.colRange(start,start+cols));start+=cols;}
+            }
+            else{
+                auto pv=views[i];for(int k=0;k<3;++k){pv.transform[k]-=x0*pv.transform[6+k];pv.transform[3+k]-=top*pv.transform[6+k];}
+                check(hdrer_panorama_blend_rows(&pv,1,tw,th,0,th,color.ptr<float>(),valid.ptr<uint8_t>()));
+            }
+            for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){int global=x0+int(x);if(periodic)global=(global%int(w)+int(w))%int(w);auto label=seam.at(uint32_t(global),y+top);selection.at<uint8_t>(y,x)=valid.at<uint8_t>(y,x)&&(!label||label==i+1);}
+            bands.add(color,valid,selection);
+        }
+        for(uint32_t y=0;y<rows;++y)for(uint32_t x=left;x<right;++x){if(bands.reconstruct(int(x)-x0,first+y-top,output+(size_t(y)*w+x)*3))++changed;}
+        tick(cb,ctx,first,h);
+    }
+    return changed;
 }
 void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hdrer_project_progress cb,void* ctx){
     size_t n=c.groups.size();
@@ -385,10 +425,12 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         save(out/"seam.txt",std::to_string(seam.width)+" "+std::to_string(seam.height)+" graph-cut-color-gradient\n");
         Map labels(out/"seam.u8",seam.labels.size());std::copy(seam.labels.begin(),seam.labels.end(),labels.ptr<uint8_t>());labels.sync();
     }
+    size_t multiband_pixels=0;
     for(uint32_t first=0;first<h;first+=32){
         uint32_t rows=std::min(32u,h-first);size_t offset=size_t(first)*w;
         if(rotational)check(hdrer::rotational_seamed_rows(rotational_views.data(),n,static_cast<hdrer_projection>(c.projection),canvas.scale,canvas.theta0,canvas.v0,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam));
         else check(hdrer::planar_seamed_rows(views.data(),n,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam));
+        multiband_pixels+=multiband_strip(views,rotational_views,canvas,c.projection,w,h,first,rows,seam,hdr.ptr<float>()+offset*3,[](void* context,uint32_t done,uint32_t total)->int{return group_tick(context,total+3*done,4*total);},&gp);
         for(size_t j=0;j<size_t(rows)*w;++j)covered+=mask.ptr<uint8_t>()[offset+j]!=0;
         tick(group_tick,&gp,h+3*(first+rows),4*h);
     }
@@ -401,6 +443,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     report<<std::setprecision(17)<<geometry.width<<" "<<geometry.height<<" "<<geometry.anchor<<" "<<geometry.verified_edges<<" "<<geometry.max_loop_error_px<<" "<<double(covered)/area<<"\n";
     for(size_t i=0;i<n;++i){for(size_t j=0;j<9;++j)report<<matrices[i*9+j]<<" ";report<<"\n";}
     }
+    save(out/"multiband.txt","undecimated-laplacian 4 bands 16 halo "+std::to_string(multiband_pixels)+" reconstructed pixels\n");
     save(out/"geometry.txt",report.str());
     save(out/"size.txt",std::to_string(w)+" "+std::to_string(h)+" "+std::to_string(geometry.anchor));
     // Retain only the composed master buffers and geometry report.

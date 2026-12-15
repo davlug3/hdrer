@@ -67,6 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (root/"master/panorama.hdr").stat().st_size>0
         sw,sh,_=(root/"merge/seam.txt").read_text().split(); labels=np.fromfile(root/"merge/seam.u8",np.uint8)
         assert len(labels)==int(sw)*int(sh) and labels.max()<=2 and labels.any()
+        assert int((root/"merge/multiband.txt").read_text().split()[-3])>0
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
         assert lib.hdrer_project_reset(r,2)==0
         assert lib.hdrer_project_run(r,2,cancel,None)!=0
