@@ -160,7 +160,48 @@ def project_test(lib):
         assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
         assert not (root/"master").exists()
+    grouped_project_test(lib,callback,progress,cancel)
     print("Native project: frozen inputs, stage order, cancellation, export and rerun verified")
+
+
+def grouped_project_test(lib,callback,progress,cancel):
+    lib.hdrer_project_create_grouped.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.POINTER(C.c_uint32),C.c_size_t,C.c_int]
+    rng=np.random.default_rng(719)
+    h,w=360,480
+    scene=rng.integers(30,115,(h,680,3),np.uint8)
+    scene=cv.GaussianBlur(scene,(3,3),.55)
+    with tempfile.TemporaryDirectory() as folder:
+        parent=Path(folder);paths=[]
+        # Unordered angles, each with two distinct exposures.
+        for offset in (200,0):
+            base=np.ascontiguousarray(scene[:,offset:offset+w])
+            for image,den in ((base,125),(base*2,62)):
+                ok,png=cv.imencode(".png",image);assert ok
+                tiff=exif("<",den);chunk=b"eXIf"+tiff
+                data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
+                p=parent/f"{len(paths)}.png";p.write_bytes(data);paths.append(str(p).encode())
+        root=parent/"panorama";r=str(root).encode()
+        array=(C.c_char_p*4)(*paths);groups=(C.c_uint32*2)(2,2);count=C.c_uint32()
+        bad=(C.c_uint32*2)(3,2)
+        assert lib.hdrer_project_create_grouped(r,array,4,bad,2,1)!=0 and not root.exists()
+        assert lib.hdrer_project_create_grouped(r,array,4,groups,2,1)==0
+        for stage in range(5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
+            assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==stage+1
+        import rgbe
+        hdr=rgbe.read(root/"master/panorama.hdr")
+        assert 670<=hdr.shape[1]<=690 and 355<=hdr.shape[0]<=370,hdr.shape
+        report=(root/"merge/geometry.txt").read_text().splitlines()
+        assert len(report)==3 and float(report[0].split()[-1])>.9
+        assert (root/"calibrate/response.f32").stat().st_size==768*4
+        assert not (root/"merge/angle-0").exists()
+        assert lib.hdrer_project_reset(r,2)==0
+        assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
+        assert lib.hdrer_project_run(r,2,cancel,None)!=0
+        assert not (root/"pending-merge").exists()
+        assert (root/"input/3").read_bytes()==Path(paths[3].decode()).read_bytes()
+        assert lib.hdrer_project_run(r,2,progress,None)==0
+        print("Grouped panorama: common response, full canvas, cancellation and rerun passed")
 
 
 if __name__=="__main__":run(sys.argv[1])
