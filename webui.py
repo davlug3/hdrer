@@ -154,6 +154,9 @@ def serve(root,port):
         env["HDRER_ANALYSIS_FILE"]=str(path/"analysis.json")
         env["PYTHONUNBUFFERED"]="1"
         env["HDRER_PERFORMANCE"]=s["settings"]["performance"]
+        env["HDRER_TASK"]=task
+        env["HDRER_WORKFLOW"]=s.get("resolved_workflow") or s["settings"]["workflow"]
+        env["HDRER_MODE"]=s["settings"]["mode"]
         # Keep numerical libraries from multiplying the OpenCV/worker pool.
         for name in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS","NUMEXPR_NUM_THREADS"):
             env[name]="1"
