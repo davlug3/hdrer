@@ -10,3 +10,11 @@
 - Run python -m unittest discover -s tests -v. Add synthetic and real-data regression coverage for every imaging change.
 - Measure peak memory and elapsed time on real Android hardware before claiming Termux compatibility or performance. Document known defects and limitations in README.
 - Keep processing offline and preserve user privacy. Avoid unnecessary packages, GUI runtimes and cloud services.
+
+## Portable native core
+
+- Preserve the existing Python/Termux application during native development; it is the reference implementation.
+- Native kernels use C++17 and a versioned C ABI with caller-owned buffers, explicit BGR order and validity masks. Keep platform APIs out of core.
+- No exceptions across the C boundary, no silent resolution changes, no automatic network access. Bound working memory by strips or tiles and keep full-resolution intermediate storage under application control.
+- Compare every port against the Python reference using numerical tolerances and exact mask/statistic checks. Cross-compilation is not device validation.
+- Personal deployment: Android signed APK, iOS ARM64 IPA with user-managed signing/SideStore; no mandatory store accounts or cloud rendering. Do not promise permanent iOS provisioning.
