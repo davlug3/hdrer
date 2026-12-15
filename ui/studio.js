@@ -306,6 +306,7 @@ function workflowUI(){
  $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="stack_merge"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
  $("croprow").hidden=false;
  $("diagnostic-options").hidden=raw||!["hdr_merge","hdr_stitch"].includes(resolved);
+ $("manual-start-row").hidden=raw||!["hdr_merge","hdr_stitch"].includes(resolved);
  const diag=$("diagnostic-angle"),old=diag.dataset.initial??diag.value;
  delete diag.dataset.initial;
  if(diag.options.length!==(groups?.length||0)+1){diag.replaceChildren(new Option("Off (normal rendering)","0"));for(let i=1;i<=(groups?.length||0);i++)diag.append(new Option("Angle "+i+" · "+groups[i-1].length+" photos",String(i)));}
@@ -567,9 +568,31 @@ function renderProgress(data,running){
  const log=$("log"),follow=log.scrollHeight-log.scrollTop-log.clientHeight<40;
  log.textContent=data.log||"Starting…";if(follow)log.scrollTop=log.scrollHeight;
 }
+const manualLabels={register:"Register exposure frames",calibrate:"Calibrate camera response",merge:"Merge HDR angles",geometry:"Solve panorama geometry",blend:"Blend and crop panorama",master:"Write HDR master",preview:"Generate PNG preview and report"};
+function renderManual(data){
+ const m=data.manual_pipeline,running=active.has(data.status);
+ $("manual-controls").hidden=!m;
+ if(!m)return;
+ $("manual-summary").textContent=m.completed.length+" of 7 stages saved · "+(m.running?"Running "+manualLabels[m.running]:m.next?"Ready: "+manualLabels[m.next]:"All stages completed");
+ const signature=JSON.stringify([data.id,data.attempt,m,running]);
+ const root=$("manual-stages");
+ if(root.dataset.signature===signature)return;
+ root.dataset.signature=signature;
+ root.replaceChildren(...Object.entries(manualLabels).map(([id,label],i)=>{
+   const done=m.completed.includes(id),ready=m.next===id&&!running;
+   const li=node("li",undefined,"manual-stage");
+   li.append(node("span",(i+1)+". "+label));
+   const b=node("button",done?"Saved":m.running===id?"Running…":ready?(["failed","cancelled","interrupted"].includes(data.status)?"Retry":"Run"):"Waiting","secondary");
+   b.disabled=!ready;
+   b.setAttribute("aria-label",(ready?"Run ":"")+label);
+   b.onclick=()=>action("manual-next",{stage:id});
+   li.append(b);return li;
+ }));
+}
 function renderInfo(data,initial=false){
  let prior=info?.status;info=data;
  $("diagnostic-actions").hidden=!data.diagnostics_available;
+ renderManual(data);
  $("storageactions").hidden=false;$("manage-storage").disabled=active.has(data.status)||uploading;
  // Keep the selected project's menu label in sync with the live status.
  const option=Array.from($("projects").options).find(o=>o.value===data.id);
@@ -582,9 +605,12 @@ function renderInfo(data,initial=false){
  workflowUI();
  if(active.has(data.status)){
    show("task");$("tasktitle").textContent={analyzing:"Analyzing photos",rendering:"Combining photos",exporting:"Creating export"}[data.status];
-   $("taskdesc").textContent="Keep Termux running. Completed JPEG angle merges can be reused.";
+   $("taskdesc").textContent=data.manual_pipeline?.running?"Only this stage is running. Overall progress refers to this stage.":"Keep Termux running. Completed JPEG angle merges can be reused.";
    renderProgress(data,true);
    $("cancel").hidden=false;$("cancel").disabled=!!data.progress?.cancel_requested;$("retry").hidden=true;return;
+ }
+ if(data.status==="staged"&&(initial||prior!==data.status)){
+   show("task");$("tasktitle").textContent="Stage completed";$("taskdesc").textContent="Inspect the saved output and select the next stage when ready.";renderProgress(data,false);$("cancel").hidden=true;$("retry").hidden=false;return;
  }
  if(["failed","cancelled","interrupted"].includes(data.status)&&(initial||prior!==data.status)){
    show("task");$("tasktitle").textContent=data.status==="failed"?"Processing failed":"Task "+data.status;$("taskdesc").textContent="Inspect the log, then return to the workflow. Existing originals are safe.";renderProgress(data,false);$("cancel").hidden=true;$("retry").hidden=false;return;
@@ -685,7 +711,9 @@ $("analyze").onclick=()=>action("analyze",settings());
 $("addgroup").onclick=()=>{groupCount++;renderGroups();};
 $("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent="Groups saved";};
 $("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
-$("render").onclick=async()=>{if(!validateFocalFields())return;if(!$("mp").checkValidity()||$("mp").value===""){$("mp").reportValidity();$("mp").focus();return;}const payload=settings();if(info.settings.mode==="jpeg"&&payload.workflow!=="photo_stitch"){payload.groups=currentGroups();payload.hashes=info.analysis.metadata.map(r=>r.sha256);}await action("render",payload);};
+async function launchRender(manual){if(!validateFocalFields())return;if(!$("mp").checkValidity()||$("mp").value===""){$("mp").reportValidity();$("mp").focus();return;}const payload=settings();payload.manual=manual;if(info.settings.mode==="jpeg"&&payload.workflow!=="photo_stitch"){payload.groups=currentGroups();payload.hashes=info.analysis.metadata.map(r=>r.sha256);}if(info.manual_pipeline?.next&&!confirm("Start a new render? The current manual attempt will no longer be the active attempt. Its files remain until storage cleanup."))return;await action("render",payload);}
+$("render").onclick=()=>launchRender(false);
+$("manual-start").onclick=()=>launchRender(true);
 $("workflow").onchange=workflowUI;
 $("projection").onchange=workflowUI;
 $("stackpurpose").onchange=workflowUI;
