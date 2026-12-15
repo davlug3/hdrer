@@ -66,6 +66,44 @@ bool geometry_ok(const cv::Mat& H,cv::Size a,cv::Size b){
     double overlap=cv::intersectConvexConvex(projected,box,intersection);
     return overlap/target>=.66&&overlap/area>=.62;
 }
+// Independent high-pass tile agreement for translation fallback.
+bool phase_verified(const cv::Mat& a,const cv::Mat& b,cv::Mat& H){
+    if(a.size()!=b.size()||std::min(a.rows,a.cols)<32)return false;
+    cv::Mat aa,bb,blur,window;
+    a.convertTo(aa,CV_32F);b.convertTo(bb,CV_32F);
+    cv::GaussianBlur(aa,blur,cv::Size(),2.);aa-=blur;
+    cv::GaussianBlur(bb,blur,cv::Size(),2.);bb-=blur;
+    cv::Scalar mean,dev1,dev2;cv::meanStdDev(aa,mean,dev1);cv::meanStdDev(bb,mean,dev2);
+    if(std::min(dev1[0],dev2[0])<1.5)return false;
+    cv::createHanningWindow(window,a.size(),CV_32F);
+    double response=0;
+    cv::Point2d shift=cv::phaseCorrelate(aa.clone(),bb.clone(),window,&response);
+    H=(cv::Mat_<double>(3,3)<<1,0,shift.x,0,1,shift.y,0,0,1);
+    if(response<.18||!geometry_ok(H,a.size(),b.size()))return false;
+    cv::Mat aligned,valid;
+    cv::warpPerspective(a,aligned,H,b.size());
+    cv::warpPerspective(cv::Mat(a.size(),CV_8U,cv::Scalar(255)),valid,H,b.size(),cv::INTER_NEAREST);
+    cv::erode(valid,valid,cv::Mat::ones(7,7,CV_8U),cv::Point(-1,-1),1,cv::BORDER_CONSTANT,cv::Scalar(0));
+    aligned.convertTo(aa,CV_32F);cv::GaussianBlur(aa,blur,cv::Size(),2.);aa-=blur;
+    std::vector<double> scores;
+    int good=0;
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c){
+        cv::Rect tile(c*b.cols/4,r*b.rows/4,(c+1)*b.cols/4-c*b.cols/4,(r+1)*b.rows/4-r*b.rows/4);
+        auto m=valid(tile),x=aa(tile),y=bb(tile);
+        double n=cv::countNonZero(m);
+        if(n<tile.area()*.5)continue;
+        cv::Scalar mx,my,sx,sy;cv::meanStdDev(x,mx,sx,m);cv::meanStdDev(y,my,sy,m);
+        if(std::min(sx[0],sy[0])<1.5)continue;
+        double dot=0;
+        for(int j=0;j<tile.height;++j)for(int i=0;i<tile.width;++i)
+            if(m.at<uint8_t>(j,i))dot+=(x.at<float>(j,i)-mx[0])*(y.at<float>(j,i)-my[0]);
+        double score=dot/(n*sx[0]*sy[0]);
+        scores.push_back(score);good+=score>.35;
+    }
+    if(scores.size()<6||good<std::max(5,int(std::ceil(scores.size()*.7))))return false;
+    std::sort(scores.begin(),scores.end());
+    return (scores[(scores.size()-1)/2]+scores[scores.size()/2])*.5>=.5;
+}
 }
 extern "C" hdrer_status hdrer_photo_decode(const uint8_t* bytes,size_t size,hdrer_photo** photo){
     if(!photo)return HDRER_INVALID_ARGUMENT;
@@ -94,16 +132,14 @@ extern "C" hdrer_status hdrer_register_pair(const uint8_t* source,uint32_t sw,ui
         auto sift=cv::SIFT::create(4000,3,.025);
         std::vector<cv::KeyPoint> ka,kb;cv::Mat da,db;
         sift->detectAndCompute(a,cv::noArray(),ka,da);sift->detectAndCompute(b,cv::noArray(),kb,db);
-        if(da.rows<2||db.rows<2)return HDRER_NUMERIC_ERROR;
-        rootsift(da);rootsift(db);
-        auto ab=ratio_matches(da,db),ba=ratio_matches(db,da);
+        std::vector<int> ab,ba;
+        if(da.rows>=2&&db.rows>=2){rootsift(da);rootsift(db);ab=ratio_matches(da,db);ba=ratio_matches(db,da);}
         std::vector<cv::Point2f> src,dst;
         for(size_t i=0;i<ab.size();++i)if(ab[i]>=0&&ba[ab[i]]==int(i)){
             src.push_back(ka[i].pt);dst.push_back(kb[ab[i]].pt);
         }
-        if(src.size()<16)return HDRER_NUMERIC_ERROR;
         cv::Mat best;hdrer_registration_info chosen{};double bestcost=std::numeric_limits<double>::infinity();
-        for(uint32_t model=1;model<=3;++model){
+        for(uint32_t model=1;src.size()>=16&&model<=3;++model){
             cv::Mat H,mask;
             if(model==1)H=cv::estimateAffinePartial2D(src,dst,mask,cv::RANSAC,2.);
             if(model==2)H=cv::estimateAffine2D(src,dst,mask,cv::RANSAC,2.);
@@ -130,7 +166,10 @@ extern "C" hdrer_status hdrer_register_pair(const uint8_t* source,uint32_t sw,ui
                 best=H;bestcost=cost;chosen={model,uint32_t(errors.size()),median,float(coverage)};
             }
         }
-        if(best.empty())return HDRER_NUMERIC_ERROR;
+        if(best.empty()){
+            if(!phase_verified(a,b,best))return HDRER_NUMERIC_ERROR;
+            chosen={4,0,0,0};
+        }
         cv::Mat H=sb.inv()*best*sa;H/=H.at<double>(2,2);
         if(!cv::checkRange(H))return HDRER_NUMERIC_ERROR;
         std::memcpy(transform,H.ptr<double>(),9*sizeof(double));if(info)*info=chosen;
