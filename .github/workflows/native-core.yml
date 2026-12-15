@@ -39,6 +39,7 @@ jobs:
       - run: cmake -S core -B build/photo -DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/photo --parallel
       - run: python core/tests/photo_parity.py build/photo/libhdrer_core.so
+      - run: python core/tests/panorama_parity.py build/photo/libhdrer_core.so
   android-arm64:
     runs-on: ubuntu-latest
     timeout-minutes: 15
