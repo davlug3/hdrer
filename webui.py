@@ -338,6 +338,11 @@ def serve(root,port):
                             except ProcessLookupError:pass
                         return self.send(200,{"status":"cancelling"})
                     if p.name in jobs:raise ValueError("Project is busy")
+                    if action=="save-focal":
+                        focal=focal_calibration.validate(data.get("focal"))
+                        s["settings"]["focal"]=focal
+                        save_json(p/"state.json",s)
+                        return self.send(200,{"focal":focal})
                     if action=="calibrate-focal":
                         result=focal_calibration.fit(data.get("object_mm"),data.get("samples"))
                         return self.send(200,result)
