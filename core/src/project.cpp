@@ -51,7 +51,25 @@ struct Map{
         writable=size!=0;fd=open(path.c_str(),writable?(O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW):(O_RDONLY|O_NOFOLLOW),0600);
         if(fd<0)throw Failure("Cannot open mapped file");
         try{
-            if(writable){require(ftruncate(fd,off_t(size))==0);length=size;}
+            if(writable){
+                require(fs::space(path.parent_path()).available>=size+32u*1024u*1024u);
+                bool allocated=false;
+#if !defined(__APPLE__)
+                int error=posix_fallocate(fd,0,off_t(size));
+                if(error==0)allocated=true;
+                else require(error==EOPNOTSUPP||error==ENOSYS||error==EINVAL);
+#endif
+                if(!allocated){
+                    std::vector<uint8_t> zero(1024*1024);
+                    for(size_t remaining=size;remaining;){
+                        size_t n=std::min(remaining,zero.size());
+                        ssize_t written=write(fd,zero.data(),n);
+                        if(written<0&&errno==EINTR)continue;
+                        require(written>0);remaining-=size_t(written);
+                    }
+                }
+                length=size;
+            }
             else{struct stat s{};require(fstat(fd,&s)==0&&S_ISREG(s.st_mode)&&s.st_size>0);length=size_t(s.st_size);}
             data=mmap(nullptr,length,writable?PROT_READ|PROT_WRITE:PROT_READ,MAP_SHARED,fd,0);
             require(data!=MAP_FAILED);
