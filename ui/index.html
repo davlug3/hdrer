@@ -60,6 +60,26 @@
 <div id="stackpurposerow" hidden><label for="stackpurpose">What do you want to achieve?</label><select id="stackpurpose"><option value="auto">Automatic · merge consistent observations</option><option value="noise_reduce">Noise reduction · preserve reference subjects</option><option value="remove_people">Remove moving people / objects</option><option value="clean_plate">Clean plate · stricter background consensus</option></select><p id="stackhint" class="hint"></p></div>
 <label for="quality">Quality</label><select id="quality"><option value="best">Best quality · detailed blending</option><option value="fast">Fast · lower resource use</option></select>
 <div id="projectionrow"><label for="projection">Image projection</label><select id="projection"><option value="auto">Automatic · suitable default for the workflow</option><option value="spherical">Spherical · wide views and multiple rows</option><option value="cylindrical">Cylindrical · wide horizontal views</option><option value="planar">Flat · generic mosaics and narrower views</option></select></div>
+<details id="focalpanel"><summary>Camera focal length</summary>
+<label for="focalsource">Focal length source</label><select id="focalsource"><option value="auto">Automatic · estimate from image overlap</option><option value="equivalent-mm">Manual · 35 mm equivalent</option><option value="physical-mm">Manual · physical lens focal length</option><option value="pixels">Manual · focal length in pixels</option><option value="measured-target">Calibrate using a known-size object</option></select>
+<p class="hint">Used for spherical and cylindrical stitching. A manual or measured value is locked during geometry solving. Keep the same lens, zoom, focus and crop as your panorama.</p>
+<div id="focalmanual" hidden><label for="focalvalue" id="focalvaluelabel">Focal length</label><input id="focalvalue" type="number" min="0.01" step="any">
+<div id="focalsensor" hidden><label for="sensordiagonal">Active sensor diagonal (mm)</label><input id="sensordiagonal" type="number" min="0.01" step="any"></div>
+<div id="focaldimensions" hidden><label for="focalwidth">Reference image width (pixels)</label><input id="focalwidth" type="number" min="1" step="1"><label for="focalheight">Reference image height (pixels)</label><input id="focalheight" type="number" min="1" step="1"></div></div>
+<div id="focalcalibration" hidden>
+<p>Place a ruler or flat target perpendicular to the camera, near the image center. Photograph the same measured segment at three or more different depths. Use fixed zoom and focus. Measure distance from the lens consistently.</p>
+<label for="targetsize">Known segment length (mm)</label><input id="targetsize" type="number" min="0.01" step="any">
+<label for="calphoto">Calibration photo (JPEG or PNG)</label><input id="calphoto" type="file" accept="image/jpeg,image/png">
+<canvas id="calcanvas" hidden aria-label="Tap the two endpoints of the measured target segment"></canvas>
+<p id="calstatus" class="hint">Choose a photo, then tap its two endpoints. Or enter pixel measurements below.</p>
+<label for="caldistance">Distance to target (mm)</label><input id="caldistance" type="number" min="0.01" step="any">
+<div class="cal-fields"><div><label for="calwidth">Image width (px)</label><input id="calwidth" type="number" min="1" step="1"></div><div><label for="calheight">Image height (px)</label><input id="calheight" type="number" min="1" step="1"></div></div>
+<label for="calspan">Measured segment (px)</label><input id="calspan" type="number" min="1" step="any">
+<div class="actions"><button id="caladd" type="button">Add measurement</button><button id="calclear" type="button">Clear endpoints</button></div>
+<ol id="calsamples" class="cal-samples"></ol>
+<button id="calestimate" type="button" class="secondary">Estimate focal length</button>
+<p id="calresult" class="hint" role="status">Add at least three measurements.</p>
+</div></details>
 </div><div class="inspector"><details open><summary>Output settings</summary><label id="croprow" class="check"><input type="checkbox" id="crop" checked>Crop stitched SDR photos to a fully covered rectangle</label><label for="mp">Output resolution limit (MP)</label><input type="number" id="mp" min="0" max="200" value="0"><p class="hint">0 = automatic (up to 200 MP). Memory and temporary storage are managed separately. No silent reduction of image resolution.</p><div id="fitoutputrow" hidden><label class="check"><input type="checkbox" id="fitoutput">Fit panorama within the output limit if necessary</label><p class="hint">Optional, planar JPEG HDR only. Reduces final panorama resolution, not the input HDR angle merges. Leave off to require native resolution.</p></div><label class="check"><input type="checkbox" id="partial">Allow partial results if some frames fail</label><p class="hint">Review the diagnostic report for rejected frames.</p></details>
 <p id="modehint" class="hint"></p><button id="render" class="primary">Combine photos</button></div></div>
 </section>
