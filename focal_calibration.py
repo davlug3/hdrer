@@ -1,0 +1,85 @@
+"""Pinhole focal-length estimation from frontoparallel measured targets.
+
+The result is focal pixels / image diagonal, invariant to uniform resizing.
+It does not estimate lens distortion or principal point.
+"""
+import math
+import statistics
+
+DIAGONAL_35=math.hypot(36,24)
+
+
+def positive(value,label,maximum=1e8):
+    if isinstance(value,bool):raise ValueError(f"Invalid {label}")
+    try:n=float(value)
+    except (ValueError,TypeError,OverflowError):raise ValueError(f"Invalid {label}") from None
+    if not math.isfinite(n) or not 0<n<=maximum:raise ValueError(f"Invalid {label}")
+    return n
+
+
+def check_ratio(ratio):
+    if not math.isfinite(ratio) or not .15<=ratio<=20:
+        raise ValueError("Focal length is outside the supported rectilinear camera range")
+    return ratio
+
+
+def fit(object_mm,samples):
+    size=positive(object_mm,"object dimension",1e5)
+    if not isinstance(samples,list) or not 3<=len(samples)<=20:
+        raise ValueError("Measure 3–20 photos at distinct distances")
+    rows=[]
+    for row in samples:
+        if not isinstance(row,dict):raise ValueError("Invalid calibration sample")
+        z=positive(row.get("distance_mm"),"distance")
+        w=positive(row.get("width"),"image width",100000)
+        h=positive(row.get("height"),"image height",100000)
+        span=positive(row.get("span_px"),"measured pixel span",100000)
+        diagonal=math.hypot(w,h)
+        if span<50 or span>diagonal*.85:raise ValueError("Target span must be at least 50 pixels and below 85% of image diagonal")
+        rows.append({"distance_mm":z,"width":w,"height":h,"span_px":span})
+    rows.sort(key=lambda s:s["distance_mm"])
+    zs=[s["distance_mm"] for s in rows]
+    if len(set(zs))<3 or zs[-1]-zs[0]<.3*zs[0]:
+        raise ValueError("Use at least three distinct depths spanning at least 30% of the nearest distance")
+    aspects=[max(s["width"],s["height"])/min(s["width"],s["height"]) for s in rows]
+    if max(aspects)/min(aspects)>1.01:raise ValueError("Use the same camera aspect ratio and crop for every photo")
+    # z = (f_px / diagonal) * size * (diagonal / span_px) + offset
+    xs=[math.hypot(s["width"],s["height"])/s["span_px"] for s in rows]
+    xm,zm=statistics.mean(xs),statistics.mean(zs)
+    variance=sum((x-xm)**2 for x in xs)
+    if variance<=1e-12:raise ValueError("Target size did not change enough")
+    slope=sum((x-xm)*(z-zm) for x,z in zip(xs,zs))/variance
+    ratio=check_ratio(slope/size)
+    offset=zm-slope*xm
+    if abs(offset)>max(50.,zs[0]*.10):
+        raise ValueError("Estimated distance-origin offset is too large; verify distances and fixed zoom/focus")
+    errors=[abs(z-(slope*x+offset)) for x,z in zip(xs,zs)]
+    rms=math.sqrt(statistics.mean(e*e for e in errors))
+    relative=max(e/max(1.,z-offset) for z,e in zip(zs,errors))
+    if rms>.03*(zs[-1]-zs[0]) or relative>.05:
+        raise ValueError("Measurements disagree; remeasure the target endpoints and distances")
+    return {"source":"measured-target","ratio":ratio,"equivalent_mm":ratio*DIAGONAL_35,
+            "offset_mm":offset,"rms_mm":rms,"max_relative_error":relative,
+            "object_mm":size,"samples":rows}
+
+
+def validate(data):
+    if data is None:return {"source":"auto"}
+    if not isinstance(data,dict):raise ValueError("Invalid focal length settings")
+    source=data.get("source","auto")
+    if source=="auto":return {"source":"auto"}
+    if source=="measured-target":return fit(data.get("object_mm"),data.get("samples"))
+    value=positive(data.get("value"),"focal length")
+    if source=="equivalent-mm":ratio=value/DIAGONAL_35
+    elif source=="physical-mm":
+        diagonal=positive(data.get("sensor_diagonal_mm"),"active sensor diagonal",100)
+        ratio=value/diagonal
+    elif source=="pixels":
+        w=positive(data.get("width"),"reference image width",100000)
+        h=positive(data.get("height"),"reference image height",100000)
+        ratio=value/math.hypot(w,h)
+    else:raise ValueError("Invalid focal length source")
+    result={"source":source,"value":value,"ratio":check_ratio(ratio),"equivalent_mm":ratio*DIAGONAL_35}
+    if source=="physical-mm":result["sensor_diagonal_mm"]=diagonal
+    if source=="pixels":result.update(width=w,height=h)
+    return result
