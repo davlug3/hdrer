@@ -218,6 +218,13 @@ void preview(const fs::path& root,const fs::path& out,Size s,hdrer_project_progr
         }
         cv::Mat im(int(s.h),int(s.w),CV_16UC3,mapped.data);
         require(cv::imwrite((out/"preview.png").string(),im));
+        // A bounded display derivative for phones, never a substitute for
+        // the full-resolution 16-bit export or scene-linear master.
+        double scale=std::min(1.,1280./std::max(s.w,s.h));
+        cv::Mat thumbnail,small;
+        cv::resize(im,small,cv::Size(std::max(1,int(s.w*scale)),std::max(1,int(s.h*scale))),0,0,cv::INTER_AREA);
+        small.convertTo(thumbnail,CV_8UC3,1./257.);
+        require(cv::imwrite((out/"thumbnail.png").string(),thumbnail));
     }
     fs::remove(out/"scratch.u16");
 }
