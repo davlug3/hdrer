@@ -36,6 +36,7 @@ def photo_mode(paths):
     return next(iter(kinds)) if kinds in ({"jpeg"},{"raw"}) else "mixed"
 MAX_FILE=256*1024**2
 MAX_FILES=250
+MANUAL_STAGES=("register","calibrate","merge","geometry","blend","master","preview")
 
 
 def worker_environment():
@@ -142,6 +143,8 @@ def _serve(root,port,lease_fd):
                 task=job["task"]
                 s["status"]="cancelled" if job.get("cancelled") else "failed" if code else {
                     "analyze":"review","render":"result","export":"result"}[task]
+                if code==0 and task=="render" and job.get("manual_stage"):
+                    s["status"]="result" if job["manual_stage"]=="preview" else "staged"
                 if code==0 and task=="analyze":
                     s["review"]=None
                 if code==0 and task=="export" and job.get("preview_file"):
@@ -234,7 +237,7 @@ def _serve(root,port,lease_fd):
             telemetry["elapsed_seconds"]=max(0,round((time.time() if task_active else s.get("task_finished_at",time.time()))-s["task_started_at"],1))
         if telemetry.get("updated_at") is not None:
             telemetry["update_age_seconds"]=max(0,round(time.time()-telemetry["updated_at"],1))
-        if not task_active and s.get("exit_code")==0 and s["status"] in ("review","result"):
+        if not task_active and s.get("exit_code")==0 and s["status"] in ("review","result","staged"):
             telemetry["overall"]=100
         telemetry["cancel_requested"]=bool(jobs.get(path.name,{}).get("cancelled"))
         try:
@@ -245,10 +248,15 @@ def _serve(root,port,lease_fd):
             visual=None
         worker=jobs.get(path.name)
         usage=resource_monitor.sample(path,worker["proc"].pid if worker else None)
+        manual=None
+        if out and (out/"manual-config.json").is_file():
+            complete=[step for step in MANUAL_STAGES if (out/"manual"/step/"done.json").is_file()]
+            manual={"completed":complete,"next":next((step for step in MANUAL_STAGES if step not in complete),None),
+                    "running":jobs.get(path.name,{}).get("manual_stage")}
         inputs=list((path/"input").iterdir())
         return {**s,"id":path.name,"count":len(inputs),"import_mode":photo_mode(inputs),
                 "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage,"live_preview":visual,
-                "diagnostics_available":bool(out and not task_active and (out/"diagnostics/manifest.json").is_file())}
+                "manual_pipeline":manual,"diagnostics_available":bool(out and not task_active and (out/"diagnostics/manifest.json").is_file())}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -426,6 +434,18 @@ def _serve(root,port,lease_fd):
                         payload={"hashes":[r["sha256"] for r in report["metadata"]],"groups":data.get("groups")}
                         review.apply(report,payload)
                         save_json(p/"review.json",payload);s["review"]=payload["groups"];save_json(p/"state.json",s)
+                    elif action=="manual-next":
+                        if busy():raise ValueError("Another task is running")
+                        attempt=s.get("attempt")
+                        if not attempt or not re.fullmatch(r"[0-9a-f]{16}",attempt):raise ValueError("Start manual processing first")
+                        out=p/"renders"/attempt
+                        config=read_json(out/"manual-config.json")
+                        if config["settings"]!=s["settings"]:raise ValueError("Settings changed; start a new manual render")
+                        step=data.get("stage")
+                        expected=next((x for x in MANUAL_STAGES if not (out/"manual"/x/"done.json").is_file()),None)
+                        if step not in MANUAL_STAGES or step!=expected:raise ValueError(f"Run {expected or 'no further stages'} next")
+                        start(p,s,"render",[BASE/"manual_hdr.py",p,out,step])
+                        jobs[p.name]["manual_stage"]=step
                     elif action=="render":
                         if busy():raise ValueError("Another task is running")
                         if not (p/"analysis.json").exists():raise ValueError("Analyze photos first")
@@ -443,6 +463,8 @@ def _serve(root,port,lease_fd):
                             groups=report["groups"]
                             payload["groups"]=groups
                         chosen=workflows.choose(settings["workflow"],settings["mode"],report,groups)
+                        if data.get("manual") is True and (settings["mode"]!="jpeg" or chosen not in ("hdr_merge","hdr_stitch")):
+                            raise ValueError("Manual stages currently support JPEG/PNG HDR only")
                         if payload is not None:
                             save_json(p/"review.json",payload)
                             s["review"]=groups
@@ -461,6 +483,11 @@ def _serve(root,port,lease_fd):
                         s["preview_file"]=None
                         is_sdr=chosen in ("photo_stitch","stack_merge")
                         s["master"]="stitched.png" if is_sdr else "panorama.hdr"
+                        if data.get("manual") is True:
+                            save_json(out/"manual-config.json",{"settings":settings,"workflow":chosen})
+                            start(p,s,"render",[BASE/"manual_hdr.py",p,out,"register"])
+                            jobs[p.name]["manual_stage"]="register"
+                            return self.send(200,describe(p))
                         common=[p/"input","-o",out/s["master"],"--max-mp",settings["mp"] or 200]
                         if is_sdr:
                             cmd=[BASE/("stack_auto.py" if chosen=="stack_merge" else "stitch_auto.py"),*common,
