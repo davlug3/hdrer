@@ -17,5 +17,5 @@ struct SeamMap {
     }
 };
 hdrer_status planar_seamed_rows(const hdrer_panorama_view*,size_t,uint32_t,uint32_t,uint32_t,uint32_t,float*,uint8_t*,const SeamMap*);
-hdrer_status rotational_seamed_rows(const hdrer_rotational_view*,size_t,hdrer_projection,double,double,double,uint32_t,uint32_t,uint32_t,uint32_t,float*,uint8_t*,const SeamMap*);
+hdrer_status rotational_seamed_rows(const hdrer_rotational_view*,size_t,hdrer_projection,double,double,double,uint32_t,uint32_t,uint32_t,uint32_t,float*,uint8_t*,const SeamMap*,const hdrer_lens_distortion* distortion=nullptr);
 }

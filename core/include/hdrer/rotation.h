@@ -25,6 +25,15 @@ hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* views,size_t
     hdrer_projection projection,double scale,double theta0,double v0,
     uint32_t width,uint32_t height,uint32_t first,uint32_t rows,
     float* output,uint8_t* coverage);
+/* Brown-Conrady coefficients in normalized camera coordinates. */
+typedef struct hdrer_lens_distortion { double k1,k2,p1,p2,k3; } hdrer_lens_distortion;
+/* Same strip contract, with per-view forward lens distortion applied
+ * to inverse-projected ideal rays. Caller provides calibrated bounds. */
+hdrer_status hdrer_rotation_blend_distorted_rows(const hdrer_rotational_view* views,
+    const hdrer_lens_distortion* distortion,size_t count,
+    hdrer_projection projection,double scale,double theta0,double v0,
+    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,
+    float* output,uint8_t* coverage);
 #ifdef __cplusplus
 }
 #endif

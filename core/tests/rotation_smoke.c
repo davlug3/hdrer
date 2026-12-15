@@ -25,6 +25,14 @@ int main(void){
     hdrer_rotational_view pair[2]={view,view};pair[1].bgr=other;
     CHECK(hdrer_rotation_blend_rows(pair,2,HDRER_SPHERICAL,10,1.5707963267948966-.05,-.05,1,1,0,1,out,valid)==HDRER_OK);
     CHECK(valid[0]==1&&fabsf(out[0]-4)<1e-5f);
+    hdrer_rotational_view lens=view;
+    lens.rotation[0]=1;lens.rotation[2]=0;lens.rotation[6]=0;lens.rotation[8]=1;
+    hdrer_lens_distortion d={.5,0,0,0,0};
+    // At normalized x=.25, the radial scale is 1.03125.
+    CHECK(hdrer_rotation_blend_distorted_rows(&lens,&d,1,HDRER_CYLINDRICAL,10,atan(.25)-.05,-.05,1,1,0,1,out,valid)==HDRER_OK);
+    CHECK(valid[0]==1&&fabsf(out[0]-4.515625f)<1e-5f);
+    d.k1=NAN;
+    CHECK(hdrer_rotation_blend_distorted_rows(&lens,&d,1,HDRER_CYLINDRICAL,10,0,0,1,1,0,1,out,valid)==HDRER_INVALID_ARGUMENT);
     view.rotation[0]=2;
     CHECK(hdrer_rotation_blend_rows(&view,1,HDRER_SPHERICAL,10,-.05,-.05,1,1,0,1,out,valid)==HDRER_INVALID_ARGUMENT);
     return 0;

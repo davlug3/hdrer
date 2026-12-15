@@ -20,7 +20,7 @@ bool rotation_ok(const double* r){
 }
 hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,size_t count,
     hdrer_projection projection,double scale,double theta0,double v0,
-    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam){
+    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam,const hdrer_lens_distortion* distortion){
     if(!views||!output||!coverage||count<1||count>16||!dims(width,height)||
        !rows||rows>128||first>=height||rows>height-first||
        (projection!=HDRER_SPHERICAL&&projection!=HDRER_CYLINDRICAL)||
@@ -31,6 +31,7 @@ hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,si
         return HDRER_INVALID_ARGUMENT;
     for(size_t i=0;i<count;++i){
         const auto& a=views[i];
+        if(distortion){const auto& d=distortion[i];for(double v:{d.k1,d.k2,d.p1,d.p2,d.k3})if(!std::isfinite(v))return HDRER_INVALID_ARGUMENT;}
         if(!a.bgr||!a.mask||!dims(a.width,a.height)||!stride(a.bgr_stride,size_t(a.width)*3,a.height)||
             !stride(a.mask_stride,a.width,a.height)||!std::isfinite(a.fx)||!std::isfinite(a.fy)||
             a.fx<=0||a.fy<=0||!std::isfinite(a.cx)||!std::isfinite(a.cy)||!rotation_ok(a.rotation))
@@ -48,7 +49,16 @@ hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,si
                 const auto& a=views[i];double camera[3]={};
                 for(int j=0;j<3;++j)for(int k=0;k<3;++k)camera[j]+=a.rotation[k*3+j]*world[k];
                 if(camera[2]<=1e-10)continue;
-                double sx=a.fx*camera[0]/camera[2]+a.cx,sy=a.fy*camera[1]/camera[2]+a.cy;
+                double nx=camera[0]/camera[2],ny=camera[1]/camera[2];
+                if(distortion){
+                    const auto& d=distortion[i];double r2=nx*nx+ny*ny;
+                    double radial=1+r2*(d.k1+r2*(d.k2+r2*d.k3));
+                    if(!std::isfinite(radial)||radial<=0)continue;
+                    double dx=nx*radial+2*d.p1*nx*ny+d.p2*(r2+2*nx*nx);
+                    double dy=ny*radial+d.p1*(r2+2*ny*ny)+2*d.p2*nx*ny;
+                    nx=dx;ny=dy;
+                }
+                double sx=a.fx*nx+a.cx,sy=a.fy*ny+a.cy;
                 if(!std::isfinite(sx)||!std::isfinite(sy)||sx<0||sy<0||sx>a.width-1.||sy>a.height-1.)continue;
                 uint32_t x0=uint32_t(std::floor(sx)),y0=uint32_t(std::floor(sy));
                 double dx=sx-x0,dy=sy-y0,local[3]={},valid=0;
@@ -74,3 +84,8 @@ hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,si
 }
 
 extern "C" hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* v,size_t n,hdrer_projection p,double scale,double theta0,double v0,uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* out,uint8_t* mask){return hdrer::rotational_seamed_rows(v,n,p,scale,theta0,v0,w,h,first,rows,out,mask,nullptr);}
+
+extern "C" hdrer_status hdrer_rotation_blend_distorted_rows(const hdrer_rotational_view* v,const hdrer_lens_distortion* d,size_t n,hdrer_projection p,double scale,double theta0,double v0,uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* out,uint8_t* mask){
+    if(!d)return HDRER_INVALID_ARGUMENT;
+    return hdrer::rotational_seamed_rows(v,n,p,scale,theta0,v0,w,h,first,rows,out,mask,nullptr,d);
+}
