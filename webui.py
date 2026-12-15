@@ -36,7 +36,8 @@ def photo_mode(paths):
     return next(iter(kinds)) if kinds in ({"jpeg"},{"raw"}) else "mixed"
 MAX_FILE=256*1024**2
 MAX_FILES=250
-MANUAL_STAGES=("register","calibrate","merge","geometry","blend","master","preview")
+import manual_state
+MANUAL_STAGES=manual_state.STAGES
 
 
 def worker_environment():
@@ -250,9 +251,10 @@ def _serve(root,port,lease_fd):
         usage=resource_monitor.sample(path,worker["proc"].pid if worker else None)
         manual=None
         if out and (out/"manual-config.json").is_file():
-            complete=[step for step in MANUAL_STAGES if (out/"manual"/step/"done.json").is_file()]
+            complete=manual_state.completed(out)
+            config=read_json(out/"manual-config.json")
             manual={"completed":complete,"next":next((step for step in MANUAL_STAGES if step not in complete),None),
-                    "running":jobs.get(path.name,{}).get("manual_stage")}
+                    "running":jobs.get(path.name,{}).get("manual_stage"),"response_method":config.get("response_method","calibrated")}
         inputs=list((path/"input").iterdir())
         return {**s,"id":path.name,"count":len(inputs),"import_mode":photo_mode(inputs),
                 "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage,"live_preview":visual,
@@ -434,16 +436,35 @@ def _serve(root,port,lease_fd):
                         payload={"hashes":[r["sha256"] for r in report["metadata"]],"groups":data.get("groups")}
                         review.apply(report,payload)
                         save_json(p/"review.json",payload);s["review"]=payload["groups"];save_json(p/"state.json",s)
-                    elif action=="manual-next":
+                    elif action in ("manual-next","manual-rerun"):
                         if busy():raise ValueError("Another task is running")
                         attempt=s.get("attempt")
                         if not attempt or not re.fullmatch(r"[0-9a-f]{16}",attempt):raise ValueError("Start manual processing first")
+                        if data.get("attempt")!=attempt:raise ValueError("The selected attempt changed; refresh the page")
                         out=p/"renders"/attempt
                         config=read_json(out/"manual-config.json")
                         if config["settings"]!=s["settings"]:raise ValueError("Settings changed; start a new manual render")
                         step=data.get("stage")
-                        expected=next((x for x in MANUAL_STAGES if not (out/"manual"/x/"done.json").is_file()),None)
-                        if step not in MANUAL_STAGES or step!=expected:raise ValueError(f"Run {expected or 'no further stages'} next")
+                        complete=manual_state.completed(out)
+                        expected=next((x for x in MANUAL_STAGES if x not in complete),None)
+                        if step not in MANUAL_STAGES:raise ValueError("Unknown manual stage")
+                        rerun=action=="manual-rerun"
+                        if rerun:
+                            if step not in complete:raise ValueError("Only a completed stage can be rerun")
+                            if data.get("confirmed") is not True:raise ValueError("Confirm downstream invalidation first")
+                        elif step!=expected:raise ValueError(f"Run {expected or 'no further stages'} next")
+                        if step=="merge":
+                            method=data.get("response_method",config.get("response_method","calibrated"))
+                            if method not in manual_state.RESPONSES:raise ValueError("Invalid camera response method")
+                            config["response_method"]=method
+                        if rerun:
+                            s["status"]="staged"
+                            s["preview_file"]=None
+                            save_json(p/"state.json",s)
+                        # Remove incomplete output from failed attempts, too.
+                        manual_state.invalidate(out,step)
+                        save_json(out/"manual-config.json",config)
+                        resource_monitor.storage.pop(p,None)
                         start(p,s,"render",[BASE/"manual_hdr.py",p,out,step])
                         jobs[p.name]["manual_stage"]=step
                     elif action=="render":
