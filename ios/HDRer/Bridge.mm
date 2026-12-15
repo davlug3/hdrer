@@ -1,5 +1,6 @@
 #import "Bridge.h"
 #include "hdrer/project.h"
+#include "hdrer/analyze.h"
 #include <string>
 #include <vector>
 static int callback(void* context,uint32_t done,uint32_t total){
@@ -41,6 +42,20 @@ static int callback(void* context,uint32_t done,uint32_t total){
         for(auto& path:strings)pointers.push_back(path.c_str());
         return hdrer_project_create_stack(root.fileSystemRepresentation,pointers.data(),pointers.size(),int(mode));
     } catch (...) { return HDRER_NUMERIC_ERROR; }
+}
++ (NSArray<NSNumber *> *)analyzePaths:(NSArray<NSString *> *)paths progress:(HDRerProgress)progress {
+    try {
+        if(paths.count<2||paths.count>24)return nil;
+        std::vector<std::string> strings;std::vector<const char*> pointers;
+        for(NSString* path:paths)strings.emplace_back(path.fileSystemRepresentation);
+        for(auto& path:strings)pointers.push_back(path.c_str());
+        std::vector<uint32_t> ids(paths.count),dups(paths.count);hdrer_analysis report{};
+        if(hdrer_analyze_paths(pointers.data(),pointers.size(),ids.data(),dups.data(),&report,callback,(__bridge void*)progress)!=HDRER_OK)return nil;
+        NSMutableArray<NSNumber*>* result=[NSMutableArray arrayWithObjects:@(int(report.suggestion)),@(report.duplicate_count),nil];
+        for(auto id:ids)[result addObject:@(id)];
+        for(auto d:dups)[result addObject:@(d==UINT32_MAX?-1:int(d))];
+        return result;
+    }catch(...){return nil;}
 }
 + (NSInteger)completed:(NSString *)root {
     uint32_t n=0;

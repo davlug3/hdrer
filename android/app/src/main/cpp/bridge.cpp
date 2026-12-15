@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include "hdrer/project.h"
+#include "hdrer/analyze.h"
 namespace {
 std::string str(JNIEnv* env,jstring s){
     if(!s)return {};
@@ -73,4 +74,27 @@ extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_createStack(JNI
         for(auto& s:paths)ptrs.push_back(s.c_str());
         return hdrer_project_create_stack(str(env,root).c_str(),ptrs.data(),ptrs.size(),mode);
     }catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" JNIEXPORT jintArray JNICALL Java_com_hdrer_personal_Native_analyze(JNIEnv* env,jobject self,jobjectArray files){
+    if(!files)return nullptr;
+    jsize n=env->GetArrayLength(files);if(n<2||n>24)return nullptr;
+    try{
+        std::vector<std::string> paths;std::vector<const char*> ptrs;
+        for(jsize i=0;i<n;++i){auto s=static_cast<jstring>(env->GetObjectArrayElement(files,i));
+            paths.push_back(str(env,s));env->DeleteLocalRef(s);
+            if(env->ExceptionCheck()||paths.back().empty())return nullptr;}
+        for(auto& s:paths)ptrs.push_back(s.c_str());
+        auto cls=env->GetObjectClass(self);auto method=env->GetMethodID(cls,"onProgress","(II)Z");
+        if(!method)return nullptr;
+        Progress ctx{env,self,method};
+        std::vector<uint32_t> ids(n),dups(n);hdrer_analysis report{};
+        if(hdrer_analyze_paths(ptrs.data(),ptrs.size(),ids.data(),dups.data(),&report,progress,&ctx)!=HDRER_OK)return nullptr;
+        std::vector<jint> result={jint(report.suggestion),jint(report.duplicate_count)};
+        for(auto id:ids)result.push_back(jint(id));
+        for(auto d:dups)result.push_back(d==UINT32_MAX?-1:jint(d));
+        auto out=env->NewIntArray(jsize(result.size()));
+        if(out)env->SetIntArrayRegion(out,0,jsize(result.size()),result.data());
+        return out;
+    }catch(...){return nullptr;}
 }

@@ -37,3 +37,5 @@ Keep the app open during processing. Foreground services, iOS continued processi
 ## Experimental SDR photo stacking
 
 Choose Average / noise reduction, Majority consensus, or Clean plate before importing one group of 2–16 equal-exposure, same-size JPEG/PNG photos with compatible EXIF. Run the five saved stages and export the 16-bit SDR PNG master. Existing HDR projects retain their HDR export. Consensus is not semantic object detection; persistent occlusions can remain. Fixed tolerance and simple averaging are experimental and not yet equivalent to Python. Native UI/device validation is pending.
+
+Automatic import now suggests groups for up to 24 unordered photos. Exact byte duplicates are excluded from the draft; originals remain. Review and move photos between groups before creating a project. Singletons must be moved or removed. Android shows sampled thumbnails; iOS currently lists photo indices. Multi-angle geometry still requires review. Device validation pending.

@@ -27,6 +27,7 @@ object Native {
     init { System.loadLibrary("hdrer_jni") }
     external fun create(root: String, paths: Array<String>, method: Int): Int
     external fun createGrouped(root: String, paths: Array<String>, sizes: IntArray, method: Int): Int
+    external fun analyze(paths: Array<String>): IntArray?
     external fun createStack(root: String, paths: Array<String>, mode: Int): Int
     external fun completed(root: String): Int
     external fun run(root: String, stage: Int): Int
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private data class SavedProject(val root: File, val stages: Int, val bytes: Long)
     private var savedProjects by mutableStateOf<List<SavedProject>>(emptyList())
     private var freeBytes by mutableLongStateOf(0L)
+    private var autoReview by mutableStateOf(false)
     private var draftGroups by mutableStateOf<List<List<File>>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,8 +117,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun importPhotos(uris: List<Uri>) {
-        if (uris.size !in 2..16) { status = "Select 2–16 photos."; return }
+    private fun importPhotos(uris: List<Uri>, automatic: Boolean = false) {
+        if (automatic && draftGroups.isNotEmpty()) return
+        if (uris.size !in 2..(if (automatic) 24 else 16)) { status = if (automatic) "Select 2–24 photos." else "Select 2–16 photos."; return }
         if (draftMode >= 0 && draftGroups.isNotEmpty()) { status = "A stack uses one group of repeated photos."; return }
         if (draftGroups.size >= 16 || draftGroups.sumOf { it.size } + uris.size > 64) {
             status = "Maximum 16 angles and 64 photos per project."; return
@@ -146,6 +149,25 @@ class MainActivity : ComponentActivity() {
                     file
                 }
                 if (cancelled.get()) error("Import cancelled.")
+                if (automatic) {
+                    Native.callback = { done, total ->
+                        runOnUiThread { status = "Analyzing photos…"; fraction = if (total > 0) done.toFloat()/total else 0f }
+                        cancelled.get()
+                    }
+                    val result = Native.analyze(paths.map { it.absolutePath }.toTypedArray())
+                        ?: error(if (cancelled.get()) "Analysis cancelled." else "Analysis failed. Try manual import.")
+                    check(result.size == 2 + paths.size * 2)
+                    val groups = paths.indices.filter { result[2 + paths.size + it] < 0 }
+                        .groupBy { result[2 + it] }.toSortedMap().values.map { indices -> indices.map { paths[it] } }
+                    check(groups.isNotEmpty())
+                    retain = true
+                    runOnUiThread {
+                        draftGroups = groups; autoReview = true
+                        draftMode = if (result[0] == 3) 0 else -1
+                        status = "Review ${groups.size} suggested group(s). ${result[1]} exact duplicate(s) excluded from the draft. Originals retained."
+                    }
+                    return@job
+                }
                 retain = true
                 runOnUiThread {
                     draftGroups = previous + listOf(paths)
@@ -160,14 +182,27 @@ class MainActivity : ComponentActivity() {
         val group = draftGroups[index]
         draftGroups = draftGroups.filterIndexed { i, _ -> i != index }
         job("Removing draft copies…") {
-            group.firstOrNull()?.parentFile?.deleteRecursively()
+            val retainedParents = draftGroups.flatten().mapNotNull { it.parentFile }.toSet()
+            group.mapNotNull { it.parentFile }.distinct().filterNot { it in retainedParents }.forEach { it.deleteRecursively() }
             runOnUiThread { status = "Draft angle removed. Original photos are unchanged." }
         }
+    }
+
+    private fun movePhoto(group: Int, index: Int, destination: Int) {
+        if (busy || !autoReview || group !in draftGroups.indices || destination == group) return
+        val groups = draftGroups.map { it.toMutableList() }.toMutableList()
+        if (index !in groups[group].indices || destination !in 0..groups.size) return
+        if (destination == groups.size) groups.add(mutableListOf())
+        if (groups[destination].size >= 16) { status = "Maximum 16 photos per group."; return }
+        groups[destination].add(groups[group].removeAt(index))
+        draftGroups = groups.filter { it.isNotEmpty() }
+        status = "Group assignment updated. Review all photos before creating."
     }
 
     private fun createProject() {
         if (busy || draftGroups.isEmpty()) return
         val groups = draftGroups
+        if (groups.size > 16 || groups.any { it.size !in 2..16 }) { status = "Each group must have 2–16 photos; maximum 16 groups."; return }
         val method = if (srgb) 1 else 0
         val mode = draftMode
         if (mode >= 0 && groups.size != 1) { status = "Select one group for a stack."; return }
@@ -178,9 +213,9 @@ class MainActivity : ComponentActivity() {
                 else Native.createGrouped(root.absolutePath, paths, groups.map { it.size }.toIntArray(), method)
             check(code == 0) { if (mode >= 0) "Stack rejected ($code). Use equal-exposure, same-size photos with compatible EXIF." else "Project rejected ($code). Check compatible EXIF metadata, orientation and distinct exposures in every angle." }
             getPreferences(MODE_PRIVATE).edit().putString("current", root.name).apply()
-            groups.forEach { it.firstOrNull()?.parentFile?.deleteRecursively() }
+            groups.flatten().mapNotNull { it.parentFile }.distinct().forEach { it.deleteRecursively() }
             runOnUiThread {
-                project = root; activeStack = mode >= 0; completed = 0; draftGroups = emptyList()
+                project = root; activeStack = mode >= 0; completed = 0; draftGroups = emptyList(); autoReview = false
                 status = if (mode >= 0) "SDR stack saved. Run registration first." else "Project saved with ${groups.size} angle(s). Run registration first."
             }
         }
@@ -217,8 +252,9 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Studio() {
+        var autoImport by remember { mutableStateOf(false) }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isNotEmpty()) importPhotos(uris)
+            if (uris.isNotEmpty()) importPhotos(uris, autoImport)
         }
         val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
             val file = exportFile
@@ -239,7 +275,7 @@ class MainActivity : ComponentActivity() {
                 Text("New project type", style = MaterialTheme.typography.titleMedium)
                 for (mode in -1..2) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = draftMode == mode, onClick = { draftMode = mode }, enabled = !busy && draftGroups.isEmpty())
+                        RadioButton(selected = draftMode == mode, onClick = { draftMode = mode }, enabled = !busy && (draftGroups.isEmpty() || autoReview))
                         Text(if (mode < 0) "HDR / planar panorama" else stackModes[mode])
                     }
                 }
@@ -251,13 +287,28 @@ class MainActivity : ComponentActivity() {
                 }
                 Text("Select all brackets for one viewing angle at a time. Use overlapping angles for a panorama.")
                 } else Text("Select 2–16 repeated JPEG/PNG photos with the same exposure, camera and dimensions. Output is SDR. Consensus needs repeated background observations; persistent objects may remain.")
+                OutlinedButton(onClick = { autoImport = true; picker.launch(arrayOf("image/jpeg", "image/png")) }, enabled = !busy && draftGroups.isEmpty()) { Text("Analyze unordered photos") }
                 for ((index, group) in draftGroups.withIndex()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (draftMode >= 0) "Stack · ${group.size} photos" else "Angle ${index + 1} · ${group.size} photos", modifier = Modifier.weight(1f))
                         TextButton(onClick = { removeDraftGroup(index) }, enabled = !busy) { Text("Remove") }
                     }
+                    if (autoReview) for ((photoIndex, photo) in group.withIndex()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val thumb = remember(photo) { val opts = BitmapFactory.Options().apply { inSampleSize = 16 }; BitmapFactory.decodeFile(photo.absolutePath, opts)?.asImageBitmap() }
+                            thumb?.let { Image(it, "Photo ${photo.name}", Modifier.size(64.dp), contentScale = ContentScale.Fit) }
+                            Column(Modifier.weight(1f)) {
+                                Text("Photo ${photo.name}")
+                                var expanded by remember { mutableStateOf(false) }
+                                TextButton(onClick = { expanded = true }, enabled = !busy) { Text("Move to group") }
+                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    for (target in 0..draftGroups.size) if (target != index) DropdownMenuItem(text = { Text(if (target == draftGroups.size) "New group" else "Group ${target + 1}") }, onClick = { expanded = false; movePhoto(index, photoIndex, target) })
+                                }
+                            }
+                        }
+                    }
                 }
-                OutlinedButton(onClick = { picker.launch(arrayOf("image/jpeg", "image/png")) },
+                OutlinedButton(onClick = { autoImport = false; picker.launch(arrayOf("image/jpeg", "image/png")) },
                     enabled = !busy && (draftMode < 0 || draftGroups.isEmpty()) && draftGroups.size < 16 && draftGroups.sumOf { it.size } < 64) {
                     Text(if (draftMode >= 0) "Select stack photos" else "Add angle")
                 }

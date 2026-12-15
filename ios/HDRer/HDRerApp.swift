@@ -33,6 +33,7 @@ final class Studio: ObservableObject {
     @Published var status = "Add an angle containing 2–16 compatible exposure-bracketed JPEG or PNG photos."
     @Published var fraction = 0.0
     @Published var srgb = false
+    @Published var autoReview = false
     @Published var draftGroups: [[URL]] = []
     let cancelled = CancelFlag()
     struct SavedProject: Identifiable {
@@ -115,9 +116,10 @@ final class Studio: ObservableObject {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    func importPhotos(_ urls: [URL]) {
+    func importPhotos(_ urls: [URL], automatic: Bool = false) {
         guard !busy else { return }
-        guard (2...16).contains(urls.count) else { status = "Select 2–16 photos."; return }
+        guard !automatic || draftGroups.isEmpty else { return }
+        guard (2...(automatic ? 24 : 16)).contains(urls.count) else { status = automatic ? "Select 2–24 photos." : "Select 2–16 photos."; return }
         guard draftMode < 0 || draftGroups.isEmpty else { status = "A stack uses one group of repeated photos."; return }
         guard draftGroups.count < 16, draftGroups.flatMap({ $0 }).count + urls.count <= 64 else {
             status = "Maximum 16 angles and 64 photos per project."; return
@@ -142,6 +144,21 @@ final class Studio: ObservableObject {
                     copies.append(dest)
                 }
                 if self.cancelled.get() { throw CocoaError(.userCancelled) }
+                if automatic {
+                    guard let result = HDRerBridge.analyze(paths: copies.map(\.path), progress: { done, total in
+                        DispatchQueue.main.async { self.status = "Analyzing photos…"; self.fraction = total > 0 ? Double(done)/Double(total) : 0 }
+                        return self.cancelled.get()
+                    }), result.count == 2 + copies.count * 2 else { throw CocoaError(.fileReadCorruptFile) }
+                    let n = copies.count
+                    let groups = Dictionary(grouping: copies.indices.filter { result[2+n+$0].intValue < 0 }, by: { result[2+$0].intValue })
+                    let reviewed = groups.keys.sorted().map { key in groups[key]!.map { copies[$0] } }
+                    DispatchQueue.main.async {
+                        self.busy = false; self.draftGroups = reviewed; self.autoReview = true
+                        self.draftMode = result[0].intValue == 3 ? 0 : -1
+                        self.status = "Review \(reviewed.count) suggested group(s). \(result[1]) exact duplicate(s) excluded from draft. Originals retained."
+                    }
+                    return
+                }
                 let group = copies
                 DispatchQueue.main.async {
                     self.busy = false
@@ -158,17 +175,31 @@ final class Studio: ObservableObject {
     func removeDraftGroup(_ index: Int) {
         guard !busy, draftGroups.indices.contains(index) else { return }
         let group = draftGroups.remove(at: index)
+        let retained = Set(draftGroups.flatMap { $0 }.map { $0.deletingLastPathComponent() })
         busy = true; status = "Removing draft copies…"
         DispatchQueue.global(qos: .utility).async {
-            if let directory = group.first?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: directory) }
+            for directory in Set(group.map { $0.deletingLastPathComponent() }).subtracting(retained) { try? FileManager.default.removeItem(at: directory) }
             DispatchQueue.main.async { self.busy = false; self.status = "Draft angle removed. Original photos are unchanged." }
         }
+    }
+
+    func movePhoto(group: Int, index: Int, destination: Int) {
+        guard !busy, autoReview, draftGroups.indices.contains(group), draftGroups[group].indices.contains(index),
+              destination >= 0, destination <= draftGroups.count, destination != group else { return }
+        var groups = draftGroups
+        if destination == groups.count { groups.append([]) }
+        guard groups[destination].count < 16 else { status = "Maximum 16 photos per group."; return }
+        let photo = groups[group].remove(at: index)
+        groups[destination].append(photo)
+        draftGroups = groups.filter { !$0.isEmpty }
+        status = "Group assignment updated. Review all photos before creating."
     }
 
     func createProject() {
         guard !busy else { return }
         guard !draftGroups.isEmpty else { return }
         let groups = draftGroups
+        guard groups.count <= 16, groups.allSatisfy({ (2...16).contains($0.count) }) else { status = "Each group must have 2–16 photos; maximum 16 groups."; return }
         let mode = draftMode
         guard mode < 0 || groups.count == 1 else { status = "Select one group for a stack."; return }
         busy = true; cancelled.set(false); fraction = 0; status = "Validating and saving project…"
@@ -184,12 +215,12 @@ final class Studio: ObservableObject {
                 let code = mode >= 0 ? HDRerBridge.createStack(root: root.path, paths: paths, mode: mode) :
                     HDRerBridge.createGrouped(root: root.path, paths: paths, groupSizes: groups.map { NSNumber(value: $0.count) }, method: method)
                 if code == 0 {
-                    for group in groups { if let directory = group.first?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: directory) } }
+                    for directory in Set(groups.flatMap { $0 }.map { $0.deletingLastPathComponent() }) { try? FileManager.default.removeItem(at: directory) }
                 }
                 DispatchQueue.main.async {
                     self.busy = false
                     if code == 0 {
-                        self.project = root; self.activeStack = mode >= 0; self.completed = 0; self.draftGroups = []
+                        self.project = root; self.activeStack = mode >= 0; self.completed = 0; self.draftGroups = []; self.autoReview = false
                         UserDefaults.standard.set(root.lastPathComponent, forKey: "currentProject")
                         self.status = mode >= 0 ? "SDR stack saved. Run registration first." : "Project saved with \(groups.count) angle(s). Run registration first."
                         self.refreshProjects()
@@ -243,6 +274,7 @@ final class Studio: ObservableObject {
 struct StudioView: View {
     @StateObject private var studio = Studio()
     @State private var importing = false
+    @State private var autoImport = false
     @State private var resetStage: Int?
     @State private var confirming = false
     @State private var confirmingClear = false
@@ -255,7 +287,7 @@ struct StudioView: View {
                     Picker("Project type", selection: $studio.draftMode) {
                         Text("HDR / planar panorama").tag(-1)
                         ForEach(studio.stackModes.indices, id: \.self) { i in Text(studio.stackModes[i]).tag(i) }
-                    }.disabled(studio.busy || !studio.draftGroups.isEmpty)
+                    }.disabled(studio.busy || (!studio.draftGroups.isEmpty && !studio.autoReview))
                     if studio.draftMode < 0 {
                     Toggle("Standard inverse sRGB", isOn: $studio.srgb).disabled(studio.busy)
                     Text(studio.srgb ? "Explicit standard sRGB approximation" : "Estimate calibrated camera response").font(.caption)
@@ -263,14 +295,31 @@ struct StudioView: View {
                     } else {
                         Text("Select 2–16 repeated JPEG/PNG photos with the same exposure, camera and dimensions. Output is SDR. Persistent objects may remain.").font(.caption)
                     }
+                    Button("Analyze unordered photos") { autoImport = true; importing = true }.disabled(studio.busy || !studio.draftGroups.isEmpty)
                     ForEach(studio.draftGroups.indices, id: \.self) { index in
                         HStack {
                             Text(studio.draftMode >= 0 ? "Stack · \(studio.draftGroups[index].count) photos" : "Angle \(index + 1) · \(studio.draftGroups[index].count) photos")
                             Spacer()
                             Button("Remove") { studio.removeDraftGroup(index) }.buttonStyle(.borderless).disabled(studio.busy)
                         }
+                        if studio.autoReview {
+                            ForEach(studio.draftGroups[index].indices, id: \.self) { photoIndex in
+                                let url = studio.draftGroups[index][photoIndex]
+                                HStack {
+                                    Text("Photo " + url.lastPathComponent)
+                                    Spacer()
+                                    Menu("Move to group") {
+                                        ForEach(0...studio.draftGroups.count, id: \.self) { target in
+                                            if target != index {
+                                                Button(target == studio.draftGroups.count ? "New group" : "Group \(target+1)") { studio.movePhoto(group: index, index: photoIndex, destination: target) }
+                                            }
+                                        }
+                                    }.disabled(studio.busy)
+                                }
+                            }
+                        }
                     }
-                    Button(studio.draftMode >= 0 ? "Select stack photos" : "Add angle") { importing = true }
+                    Button(studio.draftMode >= 0 ? "Select stack photos" : "Add angle") { autoImport = false; importing = true }
                         .disabled(studio.busy || (studio.draftMode >= 0 && !studio.draftGroups.isEmpty) || studio.draftGroups.count >= 16 || studio.draftGroups.flatMap { $0 }.count >= 64)
                     Button(studio.draftMode >= 0 ? "Create SDR stack" : studio.draftGroups.count > 1 ? "Create planar panorama" : "Create HDR project") { studio.createProject() }
                         .disabled(studio.busy || studio.draftGroups.isEmpty)
@@ -351,7 +400,7 @@ struct StudioView: View {
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png], allowsMultipleSelection: true) { result in
                 switch result {
-                case .success(let urls): studio.importPhotos(urls)
+                case .success(let urls): studio.importPhotos(urls, automatic: autoImport)
                 case .failure(let error): studio.status = error.localizedDescription
                 }
             }
