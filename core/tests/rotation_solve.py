@@ -19,6 +19,10 @@ t=.18
 R=np.array([[np.cos(t),0,np.sin(t)],[0,1,0],[-np.sin(t),0,np.cos(t)]])
 b=cv.warpPerspective(a,K@R.T@np.linalg.inv(K),(w,h))
 refs=(Ref*2)(*[Ref(x.ctypes.data_as(C.POINTER(C.c_uint8)),w,h,x.strides[0]) for x in [a,b]])
+lib.hdrer_rotation_estimate_focal.argtypes=[C.POINTER(Ref),C.c_size_t,C.POINTER(C.c_double),C.POINTER(C.c_double)]
+ratio=C.c_double();residual=C.c_double()
+assert lib.hdrer_rotation_estimate_focal(refs,2,C.byref(ratio),C.byref(residual))==0
+assert abs(ratio.value-f/w)<.15,ratio.value
 cams=(Camera*2)();loop=C.c_double()
 assert lib.hdrer_rotation_solve(refs,(C.c_double*2)(f,f),2,cams,C.byref(loop))==0
 np.testing.assert_allclose(np.array(cams[1].rotation).reshape(3,3),R,atol=.025)
@@ -29,6 +33,7 @@ for projection in [0,1]:
     assert lib.hdrer_rotation_bounds(cams,2,projection,f,100,C.byref(canvas))!=0
 blank=np.zeros_like(a);refs[1]=Ref(blank.ctypes.data_as(C.POINTER(C.c_uint8)),w,h,blank.strides[0])
 assert lib.hdrer_rotation_solve(refs,(C.c_double*2)(f,f),2,cams,C.byref(loop))!=0
+assert lib.hdrer_rotation_estimate_focal(refs,2,C.byref(ratio),C.byref(residual))!=0
 print("Rotational solve and partial canvas checks passed")
 
 # End-to-end staged rotational project with real encoded synthetic brackets.

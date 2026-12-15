@@ -20,6 +20,7 @@ hdrer_status hdrer_project_create_grouped(const char* root,const char* const* pa
 /* Experimental partial rotational panorama. projection: 0 spherical,
  * 1 cylindrical. focal_ratio is calibrated focal pixels / encoded image
  * width (same lens and framing across all views), not EXIF millimeters.
+ * Zero explicitly requests experimental automatic pure-rotation calibration.
  * No automatic fallback to planar. Existing project stages and HDR output. */
 hdrer_status hdrer_project_create_rotational(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method,int projection,double focal_ratio);

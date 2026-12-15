@@ -96,7 +96,7 @@ Config config(const fs::path& root){
         for(size_t i=0;i<n;++i){size_t k;require(bool(in>>k)&&k>=2&&k<=16);c.groups.push_back(k);total+=k;}
         require(total==c.count);
     }else c.groups.push_back(c.count);
-    if(version=="HDRER4"){require(bool(in>>c.projection>>c.focal_ratio)&&(c.projection==0||c.projection==1)&&std::isfinite(c.focal_ratio)&&c.focal_ratio>=.15&&c.focal_ratio<=10);}
+    if(version=="HDRER4"){require(bool(in>>c.projection>>c.focal_ratio)&&(c.projection==0||c.projection==1)&&std::isfinite(c.focal_ratio)&&(c.focal_ratio==0||(c.focal_ratio>=.15&&c.focal_ratio<=10)));}
     if(version=="HDRER3"){require(c.method==1&&bool(in>>c.stack_mode)&&c.stack_mode>=0&&c.stack_mode<=2);}
     return c;
 }
@@ -294,7 +294,12 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     std::vector<hdrer_rotation_camera> cameras(n);hdrer_rotation_canvas canvas{};double loop=0;
     bool rotational=c.projection>=0;
     if(rotational){
-        std::vector<double> focal;for(auto s:sizes)focal.push_back(c.focal_ratio*s.w);
+        double ratio=c.focal_ratio,calibration_residual=0;
+        if(ratio==0)check(hdrer_rotation_estimate_focal(refs.data(),n,&ratio,&calibration_residual));
+        std::vector<double> focal;for(auto s:sizes)focal.push_back(ratio*s.w);
+        std::ostringstream calibration;
+        calibration<<std::setprecision(17)<<(c.focal_ratio==0?"auto":"manual")<<" "<<ratio<<" "<<calibration_residual<<"\n";
+        save(out/"focal.txt",calibration.str());
         check(hdrer_rotation_solve(refs.data(),focal.data(),n,cameras.data(),&loop));
         auto ordered=focal;std::sort(ordered.begin(),ordered.end());
         check(hdrer_rotation_bounds(cameras.data(),n,static_cast<hdrer_projection>(c.projection),ordered[n/2],200000000,&canvas));
@@ -384,7 +389,7 @@ void preview(const fs::path& root,const fs::path& out,Size s,hdrer_project_progr
 }
 static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio){
     if(!root||!paths||!groups||!group_count||group_count>16||count<2||count>64||(method!=0&&method!=1))return HDRER_INVALID_ARGUMENT;
-    if(projection!=-1&&(group_count<2||(projection!=0&&projection!=1)||!std::isfinite(focal_ratio)||focal_ratio<.15||focal_ratio>10))return HDRER_INVALID_ARGUMENT;
+    if(projection!=-1&&(group_count<2||(projection!=0&&projection!=1)||!std::isfinite(focal_ratio)||(focal_ratio!=0&&(focal_ratio<.15||focal_ratio>10))))return HDRER_INVALID_ARGUMENT;
     size_t sum=0;
     for(size_t i=0;i<group_count;++i){if(groups[i]<2||groups[i]>16)return HDRER_INVALID_ARGUMENT;sum+=groups[i];}
     if(sum!=count)return HDRER_INVALID_ARGUMENT;

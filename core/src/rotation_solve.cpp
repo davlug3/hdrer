@@ -43,6 +43,40 @@ std::vector<int> matches(const cv::Mat& a,const cv::Mat& b){
     return out;
 }
 struct Edge{size_t a,b;M r;double weight;};
+struct FocalEdge{M h;double weight;};
+// Normalize image coordinates by encoded width, centered at principal point.
+// For a pure rotation K^-1 H K must be proportional to a rotation.
+bool focal_edge(const Feature& a,const Feature& b,const hdrer_panorama_reference& ca,const hdrer_panorama_reference& cb,FocalEdge& edge){
+    if(a.desc.rows<2||b.desc.rows<2)return false;
+    auto ab=matches(a.desc,b.desc),ba=matches(b.desc,a.desc);
+    std::vector<cv::Point2f> x,y;
+    for(size_t i=0;i<ab.size();++i)if(ab[i]>=0&&ba[ab[i]]==int(i)){x.push_back(b.points[ab[i]].pt);y.push_back(a.points[i].pt);}
+    if(x.size()<24)return false;
+    cv::Mat mask,h=cv::findHomography(x,y,cv::RANSAC,2.5,mask);
+    if(h.empty()||mask.empty())return false;
+    std::vector<cv::Point2f> ix,iy,hx,hy;
+    for(size_t i=0;i<x.size();++i)if(mask.ptr<uint8_t>()[i]){ix.push_back(x[i]);iy.push_back(y[i]);}
+    if(ix.size()<24||ix.size()*2<x.size())return false;
+    cv::convexHull(ix,hx);cv::convexHull(iy,hy);
+    double area=std::min(cv::contourArea(hx)/(cb.width*double(cb.height)*b.sx*b.sy),cv::contourArea(hy)/(ca.width*double(ca.height)*a.sx*a.sy));
+    if(area<.05)return false;
+    M H;h.convertTo(h,CV_64F);std::copy_n(h.ptr<double>(),9,H.val);
+    M A(1/(a.sx*ca.width),0,-(ca.width-1)*.5/ca.width,0,1/(a.sy*ca.width),-(ca.height-1)*.5/ca.width,0,0,1);
+    M B(1/(b.sx*cb.width),0,-(cb.width-1)*.5/cb.width,0,1/(b.sy*cb.width),-(cb.height-1)*.5/cb.width,0,0,1);
+    H=A*H*B.inv();
+    double determinant=cv::determinant(H);
+    if(!std::isfinite(determinant)||std::abs(determinant)<1e-12)return false;
+    H*=1/std::cbrt(determinant);
+    // Pure roll/identity carries almost no focal information.
+    if(std::hypot(H(2,0),H(2,1))<.025||std::hypot(H(0,2),H(1,2))<.01)return false;
+    edge={H,area*ix.size()};return true;
+}
+double focal_cost(const FocalEdge& edge,double ratio){
+    M K(ratio,0,0,0,ratio,0,0,0,1);
+    M R=K.inv()*edge.h*K;
+    return cv::norm(R.t()*R-M::eye());
+}
+
 bool estimate(const Feature& a,const Feature& b,const hdrer_rotation_camera& ca,const hdrer_rotation_camera& cb,Edge& e){
     if(a.desc.rows<2||b.desc.rows<2)return false;
     auto ab=matches(a.desc,b.desc),ba=matches(b.desc,a.desc);
@@ -69,6 +103,35 @@ bool estimate(const Feature& a,const Feature& b,const hdrer_rotation_camera& ca,
     e.r=R;e.weight=area*rays_a.size();return true;
 }
 }
+extern "C" hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_reference* refs,size_t count,double* ratio,double* residual){
+    if(!refs||!ratio||!residual||count<2||count>16)return HDRER_INVALID_ARGUMENT;
+    try{
+        std::vector<Feature> features;
+        for(size_t i=0;i<count;++i){
+            const auto& r=refs[i];
+            if(!r.bgr||!dims(r.width,r.height)||r.stride<size_t(r.width)*3||(r.height>1&&r.stride>(SIZE_MAX-size_t(r.width)*3)/(r.height-1)))return HDRER_INVALID_ARGUMENT;
+            features.push_back(extract(r));
+        }
+        std::vector<FocalEdge> edges;
+        for(size_t i=0;i<count;++i)for(size_t j=i+1;j<count;++j){FocalEdge edge;if(focal_edge(features[i],features[j],refs[i],refs[j],edge))edges.push_back(edge);}
+        if(edges.empty())return HDRER_NUMERIC_ERROR;
+        auto cost=[&](double r){
+            double sum=0,weight=0;
+            for(auto& e:edges){double v=focal_cost(e,r);sum+=e.weight*v*v;weight+=e.weight;}
+            return std::sqrt(sum/weight);
+        };
+        double lo=std::log(.15),hi=std::log(10.),step=(hi-lo)/96;
+        int best=-1;double value=1e100;
+        for(int i=0;i<=96;++i){double v=cost(std::exp(lo+i*step));if(v<value){value=v;best=i;}}
+        if(best<=0||best>=96)return HDRER_NUMERIC_ERROR;
+        double left=lo+(best-1)*step,right=lo+(best+1)*step;
+        for(int i=0;i<40;++i){double a=(2*left+right)/3,b=(left+2*right)/3;if(cost(std::exp(a))<cost(std::exp(b)))right=b;else left=a;}
+        double r=std::exp((left+right)/2),err=cost(r);
+        // Reject weakly identifiable or inconsistent calibrations.
+        if(!std::isfinite(err)||err>.09||std::min(cost(r*.8),cost(r*1.25))-err<.015)return HDRER_NUMERIC_ERROR;
+        *ratio=r;*residual=err;return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
+}
 extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
     if(!refs||!focal||!cameras||!loop||count<2||count>16)return HDRER_INVALID_ARGUMENT;
     try{
@@ -90,6 +153,26 @@ extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* ref
             if(e==edges.end())return HDRER_NUMERIC_ERROR;
             if(known[e->a]){rotations[e->b]=rotations[e->a]*e->r;known[e->b]=true;}
             else{rotations[e->a]=rotations[e->b]*e->r.t();known[e->a]=true;}
+        }
+        // Weighted rotation-graph refinement; fix the first camera as gauge.
+        // This averages edge rotations, not a pixel-level bundle adjustment.
+        auto objective=[&](const std::vector<M>& rs){
+            double sum=0;for(auto& e:edges){double d=cv::norm(rs[e.a]*e.r-rs[e.b]);sum+=e.weight*d*d;}return sum;
+        };
+        double previous=objective(rotations);
+        for(int iter=0;iter<30;++iter){
+            auto candidate=rotations;
+            for(size_t i=1;i<count;++i){
+                M sum=M::zeros();double weight=0;
+                for(auto& e:edges){
+                    if(e.a==i){sum+=e.weight*(rotations[e.b]*e.r.t());weight+=e.weight;}
+                    else if(e.b==i){sum+=e.weight*(rotations[e.a]*e.r);weight+=e.weight;}
+                }
+                if(weight>0)candidate[i]=nearest_rotation(sum+weight*rotations[i]);
+            }
+            double next=objective(candidate);
+            if(!std::isfinite(next)||next>=previous)break;
+            rotations.swap(candidate);if(previous-next<1e-12)break;previous=next;
         }
         double worst=0;
         for(auto& e:edges){

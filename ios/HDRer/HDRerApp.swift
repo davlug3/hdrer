@@ -207,8 +207,9 @@ final class Studio: ObservableObject {
         guard groups.count <= 16, groups.allSatisfy({ (2...16).contains($0.count) }) else { status = "Each group must have 2–16 photos; maximum 16 groups."; return }
         let mode = draftMode
         let selectedProjection = mode < 0 ? projection : -1
-        let focalRatio = Double(focalRatioText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-        guard selectedProjection < 0 || (groups.count >= 2 && focalRatio.isFinite && (0.15...10.0).contains(focalRatio)) else { status = "Rotational panoramas require at least two angles and a calibrated focal ratio (0.15–10)."; return }
+        let focalInput = focalRatioText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let focalRatio = focalInput.isEmpty ? 0 : (Double(focalInput) ?? -1)
+        guard selectedProjection < 0 || (groups.count >= 2 && focalRatio.isFinite && (focalRatio == 0 || (0.15...10.0).contains(focalRatio))) else { status = "Rotational panoramas require at least two angles. Leave focal ratio blank for auto, or enter 0.15–10."; return }
         guard mode < 0 || groups.count == 1 else { status = "Select one group for a stack."; return }
         busy = true; cancelled.set(false); fraction = 0; status = "Validating and saving project…"
         let root = projectsDirectory.appendingPathComponent("project-" + UUID().uuidString)
@@ -327,8 +328,8 @@ struct StudioView: View {
                         Text("Cylindrical (partial)").tag(1)
                     }.disabled(studio.busy)
                     if studio.projection >= 0 {
-                        TextField("Calibrated focal length / image width", text: $studio.focalRatioText).keyboardType(.decimalPad).disabled(studio.busy)
-                        Text("Use focal length in pixels divided by encoded image width; e.g. 3000 / 4000 = 0.75. Not EXIF millimeters. Same lens and framing required.").font(.caption)
+                        TextField("Focal ratio (blank = auto)", text: $studio.focalRatioText).keyboardType(.decimalPad).disabled(studio.busy)
+                        Text("Leave blank for experimental automatic calibration. Manual: focal pixels / encoded width, e.g. 3000 / 4000 = 0.75. Same lens and framing required.").font(.caption)
                     }
                     Toggle("Standard inverse sRGB", isOn: $studio.srgb).disabled(studio.busy)
                     Text(studio.srgb ? "Explicit standard sRGB approximation" : "Estimate calibrated camera response").font(.caption)

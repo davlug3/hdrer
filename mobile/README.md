@@ -43,3 +43,5 @@ Automatic import now suggests groups for up to 24 unordered photos. Exact byte d
 Both mobile apps now show review thumbnails and display the analyzer's explicit HDR, panorama, stack or manual-review recommendation. The panorama suggestion requires verified connected proxy geometry; final full-resolution processing still independently verifies geometry. Successful main mobile builds publish a commit-specific alpha pre-release with APK, unsigned IPA and SHA256SUMS. Existing releases are preserved.
 
 Partial spherical/cylindrical HDR: select the projection in a new HDR project, enter calibrated focal pixels / encoded width, and add at least two bracket groups. No automatic focal estimation or planar fallback. HDR output and stage controls are unchanged. Physical-device and real-photo validation pending.
+
+Leave the rotational focal ratio blank to request experimental automatic focal calibration. Unobservable or inconsistent geometry fails explicitly; manual calibration remains available. Same lens/framing and near-pure rotation required.

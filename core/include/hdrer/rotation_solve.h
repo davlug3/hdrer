@@ -13,6 +13,9 @@ typedef struct hdrer_rotation_canvas {
     uint32_t width,height;
     double scale,theta0,v0;
 } hdrer_rotation_canvas;
+/* Estimate shared focal pixels / image width from pure-rotation homographies.
+ * Reject weak observability, inconsistent estimates and excessive residual. */
+hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_reference* refs,size_t count,double* ratio,double* residual);
 /* Optional OpenCV module. Estimate rotations from unordered overlapping
  * references with known focal lengths in pixels. Centered pinhole cameras.
  * Output camera-to-world rotations relative to first reference.

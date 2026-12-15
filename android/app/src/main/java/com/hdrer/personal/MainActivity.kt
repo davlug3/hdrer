@@ -211,9 +211,9 @@ class MainActivity : ComponentActivity() {
         val method = if (srgb) 1 else 0
         val mode = draftMode
         val selectedProjection = if (mode < 0) projection else -1
-        val focalRatio = focalRatioText.trim().toDoubleOrNull()
-        if (selectedProjection >= 0 && (groups.size < 2 || focalRatio == null || !focalRatio.isFinite() || focalRatio !in 0.15..10.0)) {
-            status = "Rotational panoramas require at least two angles and a calibrated focal ratio (0.15–10)."; return
+        val focalRatio = if (focalRatioText.isBlank()) 0.0 else focalRatioText.trim().toDoubleOrNull()
+        if (selectedProjection >= 0 && (groups.size < 2 || focalRatio == null || !focalRatio.isFinite() || (focalRatio != 0.0 && focalRatio !in 0.15..10.0))) {
+            status = "Rotational panoramas require at least two angles. Leave focal ratio blank for auto, or enter 0.15–10."; return
         }
         if (mode >= 0 && groups.size != 1) { status = "Select one group for a stack."; return }
         job("Validating and saving project…") {
@@ -300,9 +300,9 @@ class MainActivity : ComponentActivity() {
                 }
                 if (projection >= 0) {
                     OutlinedTextField(value = focalRatioText, onValueChange = { focalRatioText = it }, enabled = !busy,
-                        singleLine = true, label = { Text("Calibrated focal length / image width") },
+                        singleLine = true, label = { Text("Focal ratio (blank = auto)") },
                         modifier = Modifier.fillMaxWidth())
-                    Text("Use focal length in pixels divided by encoded image width; e.g. 3000 / 4000 = 0.75. Not EXIF millimeters. Same lens and framing required.")
+                    Text("Leave blank for experimental automatic calibration. Manual: focal pixels / encoded width, e.g. 3000 / 4000 = 0.75. Same lens and framing required.")
                 }
                 Text("Camera response for new projects")
                 Row(verticalAlignment = Alignment.CenterVertically) {
