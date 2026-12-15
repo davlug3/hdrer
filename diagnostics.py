@@ -40,6 +40,13 @@ class Capture:
         self.curves=None
         self.warnings=[]
         self.used=sum(p.stat().st_size for p in self.root.glob("*.png") if p.is_file() and not p.is_symlink())
+        if os.environ.get("HDRER_DIAGNOSTICS_RETRY")=="1":
+            try:
+                old=json.loads((self.root/"manifest.json").read_text())
+                self.entries={s["id"]:s for s in old["stages"]}
+                self.curves=old.get("curves")
+                self.warnings=old.get("warnings",[])
+            except (OSError,ValueError,KeyError,TypeError):pass
         self.publish()
 
     def publish(self):
