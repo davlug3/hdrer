@@ -9,6 +9,40 @@ async function api(route,data,options={}){
 }
 function error(e){$("error").textContent=e.message||String(e);$("error").hidden=false;}
 function clearError(){$("error").hidden=true;}
+function validateField(id,allowZero=false){
+ const field=$(id),n=Number(field.value);
+ field.setCustomValidity("");
+ if(!field.value.trim()||!Number.isFinite(n)||(allowZero?n<0:n<=0)){
+   field.setCustomValidity(allowZero?"Enter a number of zero or greater.":"Enter a positive number.");
+ }
+ const valid=field.checkValidity();field.setAttribute("aria-invalid",String(!valid));
+ if(!valid){field.reportValidity();field.focus();}
+ return valid;
+}
+function validateFocalFields(){
+ const source=$("focalsource").value;
+ if(source==="auto")return true;
+ $("focalpanel").open=true;
+ if(source==="measured-target"){
+   if(!validateField("targetsize"))return false;
+   if(calSamples.length<3){$("calresult").textContent="Add at least three measurements before saving.";return false;}
+   return true;
+ }
+ if(!validateField("focalvalue"))return false;
+ if(source==="physical-mm")return validateField("sensordiagonal");
+ if(source==="pixels")return validateField("focalwidth")&&validateField("focalheight");
+ return true;
+}
+for(const field of document.querySelectorAll('input[type="number"]')){
+ field.addEventListener("input",()=>{field.setCustomValidity("");field.removeAttribute("aria-invalid");});
+}
+if(typeof ResizeObserver!=="undefined"){
+ new ResizeObserver(entries=>{
+   const header=entries[0].target;
+   const offset=getComputedStyle(header).position==="sticky"?Math.ceil(header.getBoundingClientRect().height):0;
+   document.documentElement.style.setProperty("--header-offset",offset+"px");
+ }).observe(document.querySelector(".topbar"));
+}
 function show(step){
  if(step!=="settings"&&screen==="settings")stopCalibrationDevices();screen=step;document.body.dataset.screen=step;$("persistentprogress").hidden=step!=="task";for(let id of ["import","review","settings","task","result"])$(id).hidden=id!==step;
  for(let b of document.querySelectorAll("#steps button")){b.classList.toggle("active",b.dataset.step===step);if(b.dataset.step===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");b.disabled=!info||active.has(info.status)||uploading||!allowed(b.dataset.step);}
@@ -224,18 +258,25 @@ $("calcanvas").onclick=e=>{
 };
 $("calclear").onclick=()=>{calPoints=[];$("calspan").value="";calDraw();$("calstatus").textContent="Tap the two endpoints again or enter pixel span manually.";};
 $("caladd").onclick=()=>{
+ if(!validateField("caldistance",$("caldistancemode").value==="relative")||!validateField("calwidth")||!validateField("calheight")||!validateField("calspan"))return;
  const s={distance_mm:Number($("caldistance").value),width:Number($("calwidth").value),height:Number($("calheight").value),span_px:Number($("calspan").value)};
  if($("caldistance").value===""||!Number.isFinite(s.distance_mm)||s.distance_mm<0||($("caldistancemode").value==="absolute"&&s.distance_mm===0)||![s.width,s.height,s.span_px].every(v=>Number.isFinite(v)&&v>0)){ $("calresult").textContent="Enter a valid depth, positive image dimensions and measured span.";return; }
  if(calSamples.length>=20){$("calresult").textContent="Maximum 20 measurements.";return;}
  s.capture_source=calSource;if(calPose)s.motion={...calPose};calSamples.push(s);calList();clearCalPhoto();$("calresult").textContent="Added measurement "+calSamples.length+". "+(calSamples.length>=3?"Estimate focal length or add more samples.":"Add another depth.");
 };
 $("calestimate").onclick=async()=>{
+ if(!validateFocalFields())return;
+ $("calestimate").disabled=true;try{
  const result=await action("calibrate-focal",{object_mm:Number($("targetsize").value),samples:calSamples,distance_mode:$("caldistancemode").value});
  if(result)$("calresult").textContent=formatFocal(result);
+ }finally{calList();}
 };
 $("focalsave").onclick=async()=>{
+ if(!validateFocalFields())return;
+ $("focalsave").disabled=true;try{
  const result=await action("save-focal",{focal:focalPayload()});
  if(result?.focal){if(info)info.settings.focal=result.focal;$("focalsaved").textContent="Saved · "+formatFocal(result.focal);}
+ }finally{$("focalsave").disabled=false;}
 };
 async function projects(){
  let list=await api("projects");let select=$("projects");select.replaceChildren(new Option("Choose a project",""));
@@ -378,7 +419,9 @@ function renderPipeline(p,running,status){
  const failed=["failed","cancelled","interrupted"].includes(status);
  const stateText={complete:"Done",active:"In progress",pending:"Pending",skipped:"Skipped",reused:"Reused",failed:"Stopped"};
  function renderList(id,items){
-   const list=$(id);
+   const list=$(id),signature=JSON.stringify([items,running,status]);
+   if(list.dataset.signature===signature)return;
+   list.dataset.signature=signature;
    list.replaceChildren(...items.map((item,i)=>{
      const state=item.state==="active"&&!running?(failed?"failed":"complete"):item.state;
      const li=node("li",undefined,"pipeline-step");
@@ -392,7 +435,8 @@ function renderPipeline(p,running,status){
  }
  const counter=v.current?"Stage "+v.current+" of "+v.total:"Preparing pipeline";
  $("compactstagecount").textContent=counter;
- $("pipelinecount").textContent=counter+(v.attempt>1?" · Attempt "+v.attempt:"");
+ const stageLabel=counter+(v.attempt>1?" · Attempt "+v.attempt:"");
+ if($("pipelinecount").textContent!==stageLabel)$("pipelinecount").textContent=stageLabel;
  renderList("pipelinestages",v.stages||[]);
  $("angleprogress").hidden=!v.angle;
  if(v.angle){
@@ -468,7 +512,7 @@ async function refresh(){
 }
 async function action(name,payload){
  if(!project||changing)return;changing=true;clearError();
- try{let data=await api(project+"/"+name,payload);if(data.id)renderInfo(data);return data;}catch(e){error(e);return null;}finally{changing=false;}
+ try{let data=await api(project+"/"+name,payload);if(data.id)renderInfo(data);return data;}catch(e){error(e);$("error").focus();return null;}finally{changing=false;}
 }
 async function saveGroups(){
  if(info.settings.mode==="raw")return true;
@@ -491,7 +535,7 @@ $("analyze").onclick=()=>action("analyze",settings());
 $("addgroup").onclick=()=>{groupCount++;renderGroups();};
 $("savegroups").onclick=async()=>{if(await saveGroups())$("status").textContent="Groups saved";};
 $("reviewnext").onclick=async()=>{if(await saveGroups())show("settings");};
-$("render").onclick=async()=>{if(info.settings.mode==="jpeg"&&$("workflow").value!=="photo_stitch"&&!await saveGroups())return;await action("render",settings());};
+$("render").onclick=async()=>{if(!validateFocalFields())return;if(!$("mp").checkValidity()||$("mp").value===""){$("mp").reportValidity();$("mp").focus();return;}if(info.settings.mode==="jpeg"&&$("workflow").value!=="photo_stitch"&&!await saveGroups())return;await action("render",settings());};
 $("workflow").onchange=workflowUI;
 $("projection").onchange=workflowUI;
 $("stackpurpose").onchange=workflowUI;

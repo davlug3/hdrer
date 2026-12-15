@@ -23,8 +23,8 @@
 </nav>
 <div class="performance-control"><label for="performance">Performance</label><select id="performance"><option value="adaptive">Adaptive (recommended)</option><option value="battery">Battery saver</option><option value="balanced">Balanced</option><option value="high">High performance</option><option value="maximum">Maximum</option></select><p class="hint" id="performancehint">Adjusts processing threads for the next task. Image quality is unchanged.</p></div><div class="sidebar-note"><strong>On-device processing</strong><p>Original photos are never modified.</p></div>
 </aside>
-<main id="workspace" tabindex="-1">
-<div id="error" role="alert" hidden></div>
+<main id="workspace" tabindex="-1"><h1 class="visually-hidden">HDRer Studio</h1>
+<div id="error" role="alert" tabindex="-1" hidden></div>
 <details class="resource-strip" aria-label="Local resource usage" id="resources" hidden>
  <summary class="resource-summary" aria-label="Resource usage, expand for detailed readings">
   <span class="resource-item"><span class="resource-label">HDRer RAM</span><strong id="ramused">—</strong></span>
@@ -41,7 +41,7 @@
  </div>
 </details>
 <section id="import" class="panel">
-<div class="page-heading"><h1>Import photos</h1><p>Add overlapping views, exposure brackets or repeated shots in any order.</p></div><div class="import-layout"><div class="import-media">
+<div class="page-heading"><h2>Import photos</h2><p>Add overlapping views, exposure brackets or repeated shots in any order.</p></div><div class="import-layout"><div class="import-media">
 <label class="drop" for="files"><svg class="uploadicon" width="44" height="44" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="2"/><circle cx="11" cy="12" r="2.5"/><path d="m3 23 8-7 5 5 5-6 8 8"/></svg><strong>Select photos</strong><span>Choose files from your device</span></label>
 <input type="file" id="files" multiple accept="image/jpeg,image/png,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef" class="visually-hidden">
 <p id="uploadstatus" aria-live="polite"></p><progress id="uploadprogress" hidden></progress><p id="count">No photos imported</p></div><div class="inspector"><h2>Import settings</h2>
@@ -82,12 +82,12 @@
 <p id="calstatus" class="hint">Choose a photo, then tap its two endpoints. Or enter pixel measurements below.</p>
 <label for="caldistancemode">Depth measurement method</label><select id="caldistancemode"><option value="absolute">Absolute distance to target</option><option value="relative">Relative Z movement (start at 0 mm)</option></select><label for="caldistance" id="caldistancelabel">Distance to target (mm)</label><input id="caldistance" type="number" min="0" step="any"><p class="hint" id="caldepthhint">Measure from the same lens reference point each time.</p>
 <div class="cal-fields"><div><label for="calwidth">Image width (px)</label><input id="calwidth" type="number" min="1" step="1"></div><div><label for="calheight">Image height (px)</label><input id="calheight" type="number" min="1" step="1"></div></div>
-<label for="calspan">Measured segment (px)</label><input id="calspan" type="number" min="1" step="any">
+<label for="calspan">Measured segment (px)</label><input id="calspan" type="number" min="1" step="any" aria-describedby="calstatus">
 <div class="actions"><button id="caladd" type="button">Add measurement</button><button id="calclear" type="button">Clear endpoints</button></div>
 <ol id="calsamples" class="cal-samples"></ol>
 <button id="calestimate" type="button" class="secondary">Estimate focal length</button>
-<p id="calresult" class="hint" role="status">Add at least three measurements.</p>
-</div><button id="focalsave" type="button" class="secondary">Save focal length</button><p id="focalsaved" class="hint" role="status">Automatic focal estimation.</p></details>
+<p id="calresult" class="hint" role="status" aria-atomic="true">Add at least three measurements.</p>
+</div><button id="focalsave" type="button" class="secondary">Save focal length</button><p id="focalsaved" class="hint" role="status" aria-atomic="true">Automatic focal estimation.</p></details>
 </div><div class="inspector"><details open><summary>Output settings</summary><label id="croprow" class="check"><input type="checkbox" id="crop" checked>Crop stitched SDR photos to a fully covered rectangle</label><label for="mp">Output resolution limit (MP)</label><input type="number" id="mp" min="0" max="200" value="0"><p class="hint">0 = automatic (up to 200 MP). Memory and temporary storage are managed separately. No silent reduction of image resolution.</p><div id="fitoutputrow" hidden><label class="check"><input type="checkbox" id="fitoutput">Fit panorama within the output limit if necessary</label><p class="hint">Optional, planar JPEG HDR only. Reduces final panorama resolution, not the input HDR angle merges. Leave off to require native resolution.</p></div><label class="check"><input type="checkbox" id="partial">Allow partial results if some frames fail</label><p class="hint">Review the diagnostic report for rejected frames.</p></details>
 <p id="modehint" class="hint"></p><button id="render" class="primary">Combine photos</button></div></div>
 </section>
@@ -95,7 +95,7 @@
 <div class="taskhead page-heading"><span id="taskspinner" class="spinner" aria-hidden="true"></span><div><h2 id="tasktitle">Processing photos</h2><p id="taskdesc">Keep Termux running.</p></div></div>
 <div class="task-layout"><div class="task-main">
 <div id="pipeline" class="pipeline" hidden>
- <div class="pipeline-heading"><h3>Processing stages</h3><span id="pipelinecount"></span></div>
+ <div class="pipeline-heading"><h3>Processing stages</h3><span id="pipelinecount" role="status" aria-atomic="true"></span></div>
  <ol id="pipelinestages" class="pipeline-stages" aria-label="Processing stages"></ol>
  <div id="angleprogress" class="angle-progress" hidden>
   <div class="pipeline-heading"><h3 id="anglecounter">Angle</h3><span id="framecounter"></span></div>

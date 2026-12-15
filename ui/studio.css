@@ -148,3 +148,43 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;border-
 #calresult{white-space:pre-wrap}#calphoto{max-width:100%;margin:6px 0}#calestimate{width:100%}
 
 .motion-readings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border-block:1px solid var(--line);padding:10px 0;margin-top:12px}.motion-readings span{display:block;color:var(--muted);font-size:11px}.motion-readings strong{display:block;font-variant-numeric:tabular-nums;font-size:15px}#calvideo{width:100%;max-height:50vh;background:var(--field);margin:12px 0;object-fit:contain}#motionstatus[data-warning="true"]{color:var(--accent)}
+
+/* UI/UX review: preserve the neutral, photo-first app shell. */
+html{scroll-padding-top:calc(var(--header-offset, 64px) + 12px);scroll-padding-bottom:16px}
+button,summary,select,.check{touch-action:manipulation}
+button:active:not(:disabled){transform:none;filter:brightness(.92)}
+input[aria-invalid="true"]{border-color:#f4a097}
+.check{min-height:44px;align-items:center;padding:6px 0}
+.check input{margin:0}
+#calphoto{min-height:44px;font:inherit}
+#calphoto::file-selector-button{min-height:40px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);padding:8px}
+.motion-readings>div{min-width:0}
+.motion-readings span,.motion-readings strong{overflow-wrap:anywhere}
+#focalpanel{margin-top:24px}
+@media(max-width:820px){
+ #steps{gap:8px}
+ #steps button{white-space:normal;overflow-wrap:anywhere}
+ .settings-form label,.inspector label{font-size:14px}
+ .performance-control{gap:8px 12px}
+}
+@media(max-width:600px){
+ :root{--control:48px}
+ main{padding-inline:16px}
+ input[type=number],select{font-size:16px}
+ .hint,.pipeline-step,.photo small{font-size:13px}
+ .resource-summary{grid-template-columns:repeat(2,minmax(0,1fr)) 16px;gap:12px 8px;align-items:start}
+ .resource-summary .resource-item{padding:0 4px;border:0;min-width:0}
+ .resource-summary .resource-item:nth-child(3){grid-column:1;padding:0 4px;border:0}
+ .resource-summary .resource-item strong{font-size:15px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+ .resource-summary .resource-label{font-size:12px}
+ .resource-chevron{grid-column:3;grid-row:1 / span 2;align-self:center}
+ .pipeline-state{font-size:12px}
+ .pipeline-heading{flex-wrap:wrap;gap:4px 12px}
+ .motion-readings{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #steps button{min-height:48px}
+ .taskmetrics{gap:8px}
+}
+@media(max-height:520px){
+ .topbar{position:relative}
+ html{scroll-padding-top:12px}
+}
