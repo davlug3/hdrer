@@ -207,14 +207,21 @@ extern "C" hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_refer
         *ratio=r;*residual=err;return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }
-static hdrer_status solve_rotation(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop,bool optimize_focal){
-    if(!refs||!focal||!cameras||!loop||count<2||count>16)return HDRER_INVALID_ARGUMENT;
+static hdrer_status solve_rotation(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop,bool optimize_focal,const hdrer_rotation_camera* intrinsics=nullptr){
+    if(!refs||(!focal&&!intrinsics)||!cameras||!loop||count<2||count>16)return HDRER_INVALID_ARGUMENT;
     try{
         std::vector<Feature> features;std::vector<hdrer_rotation_camera> c;
         for(size_t i=0;i<count;++i){
             auto& r=refs[i];
-            if(!r.bgr||!dims(r.width,r.height)||r.stride<size_t(r.width)*3||(r.height>1&&r.stride>(SIZE_MAX-size_t(r.width)*3)/(r.height-1))||!std::isfinite(focal[i])||focal[i]<=0)return HDRER_INVALID_ARGUMENT;
-            c.push_back({r.width,r.height,focal[i],focal[i],(r.width-1)*.5,(r.height-1)*.5,{1,0,0,0,1,0,0,0,1}});
+            if(!r.bgr||!dims(r.width,r.height)||r.stride<size_t(r.width)*3||(r.height>1&&r.stride>(SIZE_MAX-size_t(r.width)*3)/(r.height-1))||(!intrinsics&&(!std::isfinite(focal[i])||focal[i]<=0)))return HDRER_INVALID_ARGUMENT;
+            hdrer_rotation_camera camera{r.width,r.height,0,0,0,0,{1,0,0,0,1,0,0,0,1}};
+            if(intrinsics){
+                const auto& k=intrinsics[i];
+                if(k.width!=r.width||k.height!=r.height)return HDRER_INVALID_ARGUMENT;
+                camera.fx=k.fx;camera.fy=k.fy;camera.cx=k.cx;camera.cy=k.cy;
+            }else{camera.fx=camera.fy=focal[i];camera.cx=(r.width-1)*.5;camera.cy=(r.height-1)*.5;}
+            if(!valid(camera))return HDRER_INVALID_ARGUMENT;
+            c.push_back(camera);
             features.push_back(extract(r));
         }
         std::vector<Edge> edges;
@@ -273,6 +280,10 @@ static hdrer_status solve_rotation(const hdrer_panorama_reference* refs,const do
 }
 extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
     return solve_rotation(refs,focal,count,cameras,loop,false);
+}
+extern "C" hdrer_status hdrer_rotation_solve_calibrated(const hdrer_panorama_reference* refs,const hdrer_rotation_camera* intrinsics,size_t count,hdrer_rotation_camera* cameras,double* loop){
+    if(!intrinsics)return HDRER_INVALID_ARGUMENT;
+    return solve_rotation(refs,nullptr,count,cameras,loop,false,intrinsics);
 }
 extern "C" hdrer_status hdrer_rotation_solve_refined(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
     return solve_rotation(refs,focal,count,cameras,loop,true);

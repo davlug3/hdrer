@@ -31,6 +31,23 @@ for projection in [0,1]:
     assert lib.hdrer_rotation_bounds(cams,2,projection,f,200000000,C.byref(canvas))==0
     assert canvas.width>500 and canvas.height>300
     assert lib.hdrer_rotation_bounds(cams,2,projection,f,100,C.byref(canvas))!=0
+# Different focal lengths and optical centers for each camera.
+lib.hdrer_rotation_solve_calibrated.argtypes=[C.POINTER(Ref),C.POINTER(Camera),C.c_size_t,C.POINTER(Camera),C.POINTER(C.c_double)]
+ka=np.array([[560.,0,302.],[0,525.,251.],[0,0,1.]])
+kb=np.array([[535.,0,335.],[0,580.,224.],[0,0,1.]])
+bc=cv.warpPerspective(a,kb@R.T@np.linalg.inv(ka),(w,h))
+cr=(Ref*2)(*[Ref(x.ctypes.data_as(C.POINTER(C.c_uint8)),w,h,x.strides[0]) for x in [a,bc]])
+ks=(Camera*2)()
+for i,k in enumerate([ka,kb]):
+    ks[i].width=w;ks[i].height=h
+    ks[i].fx=k[0,0];ks[i].fy=k[1,1];ks[i].cx=k[0,2];ks[i].cy=k[1,2]
+assert lib.hdrer_rotation_solve_calibrated(cr,ks,2,cams,C.byref(loop))==0
+np.testing.assert_allclose(np.array(cams[1].rotation).reshape(3,3),R,atol=.025)
+for i in range(2):
+    assert (cams[i].fx,cams[i].fy,cams[i].cx,cams[i].cy)==(ks[i].fx,ks[i].fy,ks[i].cx,ks[i].cy)
+ks[0].fx=0
+assert lib.hdrer_rotation_solve_calibrated(cr,ks,2,cams,C.byref(loop))!=0
+print("Independent calibrated intrinsics passed")
 blank=np.zeros_like(a);refs[1]=Ref(blank.ctypes.data_as(C.POINTER(C.c_uint8)),w,h,blank.strides[0])
 assert lib.hdrer_rotation_solve(refs,(C.c_double*2)(f,f),2,cams,C.byref(loop))!=0
 assert lib.hdrer_rotation_estimate_focal(refs,2,C.byref(ratio),C.byref(residual))!=0
