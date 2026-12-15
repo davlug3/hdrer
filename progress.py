@@ -56,7 +56,10 @@ def update(stage,done=None,total=None,detail="",fraction=None):
             pass
     _last=event;_last_write=now
     units=f" [{done}/{total}]" if measurable else ""
-    print(f"{event['overall']:5.1f}% | {' / '.join(key)}{units} | {detail}",flush=True)
+    pipeline=event["pipeline"]
+    marker=f"Stage {pipeline['current']}/{pipeline['total']} | " if pipeline["current"] else ""
+    if pipeline["current_step"]:marker+=f"Step {pipeline['current_step']}/{len(pipeline['steps'])} | "
+    print(f"{event['overall']:5.1f}% | {marker}{' / '.join(key)}{units} | {detail}",flush=True)
 
 
 @contextmanager
