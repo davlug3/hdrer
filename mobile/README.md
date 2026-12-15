@@ -1,0 +1,35 @@
+# HDRer mobile development
+
+Android and iOS share the C++ engine in core/. These are first single-angle prototypes, not replacements for the Python panorama application.
+
+## Build
+
+The [Personal mobile builds workflow](../.github/workflows/mobile-apps.yml) downloads pinned OpenCV 4.11.0 SDK archives from the official release and checks their published SHA256 hashes, then builds an ARM64 Android debug APK and an unsigned iPhone/iPad IPA. GitHub Actions artifacts require repository access and may expire. Download and retain builds that you want to keep.
+
+Android (JDK 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1):
+
+```sh
+sh mobile/fetch-opencv.sh android
+cd android
+gradle :app:assembleDebug
+```
+
+iOS (macOS, Xcode, XcodeGen):
+
+```sh
+sh mobile/fetch-opencv.sh ios
+cd ios
+xcodegen generate
+xcodebuild -project HDRer.xcodeproj -scheme HDRer -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+```
+
+## Personal installation
+
+- Android: install the debug APK on an ARM64 Android 8+ device after allowing installation from the chosen source. A stable personal signing key is required for reliable updates across CI builds. CI debug signing keys may differ; uninstalling can delete project data, so export important results first. No Play account required for this build.
+- iOS: the unsigned IPA must be signed using an appropriate personal provisioning workflow (for example SideStore or Xcode). Free provisioning typically requires refresh every seven days. No permanent free native signing is promised. The package is not installable as-is. iOS 16+ target; actual device/signing compatibility must be tested.
+
+## Current workflow
+
+Import 2–16 compatible 8-bit JPEG/PNG exposure brackets from Files. Required EXIF shutter, aperture, ISO, make and model must be available. Normal orientation only. Choose calibrated Debevec or standard inverse sRGB for the new project. Run stages one at a time or run all remaining stages. Cancel at stage/strip boundaries, rerun completed stages with confirmation, inspect the thumbnail, and export the original-resolution RGBE master or 16-bit PNG. The last active project is restored on restart. Earlier projects are retained but a project browser/cleanup UI is not implemented yet. No internet permission or processing backend is needed at runtime; OS document providers may access cloud files at the user's request.
+
+Keep the app open during processing. Foreground services, iOS continued processing, resource telemetry, live per-stage diagnostic comparisons, full panorama stitching, RAW, more codecs, project management, production signing and physical-device validation remain future milestones. Do not treat compile-only CI as proof of runtime stability or image quality.
