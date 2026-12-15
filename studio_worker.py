@@ -92,20 +92,13 @@ def export(master, dest, ev=0.):
     else:
         # EV adjusts display exposure after global tone mapping; master unchanged.
         if not -4<=ev<=4: raise ValueError("Exposure outside range")
-        coeff=np.array([.0722,.7152,.2126],np.float32)
-        stride=max(1,int(np.sqrt(im.shape[0]*im.shape[1]/250000)))
-        sample=im[::stride,::stride]@coeff
-        sample=sample[sample>0]
-        key=max(float(np.median(sample)) if sample.size else 1.,1e-8)/2**ev
+        import display_tone
+        key=display_tone.exposure_key(im)
         output=np.empty(im.shape,np.uint8 if ext==".jpg" else np.uint16)
         progress.phase('Tone map export',.25,.85)
         for y in range(0,im.shape[0],128):
             progress.update('Adjust exposure and color',y,im.shape[0],'Image rows')
-            block=im[y:y+128]
-            lum=block@coeff
-            lin=np.clip(block/(key+lum)[...,None],0,1)
-            s=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
-            output[y:y+128]=np.round(s*(255 if ext==".jpg" else 65535)).astype(output.dtype)
+            output[y:y+128]=display_tone.encode(im[y:y+128],key,ev,bits=8 if ext==".jpg" else 16)
     progress.phase('Write export file',.85,.99,ext)
     live_preview.publish(output,'Export · prepared image',linear=ext==".exr",force=True)
     tmp=dest.with_name("."+dest.stem+".tmp"+ext)
