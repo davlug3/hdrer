@@ -99,3 +99,15 @@ for cam,pose in zip(cams4,poses):
 canvas=Canvas()
 assert lib.hdrer_rotation_bounds(cams4,4,0,f,200000000,C.byref(canvas))==0
 print("Multi-row fixed-intrinsics rotational bundle refinement passed")
+
+# Joint shared-focal refinement; fixed API must preserve supplied intrinsics.
+lib.hdrer_rotation_solve_refined.argtypes=lib.hdrer_rotation_solve.argtypes
+initial=f*1.015
+refined=(Camera*4)()
+assert lib.hdrer_rotation_solve_refined(refs4,(C.c_double*4)(*[initial]*4),4,refined,C.byref(loop))==0
+assert abs(refined[0].fx-f)<abs(initial-f),refined[0].fx
+for cam in cams4:
+    assert cam.fx==f
+for cam in refined:
+    assert abs(cam.fx-refined[0].fx)<1e-8
+print("Joint focal/rotation refinement and manual-intrinsics preservation passed")

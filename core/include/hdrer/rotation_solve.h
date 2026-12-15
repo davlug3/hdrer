@@ -22,6 +22,11 @@ hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_reference* refs,
  * Reject disconnected or inconsistent rotational matches. */
 hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const double* focal,
     size_t count,hdrer_rotation_camera* cameras,double* max_loop_radians);
+/* Refine a shared focal scale jointly with rotations, starting from
+ * observable automatic calibration. Scale limited to 0.8..1.25 of input.
+ * Manual calibration should continue using hdrer_rotation_solve. */
+hdrer_status hdrer_rotation_solve_refined(const hdrer_panorama_reference* refs,const double* focal,
+    size_t count,hdrer_rotation_camera* cameras,double* max_loop_radians);
 /* Conservative sampled boundary canvas, using caller-selected scale.
  * Supports partial panoramas and verified 360-degree horizontal rings.
  * Full-ring scale may increase by less than one pixel per revolution to

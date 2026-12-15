@@ -300,7 +300,10 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         std::ostringstream calibration;
         calibration<<std::setprecision(17)<<(c.focal_ratio==0?"auto":"manual")<<" "<<ratio<<" "<<calibration_residual<<"\n";
         save(out/"focal.txt",calibration.str());
-        check(hdrer_rotation_solve(refs.data(),focal.data(),n,cameras.data(),&loop));
+        if(c.focal_ratio==0)check(hdrer_rotation_solve_refined(refs.data(),focal.data(),n,cameras.data(),&loop));
+        else check(hdrer_rotation_solve(refs.data(),focal.data(),n,cameras.data(),&loop));
+        for(size_t i=0;i<n;++i)focal[i]=cameras[i].fx;
+        if(c.focal_ratio==0){std::ostringstream refined;refined<<std::setprecision(17)<<cameras[0].fx/sizes[0].w<<"\n";save(out/"focal-refined.txt",refined.str());}
         auto ordered=focal;std::sort(ordered.begin(),ordered.end());
         check(hdrer_rotation_bounds(cameras.data(),n,static_cast<hdrer_projection>(c.projection),ordered[n/2],200000000,&canvas));
     }else check(hdrer_panorama_solve(refs.data(),n,200000000,matrices.data(),&geometry));

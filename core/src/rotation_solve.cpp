@@ -112,26 +112,47 @@ bool estimate(const Feature& a,const Feature& b,const hdrer_rotation_camera& ca,
 // one common world ray. Optimize all camera rotations jointly in SO(3),
 // holding camera zero fixed. Huber loss limits residual outliers.
 M skew(V v){return M(0,-v[2],v[1],v[2],0,-v[0],-v[1],v[0],0);}
-double bundle_cost(const std::vector<M>& rotations,const std::vector<Edge>& edges){
+V scaled_ray(V ray,double log_scale){
+    double inv=std::exp(-log_scale);return unit(V(ray[0]*inv,ray[1]*inv,ray[2]));
+}
+V focal_derivative(V ray){
+    V d(-ray[0],-ray[1],0);return d-ray*ray.dot(d);
+}
+double bundle_cost(const std::vector<M>& rotations,const std::vector<Edge>& edges,double log_scale){
     constexpr double delta=.008;double cost=0;
     for(const auto& e:edges)for(size_t i=0;i<e.rays_a.size();++i){
-        double n=cv::norm(rotations[e.a]*e.rays_a[i]-rotations[e.b]*e.rays_b[i]);
+        double n=cv::norm(rotations[e.a]*scaled_ray(e.rays_a[i],log_scale)-rotations[e.b]*scaled_ray(e.rays_b[i],log_scale));
         cost+=n<=delta?.5*n*n:delta*(n-.5*delta);
     }
     return cost;
 }
-void refine_bundle(std::vector<M>& rotations,const std::vector<Edge>& edges){
-    int n=int(3*(rotations.size()-1));double damping=1e-4;
-    double cost=bundle_cost(rotations,edges);
+double refine_bundle(std::vector<M>& rotations,const std::vector<Edge>& edges,bool optimize_focal){
+    int poses=int(3*(rotations.size()-1)),n=poses+(optimize_focal?1:0);
+    double damping=1e-4,log_scale=0;
+    double cost=bundle_cost(rotations,edges,log_scale);
     for(int iteration=0;iteration<30;++iteration){
         cv::Mat normal=cv::Mat::zeros(n,n,CV_64F),gradient=cv::Mat::zeros(n,1,CV_64F);
         for(const auto& e:edges)for(size_t i=0;i<e.rays_a.size();++i){
-            V a=rotations[e.a]*e.rays_a[i],b=rotations[e.b]*e.rays_b[i],res=a-b;
+            V ra=scaled_ray(e.rays_a[i],log_scale),rb=scaled_ray(e.rays_b[i],log_scale);
+            V a=rotations[e.a]*ra,b=rotations[e.b]*rb,res=a-b;
+            V jf=rotations[e.a]*focal_derivative(ra)-rotations[e.b]*focal_derivative(rb);
+
             double weight=std::min(1.,.008/std::max(1e-12,cv::norm(res)));
             M j[2]={-skew(a),skew(b)};size_t ids[2]={e.a,e.b};
+            if(optimize_focal){
+                gradient.at<double>(poses)+=weight*jf.dot(res);
+                normal.at<double>(poses,poses)+=weight*jf.dot(jf);
+            }
             for(int s=0;s<2;++s)if(ids[s]){
                 int row=int(3*(ids[s]-1));V g=j[s].t()*res;
                 for(int k=0;k<3;++k)gradient.at<double>(row+k)+=weight*g[k];
+                if(optimize_focal){
+                    V cross=j[s].t()*jf;
+                    for(int k=0;k<3;++k){
+                        normal.at<double>(row+k,poses)+=weight*cross[k];
+                        normal.at<double>(poses,row+k)+=weight*cross[k];
+                    }
+                }
                 for(int t=0;t<2;++t)if(ids[t]){
                     int col=int(3*(ids[t]-1));M block=j[s].t()*j[t];
                     for(int k=0;k<3;++k)for(int l=0;l<3;++l)normal.at<double>(row+k,col+l)+=weight*block(k,l);
@@ -148,10 +169,13 @@ void refine_bundle(std::vector<M>& rotations,const std::vector<Edge>& edges){
             double length=cv::norm(v);if(length>.1)v*=.1/length;
             M increment;cv::Rodrigues(v,increment);candidate[i]=increment*rotations[i];
         }
-        double next=bundle_cost(candidate,edges);
-        if(std::isfinite(next)&&next<cost){rotations.swap(candidate);double improvement=cost-next;cost=next;damping=std::max(1e-9,damping*.3);if(improvement<1e-12)break;}
+        double trial=log_scale;
+        if(optimize_focal)trial=std::clamp(log_scale+std::clamp(update.at<double>(poses),-.05,.05),std::log(.8),std::log(1.25));
+        double next=bundle_cost(candidate,edges,trial);
+        if(std::isfinite(next)&&next<cost){rotations.swap(candidate);log_scale=trial;double improvement=cost-next;cost=next;damping=std::max(1e-9,damping*.3);if(improvement<1e-12)break;}
         else{damping*=10;if(damping>1e8)break;}
     }
+    return std::exp(log_scale);
 }
 }
 extern "C" hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_reference* refs,size_t count,double* ratio,double* residual){
@@ -183,7 +207,7 @@ extern "C" hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_refer
         *ratio=r;*residual=err;return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }
-extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
+static hdrer_status solve_rotation(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop,bool optimize_focal){
     if(!refs||!focal||!cameras||!loop||count<2||count>16)return HDRER_INVALID_ARGUMENT;
     try{
         std::vector<Feature> features;std::vector<hdrer_rotation_camera> c;
@@ -225,10 +249,20 @@ extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* ref
             if(!std::isfinite(next)||next>=previous)break;
             rotations.swap(candidate);if(previous-next<1e-12)break;previous=next;
         }
-        refine_bundle(rotations,edges);
+        double scale=refine_bundle(rotations,edges,optimize_focal);
+        for(auto& camera:c){camera.fx*=scale;camera.fy*=scale;}
         double worst=0;
         for(auto& e:edges){
-            M error=rotations[e.a]*e.r*rotations[e.b].t();
+            M relative=e.r;
+            if(optimize_focal){
+                M covariance=M::zeros();
+                for(size_t i=0;i<e.rays_a.size();++i){
+                    V a=scaled_ray(e.rays_a[i],std::log(scale)),b=scaled_ray(e.rays_b[i],std::log(scale));
+                    for(int j=0;j<3;++j)for(int k=0;k<3;++k)covariance(j,k)+=a[j]*b[k];
+                }
+                relative=nearest_rotation(covariance);
+            }
+            M error=rotations[e.a]*relative*rotations[e.b].t();
             double a=std::acos(std::clamp((error(0,0)+error(1,1)+error(2,2)-1)*.5,-1.,1.));
             worst=std::max(worst,a);
         }
@@ -236,6 +270,12 @@ extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* ref
         for(size_t i=0;i<count;++i){M R=nearest_rotation(rotations[i]);std::copy_n(R.val,9,c[i].rotation);}
         std::copy(c.begin(),c.end(),cameras);*loop=worst;return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
+}
+extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
+    return solve_rotation(refs,focal,count,cameras,loop,false);
+}
+extern "C" hdrer_status hdrer_rotation_solve_refined(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
+    return solve_rotation(refs,focal,count,cameras,loop,true);
 }
 extern "C" hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* cameras,size_t count,hdrer_projection projection,double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas){
     if(!cameras||!canvas||count<1||count>16||!std::isfinite(scale)||scale<=0||!max_pixels||max_pixels>200000000||(projection!=HDRER_SPHERICAL&&projection!=HDRER_CYLINDRICAL))return HDRER_INVALID_ARGUMENT;
