@@ -20,6 +20,12 @@ import webui
 
 
 class StudioTests(unittest.TestCase):
+    def test_photo_mode_detection(self):
+        self.assertIsNone(webui.photo_mode([]))
+        self.assertEqual(webui.photo_mode([Path("A.JPG"),Path("B.png")]),"jpeg")
+        self.assertEqual(webui.photo_mode([Path("A.DNG"),Path("B.CR3")]),"raw")
+        self.assertEqual(webui.photo_mode([Path("A.JPG"),Path("A.DNG")]),"mixed")
+
     def test_review_requires_exact_partition_and_hashes(self):
         def report():
             return {"images":["a","b","c"],"metadata":[{"sha256":str(i),"exposure":{"log2_relative_signal_proxy":float(i)}} for i in range(3)],
@@ -120,7 +126,15 @@ class StudioTests(unittest.TestCase):
                     project=json.loads(req("api/projects",{"name":"Test"}))["id"]
                     image=np.random.default_rng(1).integers(0,256,(100,140,3),np.uint8)
                     ok,buf=cv.imencode(".png",image);self.assertTrue(ok)
-                    req(f"api/{project}/upload",buf.tobytes(),{"X-Filename":"photo.png"})
+                    with self.assertRaises(urllib.error.HTTPError):
+                        req(f"api/{project}/upload",buf.tobytes(),{"X-Filename":"photo.DNG","X-Photo-Type":"jpeg"})
+                    imported=json.loads(req(f"api/{project}/upload",buf.tobytes(),{"X-Filename":"photo.png","X-Photo-Type":"jpeg"}))
+                    self.assertEqual(imported["import_mode"],"jpeg")
+                    with self.assertRaises(urllib.error.HTTPError):
+                        req(f"api/{project}/upload",buf.tobytes(),{"X-Filename":"photo.DNG","X-Photo-Type":"raw"})
+                    imported=json.loads(req(f"api/{project}"))
+                    self.assertEqual(imported["count"],1)
+                    self.assertEqual(imported["import_mode"],"jpeg")
                     req(f"api/{project}/analyze",{"mode":"jpeg"})
                     for _ in range(100):
                         state=json.loads(req(f"api/{project}"))
