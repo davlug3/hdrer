@@ -1,0 +1,60 @@
+name: Portable native core
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            library: libhdrer_core.so
+          - os: macos-latest
+            library: libhdrer_core.dylib
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy opencv-python-headless
+      - run: cmake -S core -B build/core -DHDRER_SHARED=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/core --parallel
+      - run: ctest --test-dir build/core --output-on-failure
+      - run: python core/tests/parity.py build/core/${{ matrix.library }}
+  android-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross-compile Android core
+        shell: bash
+        run: |
+          set -eu
+          ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$ndk/build/cmake/android.toolchain.cmake"
+          cmake -S core -B build/android -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build/android --parallel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hdrer-core-android-arm64
+          path: build/android/libhdrer_core.a
+          if-no-files-found: error
+  ios-arm64:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross-compile iPhone and iPad core
+        run: |
+          cmake -S core -B build/ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/ios --parallel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hdrer-core-ios-arm64
+          path: build/ios/libhdrer_core.a
+          if-no-files-found: error
