@@ -1,0 +1,18 @@
+# HDRer computational photography studio
+
+Offline, full-resolution, shared native core, with Python/Termux retained as reference.
+Status labels: implemented primitive, integrated, validated on device. Never conflate them.
+
+| Wave | Deliverables | Acceptance gate |
+| --- | --- | --- |
+| 1 | Native stack averaging, majority/clean plate; automatic grouping, RAW, registration parity | numerical parity, invalid masks, motion, real brackets |
+| 2 | Spherical/cylindrical, multi-row, loop closure, seam/multiband, lens/parallax correction | synthetic geometry, real 360 captures, coverage and seam metrics |
+| 3 | Camera2/AVFoundation capture, manual exposure/focus, AEB, RAW, gyro guidance | device-specific capability detection and real captures |
+| 4 | Non-destructive edit recipe, exposure/WB/curves, crop, masks, history | immutable linear master, deterministic preview/export |
+| 5 | HDR display, 360 viewer, ICC/Ultra HDR/GPano, HEIF and metadata | codec and display round trips |
+| 6 | Resource budgets, stage recovery, background jobs, GPU where verified | memory/thermal/device benchmarks |
+| 7 | Automated releases, personal signing, regression UI and real-image validation | install and upgrade tests, no permanent iOS signing promise |
+
+Current increment: dependency-free native stack row primitive (average, observed majority, clean plate); not wired into project workflow or native UI. It uses aligned equal-exposure linear input, an absolute tolerance in the supplied scale, and conservative reference fallback. It is not yet numerical parity with Python's reference-preserving denoiser or consensus implementation. Next integrate disk-backed project storage, alignment, scale-aware thresholds and parity fixtures before enabling native stack mode.
+
+Preserve originals, validity masks, shared scene-linear scale and explicit failure diagnostics. No generated missing detail. All processing remains local. See roadmap.md for Python reference state.

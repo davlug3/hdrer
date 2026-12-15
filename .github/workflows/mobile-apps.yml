@@ -2,6 +2,8 @@ name: Personal mobile builds
 on:
   workflow_dispatch:
   push:
+    tags:
+      - 'v*'
     paths:
       - 'core/**'
       - 'mobile/**'
@@ -76,3 +78,29 @@ jobs:
           name: HDRer-iOS-ARM64-unsigned
           path: artifacts/HDRer-arm64-unsigned.ipa
           if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: HDRer-Android-ARM64-debug
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: HDRer-iOS-ARM64-unsigned
+          path: release
+      - name: Publish immutable experimental build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          cd release
+          sha256sum HDRer-arm64-debug.apk HDRer-arm64-unsigned.ipa > SHA256SUMS.txt
+          gh release create "$TAG" HDRer-arm64-debug.apk HDRer-arm64-unsigned.ipa SHA256SUMS.txt --verify-tag --prerelease --title "HDRer $TAG" --notes "Experimental ARM64 builds. Android debug APK; iOS unsigned IPA requires personal signing. Device validation pending."
