@@ -1,4 +1,5 @@
 #include "blend_policy.h"
+#include "seam_policy.h"
 #include "hdrer/rotation.h"
 #include <algorithm>
 #include <cmath>
@@ -17,9 +18,9 @@ bool rotation_ok(const double* r){
     return std::abs(det-1.)<1e-5;
 }
 }
-extern "C" hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* views,size_t count,
+hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,size_t count,
     hdrer_projection projection,double scale,double theta0,double v0,
-    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,float* output,uint8_t* coverage){
+    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam){
     if(!views||!output||!coverage||count<1||count>16||!dims(width,height)||
        !rows||rows>128||first>=height||rows>height-first||
        (projection!=HDRER_SPHERICAL&&projection!=HDRER_CYLINDRICAL)||
@@ -63,11 +64,13 @@ extern "C" hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* v
                 double feather=std::min({sx+1,sy+1,a.width-sx,a.height-sy,64.});
                 auto& sample=samples[used++];
                 for(int c=0;c<3;++c)sample.color[c]=local[c]/valid;
-                sample.weight=valid*feather;
+                sample.weight=valid*feather;sample.source=unsigned(i+1);
             }
             size_t p=size_t(y)*width+x;coverage[p]=used?1:0;
-            hdrer::robust_blend(samples,used,output+p*3);
+            hdrer::robust_blend(samples,used,output+p*3,seam?seam->at(x,first+y):0);
         }
     }
     return HDRER_OK;
 }
+
+extern "C" hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* v,size_t n,hdrer_projection p,double scale,double theta0,double v0,uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* out,uint8_t* mask){return hdrer::rotational_seamed_rows(v,n,p,scale,theta0,v0,w,h,first,rows,out,mask,nullptr);}

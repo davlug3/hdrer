@@ -4,6 +4,8 @@
 #include "hdrer/panorama.h"
 #include "hdrer/rotation_solve.h"
 #include "hdrer/stack.h"
+#include "seam_policy.h"
+#include <opencv2/stitching/detail/seam_finders.hpp>
 #include <sstream>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -278,6 +280,50 @@ void register_grouped(const fs::path& root,const fs::path& out,const Config& c,h
         register_all(root,dir,angle(c,i),group_tick,&gp);
     }
 }
+// Pairwise graph cuts on a bounded common-projection proxy. Proxy colors
+// are log-compressed only for seam costs, never for final HDR samples.
+hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
+    const std::vector<hdrer_rotational_view>& rv,const hdrer_rotation_canvas& canvas,
+    int projection,uint32_t w,uint32_t h,hdrer_project_progress cb,void* ctx){
+    hdrer::SeamMap seam;
+    size_t n=projection>=0?rv.size():views.size();
+    seam.scale=std::min(1.,384./std::max(w,h));
+    seam.width=std::max(1u,uint32_t(std::floor(w*seam.scale)));
+    seam.height=std::max(1u,uint32_t(std::floor(h*seam.scale)));
+    const uint32_t pw=seam.width,ph=seam.height;
+    // Tiny projected dimensions cannot support a meaningful spatial seam.
+    if(pw<2||ph<2)return {};
+    std::vector<cv::UMat> images,masks;
+    std::vector<cv::Mat> originals;
+    std::vector<cv::Point> corners(n,cv::Point(0,0));
+    for(size_t i=0;i<n;++i){
+        cv::Mat image(int(ph),int(pw),CV_32FC3),mask(int(ph),int(pw),CV_8U);
+        hdrer_panorama_view pv{};
+        if(projection<0){
+            pv=views[i];
+            const double t=(seam.scale-1.)*.5;
+            for(int k=0;k<3;++k){pv.transform[k]=seam.scale*views[i].transform[k]+t*views[i].transform[6+k];pv.transform[3+k]=seam.scale*views[i].transform[3+k]+t*views[i].transform[6+k];}
+        }
+        for(uint32_t y=0;y<ph;y+=32){
+            uint32_t rows=std::min(32u,ph-y);
+            if(projection>=0)check(hdrer_rotation_blend_rows(&rv[i],1,static_cast<hdrer_projection>(projection),canvas.scale*seam.scale,canvas.theta0,canvas.v0,pw,ph,y,rows,image.ptr<float>(y),mask.ptr<uint8_t>(y)));
+            else check(hdrer_panorama_blend_rows(&pv,1,pw,ph,y,rows,image.ptr<float>(y),mask.ptr<uint8_t>(y)));
+            tick(cb,ctx,uint32_t(i*ph+y+rows),uint32_t((n+1)*ph));
+        }
+        for(uint32_t y=0;y<ph;++y){float* row=image.ptr<float>(y);for(uint32_t x=0;x<pw*3;++x)row[x]=float(32.*std::log1p(double(row[x])));}
+        mask*=255;
+        originals.push_back(mask.clone());
+        images.push_back(image.getUMat(cv::ACCESS_READ));masks.push_back(mask.getUMat(cv::ACCESS_RW));
+    }
+    cv::detail::GraphCutSeamFinder finder(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+    finder.find(images,corners,masks);
+    seam.labels.assign(size_t(pw)*ph,0);
+    for(size_t i=0;i<n;++i){auto mask=masks[i].getMat(cv::ACCESS_READ);for(uint32_t y=0;y<ph;++y)for(uint32_t x=0;x<pw;++x){size_t j=size_t(y)*pw+x;if(!seam.labels[j]&&mask.at<uint8_t>(y,x)&&originals[i].at<uint8_t>(y,x))seam.labels[j]=uint8_t(i+1);}}
+    // Never require a proxy label to establish full-resolution coverage.
+    // Any uncovered/ambiguous proxy cell falls back to the robust compositor.
+    tick(cb,ctx,uint32_t((n+1)*ph),uint32_t((n+1)*ph));
+    return seam;
+}
 void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hdrer_project_progress cb,void* ctx){
     size_t n=c.groups.size();
     std::vector<Size> sizes;std::vector<std::unique_ptr<Map>> ref_storage;
@@ -331,12 +377,20 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     uint32_t w=rotational?canvas.width:geometry.width,h=rotational?canvas.height:geometry.height;size_t area=size_t(w)*h,covered=0;
     Map hdr(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
     GroupProgress gp{cb,ctx,uint32_t(n+1),uint32_t(n+2)};
+    // Split the final stage progress between proxy seams and rendering.
+    GroupProgress seam_progress{cb,ctx,uint32_t(n+1),uint32_t(n+2)};
+    auto seam=optimize_seams(views,rotational_views,canvas,c.projection,w,h,
+        [](void* context,uint32_t done,uint32_t total)->int{auto* p=static_cast<GroupProgress*>(context);return group_tick(p,done,total*4);},&seam_progress);
+    if(!seam.labels.empty()){
+        save(out/"seam.txt",std::to_string(seam.width)+" "+std::to_string(seam.height)+" graph-cut-color-gradient\n");
+        Map labels(out/"seam.u8",seam.labels.size());std::copy(seam.labels.begin(),seam.labels.end(),labels.ptr<uint8_t>());labels.sync();
+    }
     for(uint32_t first=0;first<h;first+=32){
         uint32_t rows=std::min(32u,h-first);size_t offset=size_t(first)*w;
-        if(rotational)check(hdrer_rotation_blend_rows(rotational_views.data(),n,static_cast<hdrer_projection>(c.projection),canvas.scale,canvas.theta0,canvas.v0,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
-        else check(hdrer_panorama_blend_rows(views.data(),n,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
+        if(rotational)check(hdrer::rotational_seamed_rows(rotational_views.data(),n,static_cast<hdrer_projection>(c.projection),canvas.scale,canvas.theta0,canvas.v0,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam));
+        else check(hdrer::planar_seamed_rows(views.data(),n,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam));
         for(size_t j=0;j<size_t(rows)*w;++j)covered+=mask.ptr<uint8_t>()[offset+j]!=0;
-        tick(group_tick,&gp,first+rows,h);
+        tick(group_tick,&gp,h+3*(first+rows),4*h);
     }
     require(covered>0);hdr.sync();mask.sync();
     std::ostringstream report;

@@ -43,3 +43,6 @@ Automatic rotational projects now refine one shared focal scale jointly with cam
 
 ### Native overlap rejection
 Planar and rotational compositors use a deterministic weighted radiance medoid and smooth rejection of inconsistent samples. Consistent overlap retains feather blending, explicit coverage and common scene-linear radiance. This reduces ghost averages, but is not a spatially optimized seam; exposure mismatch, moving objects, parallax and hard transitions can still cause artifacts. No per-view gains are applied.
+
+### Graph-cut panorama seams
+Grouped HDR projects estimate pairwise color-gradient graph-cut seams on a common projection proxy bounded to 384 pixels on its longest axis. Proxy log compression is used only for seam costs. Full-resolution rendering uses the seam label as a preferred radiance consensus observation when valid; actual coverage always comes from the full-resolution source masks. `merge/seam.txt` and `merge/seam.u8` record the proxy dimensions and source labels. The graph cut is not a globally optimal multi-label solution; periodic longitude seam costs and Laplacian multiband blending remain unimplemented.

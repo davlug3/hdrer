@@ -1,4 +1,5 @@
 #include "blend_policy.h"
+#include "seam_policy.h"
 #include "hdrer/panorama.h"
 #include <opencv2/core.hpp>
 #include <opencv2/features2d.hpp>
@@ -169,8 +170,8 @@ extern "C" hdrer_status hdrer_panorama_solve(const hdrer_panorama_reference* ref
         return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }
-extern "C" hdrer_status hdrer_panorama_blend_rows(const hdrer_panorama_view* views,size_t count,
-    uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* output,uint8_t* coverage){
+hdrer_status hdrer::planar_seamed_rows(const hdrer_panorama_view* views,size_t count,
+    uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam){
     if(!views||!output||!coverage||count<1||count>16||!dims(w,h)||!rows||rows>128||first>=h||rows>h-first)return HDRER_INVALID_ARGUMENT;
     try{
         std::vector<H> inverses(count);
@@ -198,11 +199,13 @@ extern "C" hdrer_status hdrer_panorama_blend_rows(const hdrer_panorama_view* vie
                 double feather=std::min({p.x+1,p.y+1,v.width-p.x,v.height-p.y,64.});
                 auto& sample=samples[used++];
                 for(int c=0;c<3;++c)sample.color[c]=local[c]/valid;
-                sample.weight=valid*feather;
+                sample.weight=valid*feather;sample.source=unsigned(i+1);
             }
             size_t offset=size_t(y)*w+x;coverage[offset]=used?1:0;
-            hdrer::robust_blend(samples,used,output+offset*3);
+            hdrer::robust_blend(samples,used,output+offset*3,seam?seam->at(x,first+y):0);
         }
         return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }
+
+extern "C" hdrer_status hdrer_panorama_blend_rows(const hdrer_panorama_view* v,size_t n,uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* out,uint8_t* mask){return hdrer::planar_seamed_rows(v,n,w,h,first,rows,out,mask,nullptr);}
