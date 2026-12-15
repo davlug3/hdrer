@@ -85,3 +85,17 @@ for projection in (0,1):
     assert abs(canvas.theta0+np.pi)<1e-9
     assert lib.hdrer_rotation_bounds(ring,8,projection,400,100,C.byref(canvas))!=0
 print("Periodic horizontal ring bounds passed")
+
+# Multi-row synthetic capture with yaw and pitch, unordered references.
+pitch=.12
+P=np.array([[1,0,0],[0,np.cos(pitch),-np.sin(pitch)],[0,np.sin(pitch),np.cos(pitch)]])
+poses=[np.eye(3),R@P,P,R]
+images=[cv.warpPerspective(a,K@pose.T@np.linalg.inv(K),(w,h)) for pose in poses]
+refs4=(Ref*4)(*[Ref(x.ctypes.data_as(C.POINTER(C.c_uint8)),w,h,x.strides[0]) for x in images])
+cams4=(Camera*4)()
+assert lib.hdrer_rotation_solve(refs4,(C.c_double*4)(f,f,f,f),4,cams4,C.byref(loop))==0
+for cam,pose in zip(cams4,poses):
+    np.testing.assert_allclose(np.array(cam.rotation).reshape(3,3),pose,atol=.03)
+canvas=Canvas()
+assert lib.hdrer_rotation_bounds(cams4,4,0,f,200000000,C.byref(canvas))==0
+print("Multi-row fixed-intrinsics rotational bundle refinement passed")
