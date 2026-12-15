@@ -324,8 +324,8 @@ struct StudioView: View {
                     if studio.draftMode < 0 {
                     Picker("Panorama projection", selection: $studio.projection) {
                         Text("Planar").tag(-1)
-                        Text("Spherical (partial)").tag(0)
-                        Text("Cylindrical (partial)").tag(1)
+                        Text("Spherical (experimental)").tag(0)
+                        Text("Cylindrical (experimental)").tag(1)
                     }.disabled(studio.busy)
                     if studio.projection >= 0 {
                         TextField("Focal ratio (blank = auto)", text: $studio.focalRatioText).keyboardType(.decimalPad).disabled(studio.busy)
@@ -430,7 +430,7 @@ struct StudioView: View {
                     }
                 }
                 Section {
-                    Text("Offline computational photography development build. Keep the app open during processing. Completed stages survive interruptions. Panoramas use experimental feather blending. Rotational projections require calibration and support partial views only. RAW is not available yet.").font(.caption)
+                    Text("Offline computational photography development build. Keep the app open during processing. Completed stages survive interruptions. Panoramas use experimental feather blending. Rotational projections support partial views and experimental horizontal 360° rings. Polar coverage is unsupported. RAW is not available yet.").font(.caption)
                 }
             }
             .navigationTitle("HDRer")

@@ -45,3 +45,5 @@ Both mobile apps now show review thumbnails and display the analyzer's explicit 
 Partial spherical/cylindrical HDR: select the projection in a new HDR project, enter calibrated focal pixels / encoded width, and add at least two bracket groups. No automatic focal estimation or planar fallback. HDR output and stage controls are unchanged. Physical-device and real-photo validation pending.
 
 Leave the rotational focal ratio blank to request experimental automatic focal calibration. Unobservable or inconsistent geometry fails explicitly; manual calibration remains available. Same lens/framing and near-pure rotation required.
+
+Experimental rotational projects can now produce a periodic 360-degree horizontal canvas when the estimated camera footprints pass continuous-ring coverage checks. Missing pixels remain masked. Pole-to-pole coverage is not supported; real 360 capture testing remains pending.

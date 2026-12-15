@@ -204,13 +204,50 @@ extern "C" hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* camer
         }
         std::sort(longitude.begin(),longitude.end());double gap=0,start=0;
         for(size_t i=0;i<longitude.size();++i){double next=i+1<longitude.size()?longitude[i+1]:longitude[0]+2*pi;double d=next-longitude[i];if(d>gap){gap=d;start=next;}}
-        if(gap<.1)return HDRER_NUMERIC_ERROR;
+        // A dense boundary sample alone cannot establish closure. Verify a
+        // continuous horizontal ring of rays inside actual camera footprints.
+        // Use half-pixel angular steps at output scale, with a bounded minimum.
+        bool full=false;
+        if(gap<.1){
+            if(scale>32766/(2*pi))return HDRER_INVALID_ARGUMENT;
+            const int samples=std::max(720,int(std::ceil(4*pi*scale)));
+            // Search for a common latitude, allowing a pitched capture ring.
+            for(int row=0;row<=32&&!full;++row){
+                double v=low+(high-low)*row/32.;
+                if(row==0)v=(low+high)*.5;
+                bool complete=true;
+                for(int x=0;x<samples&&complete;++x){
+                    double theta=2*pi*(x+.5)/samples;
+                    double radial=projection==HDRER_SPHERICAL?std::cos(v):1.;
+                    V ray(radial*std::sin(theta),projection==HDRER_SPHERICAL?std::sin(v):v,radial*std::cos(theta));
+                    bool seen=false;
+                    for(size_t i=0;i<count&&!seen;++i){
+                        const auto& c=cameras[i];V q=M(c.rotation).t()*ray;
+                        if(q[2]<=1e-10)continue;
+                        double px=c.fx*q[0]/q[2]+c.cx,py=c.fy*q[1]/q[2]+c.cy;
+                        seen=px>=1&&py>=1&&px<=c.width-2.&&py<=c.height-2.;
+                    }
+                    complete=seen;
+                }
+                full=complete;
+            }
+            if(!full)return HDRER_NUMERIC_ERROR;
+        }
         // Two-pixel conservative padding for sampled partial-view bounds.
         double theta0=start-2/scale,v0=low-2/scale,end=high+2/scale;
         if(projection==HDRER_SPHERICAL){v0=std::max(v0,-pi/2);end=std::min(end,pi/2);}
-        double w=std::ceil((2*pi-gap)*scale+4),h=std::ceil((end-v0)*scale);
+        double w;
+        if(full){
+            // Exact periodic longitude lattice, without a duplicated seam column.
+            w=std::ceil(2*pi*scale);
+            scale=w/(2*pi);
+            theta0=-pi;
+            v0=low-2/scale;end=high+2/scale;
+            if(projection==HDRER_SPHERICAL){v0=std::max(v0,-pi/2);end=std::min(end,pi/2);}
+        }else w=std::ceil((2*pi-gap)*scale+4);
+        double h=std::ceil((end-v0)*scale);
         if(projection==HDRER_SPHERICAL&&v0+h/scale>pi/2)h=std::floor((pi/2-v0)*scale);
-        if(w<1||h<1||w>32766||h>32766||w*h>max_pixels||w/scale>2*pi)return HDRER_INVALID_ARGUMENT;
+        if(w<1||h<1||w>32766||h>32766||w*h>max_pixels||w/scale>2*pi+1e-8)return HDRER_INVALID_ARGUMENT;
         *canvas={uint32_t(w),uint32_t(h),scale,theta0,v0};return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }

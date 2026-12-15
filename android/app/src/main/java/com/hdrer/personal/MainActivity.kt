@@ -295,7 +295,7 @@ class MainActivity : ComponentActivity() {
                 for (option in -1..1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = projection == option, onClick = { projection = option }, enabled = !busy)
-                        Text(when(option) { 0 -> "Spherical (partial)"; 1 -> "Cylindrical (partial)"; else -> "Planar" })
+                        Text(when(option) { 0 -> "Spherical (experimental)"; 1 -> "Cylindrical (experimental)"; else -> "Planar" })
                     }
                 }
                 if (projection >= 0) {
@@ -394,7 +394,7 @@ class MainActivity : ComponentActivity() {
                     exportFile = File(project, "preview/preview.png"); exporter.launch("preview.png")
                 }) { Text("Export PNG preview") }
             }
-            Text("Keep the app open during processing. Completed stages survive an interruption. Panoramas use experimental feather blending. Rotational projections require calibration and support partial views only. RAW is not available yet.",
+            Text("Keep the app open during processing. Completed stages survive an interruption. Panoramas use experimental feather blending. Rotational projections support partial views and experimental horizontal 360° rings. Polar coverage is unsupported. RAW is not available yet.",
                 style = MaterialTheme.typography.bodySmall)
         }
         if (confirmClear) {

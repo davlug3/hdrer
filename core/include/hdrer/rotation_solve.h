@@ -23,8 +23,9 @@ hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_reference* refs,
 hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const double* focal,
     size_t count,hdrer_rotation_camera* cameras,double* max_loop_radians);
 /* Conservative sampled boundary canvas, using caller-selected scale.
- * Supports partial panoramas and longitude seam crossing. Rejects polar
- * coverage and ambiguous near-full-circle bounds rather than guessing. */
+ * Supports partial panoramas and verified 360-degree horizontal rings.
+ * Full-ring scale may increase by less than one pixel per revolution to
+ * obtain an exact periodic grid. Rejects polar and ambiguous ring coverage. */
 hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* cameras,size_t count,
     hdrer_projection projection,double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas);
 #ifdef __cplusplus

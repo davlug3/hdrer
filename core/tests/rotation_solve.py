@@ -70,3 +70,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert lib.hdrer_project_run(r,2,cancel,None)!=0
         assert not (root/"pending-merge").exists()
 print("Rotational project stage, export and cancellation checks passed")
+
+# Explicit camera ring: verifies periodic longitude bounds independently
+# of feature matching, and rejects an oversized output budget.
+ring=(Camera*8)()
+for i in range(8):
+    theta=2*np.pi*i/8
+    rot=np.array([[np.cos(theta),0,np.sin(theta)],[0,1,0],[-np.sin(theta),0,np.cos(theta)]])
+    ring[i]=Camera(w,h,400,400,(w-1)/2,(h-1)/2,(C.c_double*9)(*rot.ravel()))
+for projection in (0,1):
+    canvas=Canvas()
+    assert lib.hdrer_rotation_bounds(ring,8,projection,400,200000000,C.byref(canvas))==0
+    assert abs(canvas.width/canvas.scale-2*np.pi)<1e-9
+    assert abs(canvas.theta0+np.pi)<1e-9
+    assert lib.hdrer_rotation_bounds(ring,8,projection,400,100,C.byref(canvas))!=0
+print("Periodic horizontal ring bounds passed")
