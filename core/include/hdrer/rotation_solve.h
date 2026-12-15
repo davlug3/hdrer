@@ -43,6 +43,10 @@ hdrer_status hdrer_rotation_solve_refined(const hdrer_panorama_reference* refs,c
  * obtain an exact periodic grid. Rejects polar and ambiguous ring coverage. */
 hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* cameras,size_t count,
     hdrer_projection projection,double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas);
+/* Bounds from calibrated distorted sensor footprints. */
+hdrer_status hdrer_rotation_bounds_distorted(const hdrer_rotation_camera* cameras,
+    const hdrer_lens_distortion* distortion,size_t count,hdrer_projection projection,
+    double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas);
 #ifdef __cplusplus
 }
 #endif

@@ -88,18 +88,23 @@ struct Map{
     void sync(){require(!writable|| (msync(data,length,MS_SYNC)==0&&fsync(fd)==0));}
 };
 using Photo=std::unique_ptr<hdrer_photo,decltype(&hdrer_photo_close)>;
-struct Config{size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;};
+struct Config{size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
-    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2"||version=="HDRER3"||version=="HDRER4")&&c.count>=2&&c.count<=((version=="HDRER2"||version=="HDRER4")?64:16)&&(c.method==0||c.method==1));
+    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2"||version=="HDRER3"||(version=="HDRER4"||version=="HDRER5"))&&c.count>=2&&c.count<=((version=="HDRER2"||(version=="HDRER4"||version=="HDRER5"))?64:16)&&(c.method==0||c.method==1));
     for(size_t i=0;i<c.count;++i){float t;require(bool(in>>t)&&std::isfinite(t)&&t>0);c.times.push_back(t);}
-    if(version=="HDRER2"||version=="HDRER4"){
+    if(version=="HDRER2"||(version=="HDRER4"||version=="HDRER5")){
         size_t n=0,total=0;require(bool(in>>n)&&n>=2&&n<=16);
         for(size_t i=0;i<n;++i){size_t k;require(bool(in>>k)&&k>=2&&k<=16);c.groups.push_back(k);total+=k;}
         require(total==c.count);
     }else c.groups.push_back(c.count);
-    if(version=="HDRER4"){require(bool(in>>c.projection>>c.focal_ratio)&&(c.projection==0||c.projection==1)&&std::isfinite(c.focal_ratio)&&(c.focal_ratio==0||(c.focal_ratio>=.15&&c.focal_ratio<=10)));}
+    if((version=="HDRER4"||version=="HDRER5")){require(bool(in>>c.projection>>c.focal_ratio)&&(c.projection==0||c.projection==1)&&std::isfinite(c.focal_ratio)&&(c.focal_ratio==0||(c.focal_ratio>=.15&&c.focal_ratio<=10)));}
+    if(version=="HDRER5")for(size_t i=0;i<c.groups.size();++i){
+        hdrer_rotation_camera k{};hdrer_lens_distortion d{};
+        require(bool(in>>k.width>>k.height>>k.fx>>k.fy>>k.cx>>k.cy>>d.k1>>d.k2>>d.p1>>d.p2>>d.k3));
+        c.intrinsics.push_back(k);c.distortion.push_back(d);
+    }
     if(version=="HDRER3"){require(c.method==1&&bool(in>>c.stack_mode)&&c.stack_mode>=0&&c.stack_mode<=2);}
     return c;
 }
@@ -285,7 +290,7 @@ void register_grouped(const fs::path& root,const fs::path& out,const Config& c,h
 // are log-compressed only for seam costs, never for final HDR samples.
 hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
     const std::vector<hdrer_rotational_view>& rv,const hdrer_rotation_canvas& canvas,
-    int projection,uint32_t w,uint32_t h,hdrer_project_progress cb,void* ctx){
+    int projection,uint32_t w,uint32_t h,const hdrer_lens_distortion* distortion,hdrer_project_progress cb,void* ctx){
     hdrer::SeamMap seam;
     size_t n=projection>=0?rv.size():views.size();
     const bool periodic=projection>=0&&std::abs(w/canvas.scale-2*std::acos(-1.))<1e-8;
@@ -309,7 +314,7 @@ hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
         }
         for(uint32_t y=0;y<ph;y+=32){
             uint32_t rows=std::min(32u,ph-y);
-            if(projection>=0)check(hdrer_rotation_blend_rows(&rv[i],1,static_cast<hdrer_projection>(projection),canvas.scale*seam.scale,canvas.theta0,canvas.v0,pw,ph,y,rows,image.ptr<float>(y),mask.ptr<uint8_t>(y)));
+            if(projection>=0)check(hdrer::rotational_seamed_rows(&rv[i],1,static_cast<hdrer_projection>(projection),canvas.scale*seam.scale,canvas.theta0,canvas.v0,pw,ph,y,rows,image.ptr<float>(y),mask.ptr<uint8_t>(y),nullptr,distortion?distortion+i:nullptr));
             else check(hdrer_panorama_blend_rows(&pv,1,pw,ph,y,rows,image.ptr<float>(y),mask.ptr<uint8_t>(y)));
             tick(cb,ctx,uint32_t(i*ph+y+rows),uint32_t((n+1)*ph));
         }
@@ -335,7 +340,7 @@ hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
 size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
     const std::vector<hdrer_rotational_view>& rv,const hdrer_rotation_canvas& canvas,
     int projection,uint32_t w,uint32_t h,uint32_t first,uint32_t rows,
-    const hdrer::SeamMap& seam,float* output,hdrer_project_progress cb,void* ctx){
+    const hdrer::SeamMap& seam,const hdrer_lens_distortion* distortion,float* output,hdrer_project_progress cb,void* ctx){
     if(seam.labels.empty())return 0;
     size_t n=projection>=0?rv.size():views.size(),changed=0;
     constexpr uint32_t halo=hdrer::MultibandTile::halo;
@@ -350,7 +355,7 @@ size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
             cv::Mat color(int(th),int(tw),CV_32FC3),valid(int(th),int(tw),CV_8U),selection(int(th),int(tw),CV_8U);
             if(projection>=0){
                 // Split narrow rings into chunks no wider than one revolution.
-                for(uint32_t start=0;start<tw;){uint32_t cols=std::min(w,tw-start);cv::Mat cpart(int(th),int(cols),CV_32FC3),mpart(int(th),int(cols),CV_8U);check(hdrer_rotation_blend_rows(&rv[i],1,static_cast<hdrer_projection>(projection),canvas.scale,canvas.theta0+(x0+int(start))/canvas.scale,canvas.v0+top/canvas.scale,cols,th,0,th,cpart.ptr<float>(),mpart.ptr<uint8_t>()));cpart.copyTo(color.colRange(start,start+cols));mpart.copyTo(valid.colRange(start,start+cols));start+=cols;}
+                for(uint32_t start=0;start<tw;){uint32_t cols=std::min(w,tw-start);cv::Mat cpart(int(th),int(cols),CV_32FC3),mpart(int(th),int(cols),CV_8U);check(hdrer::rotational_seamed_rows(&rv[i],1,static_cast<hdrer_projection>(projection),canvas.scale,canvas.theta0+(x0+int(start))/canvas.scale,canvas.v0+top/canvas.scale,cols,th,0,th,cpart.ptr<float>(),mpart.ptr<uint8_t>(),nullptr,distortion?distortion+i:nullptr));cpart.copyTo(color.colRange(start,start+cols));mpart.copyTo(valid.colRange(start,start+cols));start+=cols;}
             }
             else{
                 auto pv=views[i];for(int k=0;k<3;++k){pv.transform[k]-=x0*pv.transform[6+k];pv.transform[3+k]-=top*pv.transform[6+k];}
@@ -379,7 +384,13 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     std::vector<double> matrices(n*9);hdrer_panorama_geometry geometry{};
     std::vector<hdrer_rotation_camera> cameras(n);hdrer_rotation_canvas canvas{};double loop=0;
     bool rotational=c.projection>=0;
-    if(rotational){
+    if(rotational&&!c.intrinsics.empty()){
+        check(hdrer_rotation_solve_distorted(refs.data(),c.intrinsics.data(),c.distortion.data(),n,cameras.data(),&loop));
+        std::vector<double> scales;for(auto& k:cameras)scales.push_back(k.fx);
+        std::sort(scales.begin(),scales.end());
+        check(hdrer_rotation_bounds_distorted(cameras.data(),c.distortion.data(),n,static_cast<hdrer_projection>(c.projection),scales[n/2],200000000,&canvas));
+        save(out/"focal.txt","calibrated-profile\n");
+    }else if(rotational){
         double ratio=c.focal_ratio,calibration_residual=0;
         if(ratio==0)check(hdrer_rotation_estimate_focal(refs.data(),n,&ratio,&calibration_residual));
         std::vector<double> focal;for(auto s:sizes)focal.push_back(ratio*s.w);
@@ -419,7 +430,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     GroupProgress gp{cb,ctx,uint32_t(n+1),uint32_t(n+2)};
     // Split the final stage progress between proxy seams and rendering.
     GroupProgress seam_progress{cb,ctx,uint32_t(n+1),uint32_t(n+2)};
-    auto seam=optimize_seams(views,rotational_views,canvas,c.projection,w,h,
+    auto seam=optimize_seams(views,rotational_views,canvas,c.projection,w,h,c.distortion.empty()?nullptr:c.distortion.data(),
         [](void* context,uint32_t done,uint32_t total)->int{auto* p=static_cast<GroupProgress*>(context);return group_tick(p,done,total*4);},&seam_progress);
     if(!seam.labels.empty()){
         save(out/"seam.txt",std::to_string(seam.width)+" "+std::to_string(seam.height)+" graph-cut-color-gradient\n");
@@ -428,9 +439,9 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     size_t multiband_pixels=0;
     for(uint32_t first=0;first<h;first+=32){
         uint32_t rows=std::min(32u,h-first);size_t offset=size_t(first)*w;
-        if(rotational)check(hdrer::rotational_seamed_rows(rotational_views.data(),n,static_cast<hdrer_projection>(c.projection),canvas.scale,canvas.theta0,canvas.v0,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam));
+        if(rotational)check(hdrer::rotational_seamed_rows(rotational_views.data(),n,static_cast<hdrer_projection>(c.projection),canvas.scale,canvas.theta0,canvas.v0,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam,c.distortion.empty()?nullptr:c.distortion.data()));
         else check(hdrer::planar_seamed_rows(views.data(),n,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam));
-        multiband_pixels+=multiband_strip(views,rotational_views,canvas,c.projection,w,h,first,rows,seam,hdr.ptr<float>()+offset*3,[](void* context,uint32_t done,uint32_t total)->int{return group_tick(context,total+3*done,4*total);},&gp);
+        multiband_pixels+=multiband_strip(views,rotational_views,canvas,c.projection,w,h,first,rows,seam,c.distortion.empty()?nullptr:c.distortion.data(),hdr.ptr<float>()+offset*3,[](void* context,uint32_t done,uint32_t total)->int{return group_tick(context,total+3*done,4*total);},&gp);
         for(size_t j=0;j<size_t(rows)*w;++j)covered+=mask.ptr<uint8_t>()[offset+j]!=0;
         tick(group_tick,&gp,h+3*(first+rows),4*h);
     }
@@ -487,7 +498,7 @@ void preview(const fs::path& root,const fs::path& out,Size s,hdrer_project_progr
     fs::remove(out/"scratch.u16");
 }
 }
-static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio){
+static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio,const hdrer_rotation_camera* intrinsics=nullptr,const hdrer_lens_distortion* distortion=nullptr){
     if(!root||!paths||!groups||!group_count||group_count>16||count<2||count>64||(method!=0&&method!=1))return HDRER_INVALID_ARGUMENT;
     if(projection!=-1&&(group_count<2||(projection!=0&&projection!=1)||!std::isfinite(focal_ratio)||(focal_ratio!=0&&(focal_ratio<.15||focal_ratio>10))))return HDRER_INVALID_ARGUMENT;
     size_t sum=0;
@@ -505,16 +516,28 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
                 // No silent orientation mismatch: first prototype requires normal orientation.
                 require(info[i].orientation==0||info[i].orientation==1);
             }
+            if(intrinsics){
+                size_t offset=0;
+                for(size_t g=0;g<group_count;++g){
+                    const auto& k=intrinsics[g];const auto& d=distortion[g];
+                    require(k.width&&k.height&&k.fx>0&&k.fy>0);
+                    for(double v:{k.fx,k.fy,k.cx,k.cy})require(std::isfinite(v));
+                    for(double v:{d.k1,d.k2,d.p1,d.p2,d.k3})require(std::isfinite(v)&&std::abs(v)<=3);
+                    for(size_t j=0;j<groups[g];++j)require(info[offset+j].width==k.width&&info[offset+j].height==k.height);
+                    offset+=groups[g];
+                }
+            }
             check(hdrer_photo_exposure_schedule(info.data(),count,times.data()));
             size_t start=0;
             for(size_t i=0;i<group_count;++i){
                 auto begin=times.begin()+start,end=begin+groups[i];
                 require(*std::min_element(begin,end)<*std::max_element(begin,end));start+=groups[i];
             }
-            std::ofstream out(r/"project.txt");out<<(projection>=0?"HDRER4 ":group_count==1?"HDRER1 ":"HDRER2 ")<<count<<" "<<method<<" "<<std::setprecision(9);
+            std::ofstream out(r/"project.txt");out<<(intrinsics?"HDRER5 ":projection>=0?"HDRER4 ":group_count==1?"HDRER1 ":"HDRER2 ")<<count<<" "<<method<<" "<<std::setprecision(9);
             for(auto t:times)out<<t<<" ";
             if(group_count>1){out<<group_count<<" ";for(size_t i=0;i<group_count;++i)out<<groups[i]<<" ";}
             if(projection>=0)out<<projection<<" "<<std::setprecision(17)<<focal_ratio;
+            if(intrinsics)for(size_t g=0;g<group_count;++g){const auto& k=intrinsics[g];const auto& d=distortion[g];out<<" "<<k.width<<" "<<k.height<<" "<<k.fx<<" "<<k.fy<<" "<<k.cx<<" "<<k.cy<<" "<<d.k1<<" "<<d.k2<<" "<<d.p1<<" "<<d.p2<<" "<<d.k3;}
             out.close();require(bool(out));
             return HDRER_OK;
         }catch(...){fs::remove_all(r);throw;}
@@ -527,6 +550,10 @@ extern "C" hdrer_status hdrer_project_create_grouped(const char* root,const char
 extern "C" hdrer_status hdrer_project_create_rotational(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio){
     if(projection!=0&&projection!=1)return HDRER_INVALID_ARGUMENT;
     return create_grouped(root,paths,count,groups,group_count,method,projection,focal_ratio);
+}
+extern "C" hdrer_status hdrer_project_create_calibrated(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,const hdrer_rotation_camera* k,const hdrer_lens_distortion* d){
+    if(!k||!d||(projection!=0&&projection!=1))return HDRER_INVALID_ARGUMENT;
+    return create_grouped(root,paths,count,groups,group_count,method,projection,0,k,d);
 }
 extern "C" hdrer_status hdrer_project_create(const char* root,const char* const* paths,size_t count,int method){
     if(count>16)return HDRER_INVALID_ARGUMENT;

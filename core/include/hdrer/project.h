@@ -1,6 +1,7 @@
 #ifndef HDRER_PROJECT_H
 #define HDRER_PROJECT_H
 #include "hdrer/core.h"
+#include "hdrer/rotation_solve.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -24,6 +25,10 @@ hdrer_status hdrer_project_create_grouped(const char* root,const char* const* pa
  * No automatic fallback to planar. Existing project stages and HDR output. */
 hdrer_status hdrer_project_create_rotational(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method,int projection,double focal_ratio);
+/* Explicit calibration per angle group; native encoded dimensions must match. */
+hdrer_status hdrer_project_create_calibrated(const char* root,const char* const* paths,size_t count,
+    const uint32_t* group_sizes,size_t group_count,int method,int projection,
+    const hdrer_rotation_camera* intrinsics,const hdrer_lens_distortion* distortion);
 /* Experimental SDR stack: 2..16 equal-exposure compatible JPEG/PNG inputs.
  * mode: 0 average, 1 majority, 2 clean plate. Uses inverse sRGB.
  * Output master/stack.png is 16-bit SDR, never panorama.hdr. */

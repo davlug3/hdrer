@@ -303,17 +303,31 @@ extern "C" hdrer_status hdrer_rotation_solve_distorted(const hdrer_panorama_refe
 extern "C" hdrer_status hdrer_rotation_solve_refined(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
     return solve_rotation(refs,focal,count,cameras,loop,true);
 }
-extern "C" hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* cameras,size_t count,hdrer_projection projection,double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas){
+static hdrer_status rotation_bounds(const hdrer_rotation_camera* cameras,size_t count,hdrer_projection projection,double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas,const hdrer_lens_distortion* distortion){
     if(!cameras||!canvas||count<1||count>16||!std::isfinite(scale)||scale<=0||!max_pixels||max_pixels>200000000||(projection!=HDRER_SPHERICAL&&projection!=HDRER_CYLINDRICAL))return HDRER_INVALID_ARGUMENT;
     try{
+        auto project=[&](size_t i,V p){
+            const auto& c=cameras[i];double x=p[0]/p[2],y=p[1]/p[2];
+            if(distortion){const auto& d=distortion[i];double r=x*x+y*y,f=1+r*(d.k1+r*(d.k2+r*d.k3));if(!std::isfinite(f)||f<=0)return cv::Point2d(-1e100,-1e100);double a=x*f+2*d.p1*x*y+d.p2*(r+2*x*x);y=y*f+d.p1*(r+2*y*y)+2*d.p2*x*y;x=a;}
+            return cv::Point2d(c.fx*x+c.cx,c.fy*y+c.cy);
+        };
         std::vector<double> longitude;double low=1e100,high=-1e100;
         for(size_t i=0;i<count;++i){
             auto& c=cameras[i];if(!valid(c))return HDRER_INVALID_ARGUMENT;M R(c.rotation);
+            if(distortion){const auto& d=distortion[i];for(double v:{d.k1,d.k2,d.p1,d.p2,d.k3})if(!std::isfinite(v)||std::abs(v)>3)return HDRER_INVALID_ARGUMENT;}
             // Reject cameras containing either pole: longitude bounds become ambiguous.
-            for(double sign:{-1.,1.}){V p=R.t()*V(0,sign,0);if(p[2]>0){double x=c.fx*p[0]/p[2]+c.cx,y=c.fy*p[1]/p[2]+c.cy;if(x>=0&&x<=c.width-1&&y>=0&&y<=c.height-1)return HDRER_NUMERIC_ERROR;}}
+            for(double sign:{-1.,1.}){V p=R.t()*V(0,sign,0);if(p[2]>0){auto uv=project(i,p);double x=uv.x,y=uv.y;if(x>=0&&x<=c.width-1&&y>=0&&y<=c.height-1)return HDRER_NUMERIC_ERROR;}}
             for(int edge=0;edge<4;++edge)for(int k=0;k<=512;++k){
                 double t=k/512.,x=edge<2?t*(c.width-1):(edge==2?0:c.width-1),y=edge>=2?t*(c.height-1):(edge==0?0:c.height-1);
-                V p=R*V((x-c.cx)/c.fx,(y-c.cy)/c.fy,1);
+                V ray((x-c.cx)/c.fx,(y-c.cy)/c.fy,1);
+                if(distortion){
+                    const auto& d=distortion[i];M K(c.fx,0,c.cx,0,c.fy,c.cy,0,0,1);
+                    std::vector<cv::Point2d> in{{x,y}},out;
+                    cv::undistortPoints(in,out,K,cv::Vec<double,5>(d.k1,d.k2,d.p1,d.p2,d.k3));
+                    ray=V(out[0].x,out[0].y,1);
+                    auto uv=project(i,ray);if(!std::isfinite(uv.x)||!std::isfinite(uv.y)||std::hypot(uv.x-x,uv.y-y)>1.)return HDRER_NUMERIC_ERROR;
+                }
+                V p=R*ray;
                 double radius=std::hypot(p[0],p[2]);if(radius<1e-8)return HDRER_NUMERIC_ERROR;
                 double theta=std::atan2(p[0],p[2]);if(theta<0)theta+=2*pi;
                 longitude.push_back(theta);double v=projection==HDRER_SPHERICAL?std::atan2(p[1],radius):p[1]/radius;
@@ -342,7 +356,7 @@ extern "C" hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* camer
                     for(size_t i=0;i<count&&!seen;++i){
                         const auto& c=cameras[i];V q=M(c.rotation).t()*ray;
                         if(q[2]<=1e-10)continue;
-                        double px=c.fx*q[0]/q[2]+c.cx,py=c.fy*q[1]/q[2]+c.cy;
+                        auto uv=project(i,q);double px=uv.x,py=uv.y;
                         seen=px>=1&&py>=1&&px<=c.width-2.&&py<=c.height-2.;
                     }
                     complete=seen;
@@ -369,3 +383,6 @@ extern "C" hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* camer
         *canvas={uint32_t(w),uint32_t(h),scale,theta0,v0};return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }
+
+extern "C" hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* c,size_t n,hdrer_projection p,double scale,uint64_t max,hdrer_rotation_canvas* out){return rotation_bounds(c,n,p,scale,max,out,nullptr);}
+extern "C" hdrer_status hdrer_rotation_bounds_distorted(const hdrer_rotation_camera* c,const hdrer_lens_distortion* d,size_t n,hdrer_projection p,double scale,uint64_t max,hdrer_rotation_canvas* out){if(!d)return HDRER_INVALID_ARGUMENT;return rotation_bounds(c,n,p,scale,max,out,d);}

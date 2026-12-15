@@ -88,6 +88,24 @@ with tempfile.TemporaryDirectory() as tmp:
             tiff=exif("<",den);chunk=b"eXIf"+tiff
             data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
             p=parent/f"{len(paths)}.png";p.write_bytes(data);paths.append(str(p).encode())
+    # Calibrated project exercises the distorted solver, bounds, seams and HDR export.
+    distorted_paths=[]
+    for view in [ad,bd]:
+        for image,den in [(view//2,125),(view,62)]:
+            ok,png=cv.imencode(".png",image);assert ok
+            chunk=b"eXIf"+exif("<",den)
+            p=parent/f"distorted-{len(distorted_paths)}.png"
+            p.write_bytes(png.tobytes()[:33]+struct.pack(">I",len(chunk)-4)+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:])
+            distorted_paths.append(str(p).encode())
+    ks[0].fx=ka[0,0]
+    lib.hdrer_project_create_calibrated.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.POINTER(C.c_uint32),C.c_size_t,C.c_int,C.c_int,C.POINTER(Camera),C.POINTER(Distortion)]
+    root=parent/"calibrated";r=str(root).encode()
+    assert lib.hdrer_project_create_calibrated(r,(C.c_char_p*4)(*distorted_paths),4,(C.c_uint32*2)(2,2),2,1,0,ks,ds)==0
+    assert (root/"project.txt").read_text().startswith("HDRER5 ")
+    for stage in range(5):
+        assert lib.hdrer_project_run(r,stage,progress,None)==0,("calibrated",stage)
+    assert (root/"master/panorama.hdr").stat().st_size>0
+    print("Calibrated distorted HDR project passed")
     array=(C.c_char_p*4)(*paths);groups=(C.c_uint32*2)(2,2)
     for projection in [0,1]:
         root=parent/f"project-{projection}";r=str(root).encode()
