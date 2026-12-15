@@ -4,6 +4,7 @@ Partial spherical/cylindrical panoramas only; 360 seam closure and parallax
 compensation are not implemented. OpenCV detail API capability is checked at runtime.
 """
 import math
+import os
 from pathlib import Path
 import shutil
 
@@ -18,6 +19,17 @@ class GeometryError(ValueError):
 
 
 def solve(images, sizes, mode, level=False):
+    locked=os.environ.get("HDRER_FOCAL_RATIO")
+    if locked is not None:
+        try:
+            import rotation_recovery
+            from focal_calibration import check_ratio
+            ratio=check_ratio(float(locked))
+            progress.update("Solve with calibrated focal length",detail=f"Fixed focal / image diagonal: {ratio:.4f}")
+            return rotation_recovery.solve(images,sizes,mode,level,ratio=ratio,locked=True)
+        except (ValueError,cv.error,np.linalg.LinAlgError,AttributeError) as exc:
+            if isinstance(exc,cv.error) and getattr(exc,"code",None)==-4:raise
+            raise GeometryError(f"Rotational geometry: fixed focal length rejected: {exc}") from exc
     try:
         solution=_solve(images,sizes,mode,level)
         ratios=[f/math.hypot(*size) for f,size in zip(solution[-1]["focal_lengths_px"],sizes)]
