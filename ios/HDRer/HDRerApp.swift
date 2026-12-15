@@ -16,7 +16,17 @@ final class CancelFlag {
 }
 
 final class Studio: ObservableObject {
-    let labels = ["Register exposures", "Shared camera response", "Merge / stitch HDR", "Write HDR master", "Generate preview"]
+    let stackModes = ["Average / noise reduction", "Majority consensus", "Clean plate"]
+    @Published var draftMode = -1
+    @Published var activeStack = false
+    private func isStack(_ root: URL) -> Bool {
+        guard let data = try? String(contentsOf: root.appendingPathComponent("project.txt"), encoding: .utf8) else { return false }
+        return data.hasPrefix("HDRER3 ")
+    }
+    var labels: [String] {
+        activeStack ? ["Register photos", "Prepare sRGB response", "Stack photos", "Write SDR master", "Generate preview"] :
+        ["Register exposures", "Shared camera response", "Merge / stitch HDR", "Write HDR master", "Generate preview"]
+    }
     @Published var project: URL?
     @Published var completed = 0
     @Published var busy = false
@@ -45,7 +55,7 @@ final class Studio: ObservableObject {
            name.hasPrefix("project-"), !name.contains("/") {
             let root = projectsDirectory.appendingPathComponent(name)
             let n = HDRerBridge.completed(root: root.path)
-            if n >= 0 { project = root; completed = n; status = "Saved project restored." }
+            if n >= 0 { project = root; activeStack = isStack(root); completed = n; status = "Saved project restored." }
         }
     }
 
@@ -82,7 +92,7 @@ final class Studio: ObservableObject {
         guard !busy else { return }
         let n = HDRerBridge.completed(root: item.root.path)
         guard n >= 0 else { status = "Project unavailable."; refreshProjects(); return }
-        project = item.root; completed = n
+        project = item.root; activeStack = isStack(item.root); completed = n
         UserDefaults.standard.set(item.root.lastPathComponent, forKey: "currentProject")
         status = "Saved project opened."
     }
@@ -108,6 +118,7 @@ final class Studio: ObservableObject {
     func importPhotos(_ urls: [URL]) {
         guard !busy else { return }
         guard (2...16).contains(urls.count) else { status = "Select 2–16 photos."; return }
+        guard draftMode < 0 || draftGroups.isEmpty else { status = "A stack uses one group of repeated photos."; return }
         guard draftGroups.count < 16, draftGroups.flatMap({ $0 }).count + urls.count <= 64 else {
             status = "Maximum 16 angles and 64 photos per project."; return
         }
@@ -135,7 +146,7 @@ final class Studio: ObservableObject {
                 DispatchQueue.main.async {
                     self.busy = false
                     self.draftGroups.append(group)
-                    self.status = "Angle \(self.draftGroups.count) added. Add another angle or create the project."
+                    self.status = self.draftMode >= 0 ? "Stack photos added. Create the project." : "Angle \(self.draftGroups.count) added. Add another angle or create the project."
                 }
             } catch {
                 try? manager.removeItem(at: directory)
@@ -158,6 +169,8 @@ final class Studio: ObservableObject {
         guard !busy else { return }
         guard !draftGroups.isEmpty else { return }
         let groups = draftGroups
+        let mode = draftMode
+        guard mode < 0 || groups.count == 1 else { status = "Select one group for a stack."; return }
         busy = true; cancelled.set(false); fraction = 0; status = "Validating and saving project…"
         let root = projectsDirectory.appendingPathComponent("project-" + UUID().uuidString)
         let method = srgb ? 1 : 0
@@ -167,16 +180,18 @@ final class Studio: ObservableObject {
                 guard !self.cancelled.get() else {
                     DispatchQueue.main.async { self.busy = false; self.status = "Import cancelled." }; return
                 }
-                let code = HDRerBridge.createGrouped(root: root.path, paths: groups.flatMap { $0 }.map(\.path), groupSizes: groups.map { NSNumber(value: $0.count) }, method: method)
+                let paths = groups.flatMap { $0 }.map(\.path)
+                let code = mode >= 0 ? HDRerBridge.createStack(root: root.path, paths: paths, mode: mode) :
+                    HDRerBridge.createGrouped(root: root.path, paths: paths, groupSizes: groups.map { NSNumber(value: $0.count) }, method: method)
                 if code == 0 {
                     for group in groups { if let directory = group.first?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: directory) } }
                 }
                 DispatchQueue.main.async {
                     self.busy = false
                     if code == 0 {
-                        self.project = root; self.completed = 0; self.draftGroups = []
+                        self.project = root; self.activeStack = mode >= 0; self.completed = 0; self.draftGroups = []
                         UserDefaults.standard.set(root.lastPathComponent, forKey: "currentProject")
-                        self.status = "Project saved with \(groups.count) angle(s). Run registration first."
+                        self.status = mode >= 0 ? "SDR stack saved. Run registration first." : "Project saved with \(groups.count) angle(s). Run registration first."
                         self.refreshProjects()
                     } else {
                         self.status = "Import rejected (\(code)). Check JPEG/PNG, compatible EXIF exposure tags and orientation."
@@ -191,7 +206,8 @@ final class Studio: ObservableObject {
     func run(all: Bool, reset: Int? = nil) {
         guard !busy, let root = project else { return }
         let start = reset ?? completed
-        guard start < labels.count else { return }
+        let stageLabels = labels
+        guard start < stageLabels.count else { return }
         busy = true; cancelled.set(false); fraction = 0; status = "Processing…"
         DispatchQueue.global(qos: .userInitiated).async {
             defer { DispatchQueue.main.async { self.busy = false; self.refreshProjects() } }
@@ -201,9 +217,9 @@ final class Studio: ObservableObject {
                 }
                 DispatchQueue.main.async { self.completed = reset }
             }
-            for stage in start..<(all ? self.labels.count : start + 1) {
+            for stage in start..<(all ? stageLabels.count : start + 1) {
                 if self.cancelled.get() { break }
-                DispatchQueue.main.async { self.status = self.labels[stage]; self.fraction = 0 }
+                DispatchQueue.main.async { self.status = stageLabels[stage]; self.fraction = 0 }
                 let code = HDRerBridge.run(root: root.path, stage: stage) { done, total in
                     DispatchQueue.main.async { self.fraction = total > 0 ? min(1, Double(done) / Double(total)) : 0 }
                     return self.cancelled.get()
@@ -217,7 +233,7 @@ final class Studio: ObservableObject {
                     return
                 }
                 DispatchQueue.main.async {
-                    self.completed = stage + 1; self.fraction = 1; self.status = self.labels[stage] + " saved."
+                    self.completed = stage + 1; self.fraction = 1; self.status = stageLabels[stage] + " saved."
                 }
             }
         }
@@ -236,19 +252,27 @@ struct StudioView: View {
         NavigationStack {
             Form {
                 Section("New project") {
+                    Picker("Project type", selection: $studio.draftMode) {
+                        Text("HDR / planar panorama").tag(-1)
+                        ForEach(studio.stackModes.indices, id: \.self) { i in Text(studio.stackModes[i]).tag(i) }
+                    }.disabled(studio.busy || !studio.draftGroups.isEmpty)
+                    if studio.draftMode < 0 {
                     Toggle("Standard inverse sRGB", isOn: $studio.srgb).disabled(studio.busy)
                     Text(studio.srgb ? "Explicit standard sRGB approximation" : "Estimate calibrated camera response").font(.caption)
                     Text("Select all brackets for one viewing angle at a time. Use overlapping angles for a panorama.").font(.caption)
+                    } else {
+                        Text("Select 2–16 repeated JPEG/PNG photos with the same exposure, camera and dimensions. Output is SDR. Persistent objects may remain.").font(.caption)
+                    }
                     ForEach(studio.draftGroups.indices, id: \.self) { index in
                         HStack {
-                            Text("Angle \(index + 1) · \(studio.draftGroups[index].count) photos")
+                            Text(studio.draftMode >= 0 ? "Stack · \(studio.draftGroups[index].count) photos" : "Angle \(index + 1) · \(studio.draftGroups[index].count) photos")
                             Spacer()
                             Button("Remove") { studio.removeDraftGroup(index) }.buttonStyle(.borderless).disabled(studio.busy)
                         }
                     }
-                    Button("Add angle") { importing = true }
-                        .disabled(studio.busy || studio.draftGroups.count >= 16 || studio.draftGroups.flatMap { $0 }.count >= 64)
-                    Button(studio.draftGroups.count > 1 ? "Create planar panorama" : "Create HDR project") { studio.createProject() }
+                    Button(studio.draftMode >= 0 ? "Select stack photos" : "Add angle") { importing = true }
+                        .disabled(studio.busy || (studio.draftMode >= 0 && !studio.draftGroups.isEmpty) || studio.draftGroups.count >= 16 || studio.draftGroups.flatMap { $0 }.count >= 64)
+                    Button(studio.draftMode >= 0 ? "Create SDR stack" : studio.draftGroups.count > 1 ? "Create planar panorama" : "Create HDR project") { studio.createProject() }
                         .disabled(studio.busy || studio.draftGroups.isEmpty)
                     Text("Draft copies are temporary until the project is created. Saved projects are not overwritten.").font(.caption)
                 }
@@ -300,12 +324,12 @@ struct StudioView: View {
                 if let root = studio.project {
                     Section("Export") {
                         if studio.completed >= 4 {
-                            ShareLink("Share HDR master", item: root.appendingPathComponent("master/panorama.hdr"))
+                            ShareLink(studio.activeStack ? "Share 16-bit SDR master" : "Share HDR master", item: root.appendingPathComponent(studio.activeStack ? "master/stack.png" : "master/panorama.hdr"))
                                 .disabled(studio.busy)
                         }
                         if studio.completed >= 5 {
                             if let thumbnail = UIImage(contentsOfFile: root.appendingPathComponent("preview/thumbnail.png").path) {
-                                Image(uiImage: thumbnail).resizable().scaledToFit().accessibilityLabel("Tone-mapped HDR preview")
+                                Image(uiImage: thumbnail).resizable().scaledToFit().accessibilityLabel(studio.activeStack ? "SDR stack preview" : "Tone-mapped HDR preview")
                             }
                             ShareLink("Share PNG preview", item: root.appendingPathComponent("preview/preview.png"))
                                 .disabled(studio.busy)
@@ -314,7 +338,7 @@ struct StudioView: View {
                     }
                 }
                 Section {
-                    Text("Offline HDR / planar panorama development build. Keep the app open during processing. Completed stages survive interruptions. Panoramas use experimental planar feather blending. RAW and spherical projection are not available yet.").font(.caption)
+                    Text("Offline computational photography development build. Keep the app open during processing. Completed stages survive interruptions. Panoramas use experimental planar feather blending. RAW and spherical projection are not available yet.").font(.caption)
                 }
             }
             .navigationTitle("HDRer")

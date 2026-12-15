@@ -18,3 +18,5 @@ Current increment: dependency-free native stack row primitive (average, observed
 Preserve originals, validity masks, shared scene-linear scale and explicit failure diagnostics. No generated missing detail. All processing remains local. See roadmap.md for Python reference state.
 
 Native stack project integration: HDRER3 manifest, strict equal-exposure metadata, existing registration and stage recovery, bounded strip conversion, 16-bit sRGB SDR master and thumbnail. Mobile creation/export UI is not yet wired. Fixed tolerance and simple averaging remain experimental; Python parity and real-device validation pending.
+
+Android and iOS now expose the experimental stack modes through their native bridges, use mode-specific stage labels and select the SDR master on export/reopen. Build and physical-device verification are required.

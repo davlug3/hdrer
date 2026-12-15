@@ -32,6 +32,16 @@ static int callback(void* context,uint32_t done,uint32_t total){
         return hdrer_project_create_grouped(root.fileSystemRepresentation,pointers.data(),pointers.size(),groups.data(),groups.size(),int(method));
     } catch (...) { return HDRER_NUMERIC_ERROR; }
 }
++ (NSInteger)createStack:(NSString *)root paths:(NSArray<NSString *> *)paths mode:(NSInteger)mode {
+    try {
+        if(paths.count<2||paths.count>16||mode<0||mode>2)return HDRER_INVALID_ARGUMENT;
+        std::vector<std::string> strings;
+        std::vector<const char*> pointers;
+        for(NSString* path in paths)strings.emplace_back(path.fileSystemRepresentation);
+        for(auto& path:strings)pointers.push_back(path.c_str());
+        return hdrer_project_create_stack(root.fileSystemRepresentation,pointers.data(),pointers.size(),int(mode));
+    } catch (...) { return HDRER_NUMERIC_ERROR; }
+}
 + (NSInteger)completed:(NSString *)root {
     uint32_t n=0;
     return hdrer_project_completed(root.fileSystemRepresentation,&n)==HDRER_OK?NSInteger(n):-1;

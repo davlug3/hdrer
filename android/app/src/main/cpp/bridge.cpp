@@ -59,3 +59,18 @@ extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_createGrouped(J
         return hdrer_project_create_grouped(str(env,root).c_str(),ptrs.data(),ptrs.size(),groups.data(),groups.size(),method);
     }catch(...){return HDRER_NUMERIC_ERROR;}
 }
+
+extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_createStack(JNIEnv* env,jobject,jstring root,jobjectArray files,jint mode){
+    if(!root||!files||mode<0||mode>2)return HDRER_INVALID_ARGUMENT;
+    jsize n=env->GetArrayLength(files);if(n<2||n>16)return HDRER_INVALID_ARGUMENT;
+    try{
+        std::vector<std::string> paths;std::vector<const char*> ptrs;
+        for(jsize i=0;i<n;++i){
+            auto s=static_cast<jstring>(env->GetObjectArrayElement(files,i));
+            paths.push_back(str(env,s));env->DeleteLocalRef(s);
+            if(env->ExceptionCheck()||paths.back().empty())return HDRER_INVALID_ARGUMENT;
+        }
+        for(auto& s:paths)ptrs.push_back(s.c_str());
+        return hdrer_project_create_stack(str(env,root).c_str(),ptrs.data(),ptrs.size(),mode);
+    }catch(...){return HDRER_NUMERIC_ERROR;}
+}
