@@ -103,7 +103,7 @@ def tone_map(hdr,mask,store=None):
 
 def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projection_mode="planar",level=False,
         seam_mode="feather",local_refine=False,tile_size=512,blend_mode="feather",bands=4,
-        lens_profile=None,checkpoint_dir=None,review_path=None,workflow=None,crop=False):
+        lens_profile=None,checkpoint_dir=None,review_path=None,workflow=None,crop=False,diagnostic_angle=0):
     if blend_mode not in ("feather","multiband") or not 1<=bands<=5 or tile_size<128 or tile_size%(2**bands):
         raise ValueError("Invalid blending or tile settings")
     paths=[Path(output),Path(report_path)]+([Path(preview)] if preview else [])
@@ -121,6 +121,13 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
     report["status"]="rendering"
     tile_size=min(tile_size,frame_store.tile_size())
     report["render_groups"]=[]
+    import diagnostics
+    capture=None
+    if diagnostic_angle:
+        try:
+            capture=diagnostics.Capture(Path(report_path).parent/"diagnostics")
+        except OSError as exc:
+            report["warnings"].append(f"Could not initialize diagnostic capture: {exc}")
     report["resources"]={"output_limit_mp":max_mp,"memory_budget_mib":round(frame_store.memory_budget()/frame_store.MiB,1)}
     try:
         if workflow:
@@ -142,12 +149,16 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
             # Calibrate once from the first usable multi-exposure angle.
             # Process one angle at a time and keep radiance on disk.
             ordered=sorted(report["groups"],key=lambda g:-len(set(all_times[g])))
+            if diagnostic_angle and not 1<=diagnostic_angle<=len(report["groups"]):
+                raise ValueError("Diagnostic angle is outside the reviewed angle list")
             crf=None
             files=[]
             for group in ordered:
                 angle=len(files);n=len(ordered)
                 progress.phase(f'Angle {angle+1} of {n}',.12+.60*angle/n,.12+.60*(angle+1)/n,f'{len(group)} exposure frames')
-                cached=checkpoint.load(cache,len(files),group)
+                inspect=capture if diagnostic_angle and group==report["groups"][diagnostic_angle-1] else None
+                # Selected angle must be reconstructed to inspect registration.
+                cached=None if inspect is not None else checkpoint.load(cache,len(files),group)
                 if cached is not None:
                     merged,mask,reference,cached_crf,entry=cached
                     if crf is not None and not np.array_equal(crf,cached_crf):
@@ -167,6 +178,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     times=all_times[group]
                     progress.segment('Choose reference and match features',.15,.35)
                     ref,transforms,rejected=registration.plan(ims)
+                    diagnostics.safely(inspect,"capture","reference",f"Angle {diagnostic_angle} · original reference (photo {group[ref]+1})",ims[ref])
                     aligned=[]
                     # Registration has already solved all source transforms.
                     # Keep only pending inputs, the reference, and accepted aligned buffers.
@@ -177,6 +189,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                     for k,(i,(H,info)) in enumerate(sorted(transforms.items())):
                         progress.step(f'Frame {k+1} of {len(transforms)}',k/len(transforms),(k+1)/len(transforms),f'Source {group[i]+1}')
                         live_preview.publish(ims[i],f'Angle {angle+1}/{n} · source frame {k+1}/{len(transforms)}',reference=ims[ref],detail='Reference (left) · input exposure (right)')
+                        diagnostics.safely(inspect,"capture",f"source-{group[i]+1}",f"Original photo {group[i]+1}",ims[i],space="source",detail="Unregistered source coordinates")
                         try:
                             if i==ref:
                                 warped,valid=ims[i],store.mask(ims[ref].shape[:2])
@@ -187,6 +200,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                                     warped,valid,details=store.refine(warped,ims[ref],valid)
                                     info={**info,**details}
                             live_preview.publish(warped,f'Angle {angle+1}/{n} · aligned frame {k+1}/{len(transforms)}',reference=ims[ref],mask=valid,detail='Reference (left) · registered exposure (right)')
+                            diagnostics.safely(inspect,"capture",f"aligned-{group[i]+1}",f"Registered photo {group[i]+1}",warped,mask=valid)
                             aligned.append((i,warped,valid,{**info,"valid_fraction":float(valid.mean())}))
                         except (ValueError,cv.error,np.linalg.LinAlgError) as exc:
                             rejected.append({"index":i,"reason":str(exc)})
@@ -214,6 +228,7 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                         crf=radiance.calibrate(list(distinct.values()),times)
                     progress.segment('Merge scene-linear HDR',.80,.96)
                     merged,mask,quality=radiance.merge(aligned,times,crf,ref,store=store)
+                    diagnostics.safely(inspect,"compare_response",aligned,times,crf,ref,merged,mask)
                     entry['resources']=store.report()
                     entry.update(quality)
                     if quality["no_unclipped_rgb_fraction"]>.01:
@@ -289,11 +304,18 @@ def run(folder,output,report_path,max_mp,preview=None,allow_partial=False,projec
                 hdr,mask=hdr[y0:y1,x0:x1],mask[y0:y1,x0:x1]
                 report["dimensions"]=[hdr.shape[1],hdr.shape[0]]
                 report["coverage_fraction"]=float(mask.mean())
+            if capture is not None:
+                import display_tone
+                key=display_tone.exposure_key(hdr,mask)
+                diagnostics.safely(capture,"capture","panorama-linear","Stitched HDR · fixed exposure (no tone curve)",hdr,mask=mask,key=key,linear=True,space="panorama",detail="Display-only linear exposure, clipped to SDR and sRGB encoded")
+                diagnostics.safely(capture,"capture","panorama-tone","Stitched HDR · tone mapped",hdr,mask=mask,key=key,space="panorama")
             progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
             hdrer.output(output,hdr,True)
             progress.phase('Generate preview and report',.98,.99)
             if preview:
-                if not cv.imwrite(str(preview),tone_map(hdr,mask,frame_store.Store(Path(tmp)/'preview'))):
+                mapped=tone_map(hdr,mask,frame_store.Store(Path(tmp)/'preview'))
+                diagnostics.safely(capture,"capture","final-preview","Final PNG preview · before lossless encoding",mapped,mask=mask,space="panorama")
+                if not cv.imwrite(str(preview),mapped):
                     raise ValueError("Preview encoding failed")
             report["status"]="completed"
             report["warnings"].append("Approximate encoded-camera calibration and heuristic motion detection; rotational mode has no 360 closure or parallax correction; not production quality.")
@@ -321,6 +343,7 @@ def main():
     p.add_argument("--seam",choices=["feather","graphcut"],default="feather")
     p.add_argument("--local-refine",action="store_true",help="Opt-in residual mesh/flow correction; may distort moving details")
     p.add_argument("--crop",action="store_true",help="Crop to fully covered rectangle without resampling")
+    p.add_argument("--diagnostic-angle",type=int,default=0,help="Capture native pixel diagnostics for this reviewed angle (1-based; 0 disables)")
     p.add_argument("--tile",type=int,choices=[128,256,512,1024],default=512)
     p.add_argument("--blend",choices=["feather","multiband"],default="feather")
     p.add_argument("--bands",type=int,choices=range(1,6),default=4)
@@ -333,7 +356,7 @@ def main():
         p.error("Positive finite pixel budget and thread count required")
     performance.configure(cv,a.threads)
     try:
-        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir,a.review,a.workflow,a.crop)
+        run(a.folder,a.output,a.report,a.max_mp,a.preview,a.allow_partial,a.projection,a.level,a.seam,a.local_refine,a.tile,a.blend,a.bands,a.lens_profile,a.checkpoint_dir,a.review,a.workflow,a.crop,a.diagnostic_angle)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
         print(f"hdrer auto: {exc}",file=sys.stderr)
