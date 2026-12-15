@@ -40,3 +40,22 @@ extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_run(JNIEnv* env
 extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_reset(JNIEnv* env,jobject,jstring root,jint stage){
     return hdrer_project_reset(str(env,root).c_str(),uint32_t(stage));
 }
+extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_createGrouped(JNIEnv* env,jobject,jstring root,jobjectArray files,jintArray sizes,jint method){
+    if(!root||!files||!sizes)return HDRER_INVALID_ARGUMENT;
+    jsize n=env->GetArrayLength(files),g=env->GetArrayLength(sizes);
+    if(n<2||n>64||g<1||g>16)return HDRER_INVALID_ARGUMENT;
+    try{
+        std::vector<jint> raw(g);env->GetIntArrayRegion(sizes,0,g,raw.data());
+        if(env->ExceptionCheck())return HDRER_INVALID_ARGUMENT;
+        std::vector<uint32_t> groups;
+        for(auto k:raw){if(k<2||k>16)return HDRER_INVALID_ARGUMENT;groups.push_back(uint32_t(k));}
+        std::vector<std::string> paths;std::vector<const char*> ptrs;
+        for(jsize i=0;i<n;++i){
+            auto s=static_cast<jstring>(env->GetObjectArrayElement(files,i));
+            paths.push_back(str(env,s));env->DeleteLocalRef(s);
+            if(env->ExceptionCheck()||paths.back().empty())return HDRER_INVALID_ARGUMENT;
+        }
+        for(auto& s:paths)ptrs.push_back(s.c_str());
+        return hdrer_project_create_grouped(str(env,root).c_str(),ptrs.data(),ptrs.size(),groups.data(),groups.size(),method);
+    }catch(...){return HDRER_NUMERIC_ERROR;}
+}
