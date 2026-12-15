@@ -160,9 +160,45 @@ function renderLivePreview(data){
  if(liveLoaded===key)$("liveage").textContent="Updated "+duration(Math.max(0,Date.now()/1000-v.updated_at))+" ago";
  else $("liveage").textContent="Loading snapshot…";
 }
+function renderPipeline(p,running,status){
+ const v=p.pipeline;
+ $("pipeline").hidden=!v;
+ $("compactstagecount").hidden=!v||!v.current;
+ if(!v)return;
+ const failed=["failed","cancelled","interrupted"].includes(status);
+ const stateText={complete:"Done",active:"In progress",pending:"Pending",skipped:"Skipped",reused:"Reused",failed:"Stopped"};
+ function renderList(id,items){
+   const list=$(id);
+   list.replaceChildren(...items.map((item,i)=>{
+     const state=item.state==="active"&&!running?(failed?"failed":"complete"):item.state;
+     const li=node("li",undefined,"pipeline-step");
+     li.dataset.state=state;
+     const number=node("span",state==="complete"||state==="reused"?"✓":state==="failed"?"!":String(i+1),"pipeline-number");
+     number.setAttribute("aria-hidden","true");
+     li.append(number,node("span",item.label,"pipeline-label"),node("span",stateText[state]||state,"pipeline-state"));
+     if(state==="active")li.setAttribute("aria-current","step");
+     return li;
+   }));
+ }
+ const counter=v.current?"Stage "+v.current+" of "+v.total:"Preparing pipeline";
+ $("compactstagecount").textContent=counter;
+ $("pipelinecount").textContent=counter+(v.attempt>1?" · Attempt "+v.attempt:"");
+ renderList("pipelinestages",v.stages||[]);
+ $("angleprogress").hidden=!v.angle;
+ if(v.angle){
+   const a=v.angle;
+   $("anglecounter").textContent="Angle "+a.current+" of "+a.total;
+   $("framecounter").textContent=v.frame?"Frame "+v.frame.current+" of "+v.frame.total:"";
+   $("anglebar").max=a.total;$("anglebar").value=a.completed;
+   $("angledetail").textContent=a.completed+" of "+a.total+" angles completed"+(a.reused?" · current HDR merge recovered from checkpoint":"");
+   $("stepcounter").textContent=v.current_step?"Step "+v.current_step+" of "+v.steps.length:"";
+   renderList("anglesteps",v.steps||[]);
+ }
+}
 function renderProgress(data,running){
  renderLivePreview(data);
  const p=data.progress||{};
+ renderPipeline(p,running,data.status);
  if(p.performance){
    const perf=p.performance;
    $("performancehint").textContent=perf.profile+" · "+perf.threads+" OpenCV threads / "+perf.cores+" cores"+(perf.parallel_workers?" · "+perf.parallel_workers+" parallel jobs":"")+(Number.isFinite(perf.temperature_c)?" · "+perf.temperature_c+" °C at setup":"");
