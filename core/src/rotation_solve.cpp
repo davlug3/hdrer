@@ -77,12 +77,22 @@ double focal_cost(const FocalEdge& edge,double ratio){
     return cv::norm(R.t()*R-M::eye());
 }
 
-bool estimate(const Feature& a,const Feature& b,const hdrer_rotation_camera& ca,const hdrer_rotation_camera& cb,Edge& e){
+bool estimate(const Feature& a,const Feature& b,const hdrer_rotation_camera& ca,const hdrer_rotation_camera& cb,Edge& e,const hdrer_lens_distortion* da=nullptr,const hdrer_lens_distortion* db=nullptr){
     if(a.desc.rows<2||b.desc.rows<2)return false;
     auto ab=matches(a.desc,b.desc),ba=matches(b.desc,a.desc);
     std::vector<cv::Point2f> x,y;
     for(size_t i=0;i<ab.size();++i)if(ab[i]>=0&&ba[ab[i]]==int(i)){x.push_back(b.points[ab[i]].pt);y.push_back(a.points[i].pt);}
     if(x.size()<16)return false;
+    auto rectify=[](std::vector<cv::Point2f>& points,const Feature& f,const hdrer_rotation_camera& c,const hdrer_lens_distortion* d){
+        if(!d)return;
+        M K(c.fx*f.sx,0,c.cx*f.sx,0,c.fy*f.sy,c.cy*f.sy,0,0,1);
+        cv::Vec<double,5> D(d->k1,d->k2,d->p1,d->p2,d->k3);
+        std::vector<cv::Point2f> result;
+        cv::undistortPoints(points,result,K,D,cv::noArray(),K);
+        points.swap(result);
+    };
+    rectify(x,b,cb,db);rectify(y,a,ca,da);
+
     cv::Mat mask,H=cv::findHomography(x,y,cv::RANSAC,2.5,mask);
     if(H.empty()||mask.empty())return false;
     M covariance=M::zeros();std::vector<V> rays_a,rays_b;std::vector<cv::Point2f> hull_a,hull_b,in_a,in_b;
@@ -207,7 +217,7 @@ extern "C" hdrer_status hdrer_rotation_estimate_focal(const hdrer_panorama_refer
         *ratio=r;*residual=err;return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }
-static hdrer_status solve_rotation(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop,bool optimize_focal,const hdrer_rotation_camera* intrinsics=nullptr){
+static hdrer_status solve_rotation(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop,bool optimize_focal,const hdrer_rotation_camera* intrinsics=nullptr,const hdrer_lens_distortion* distortion=nullptr){
     if(!refs||(!focal&&!intrinsics)||!cameras||!loop||count<2||count>16)return HDRER_INVALID_ARGUMENT;
     try{
         std::vector<Feature> features;std::vector<hdrer_rotation_camera> c;
@@ -221,12 +231,13 @@ static hdrer_status solve_rotation(const hdrer_panorama_reference* refs,const do
                 camera.fx=k.fx;camera.fy=k.fy;camera.cx=k.cx;camera.cy=k.cy;
             }else{camera.fx=camera.fy=focal[i];camera.cx=(r.width-1)*.5;camera.cy=(r.height-1)*.5;}
             if(!valid(camera))return HDRER_INVALID_ARGUMENT;
+            if(distortion){const auto& d=distortion[i];for(double v:{d.k1,d.k2,d.p1,d.p2,d.k3})if(!std::isfinite(v)||std::abs(v)>3)return HDRER_INVALID_ARGUMENT;}
             c.push_back(camera);
             features.push_back(extract(r));
         }
         std::vector<Edge> edges;
         for(size_t i=0;i<count;++i)for(size_t j=i+1;j<count;++j){
-            Edge e{i,j,M::eye(),0,{},{}};if(estimate(features[i],features[j],c[i],c[j],e))edges.push_back(e);
+            Edge e{i,j,M::eye(),0,{},{}};if(estimate(features[i],features[j],c[i],c[j],e,distortion?distortion+i:nullptr,distortion?distortion+j:nullptr))edges.push_back(e);
         }
         std::stable_sort(edges.begin(),edges.end(),[](const Edge& a,const Edge& b){return a.weight>b.weight;});
         std::vector<M> rotations(count,M::eye());std::vector<bool> known(count,false);known[0]=true;
@@ -284,6 +295,10 @@ extern "C" hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* ref
 extern "C" hdrer_status hdrer_rotation_solve_calibrated(const hdrer_panorama_reference* refs,const hdrer_rotation_camera* intrinsics,size_t count,hdrer_rotation_camera* cameras,double* loop){
     if(!intrinsics)return HDRER_INVALID_ARGUMENT;
     return solve_rotation(refs,nullptr,count,cameras,loop,false,intrinsics);
+}
+extern "C" hdrer_status hdrer_rotation_solve_distorted(const hdrer_panorama_reference* refs,const hdrer_rotation_camera* intrinsics,const hdrer_lens_distortion* distortion,size_t count,hdrer_rotation_camera* cameras,double* loop){
+    if(!intrinsics||!distortion)return HDRER_INVALID_ARGUMENT;
+    return solve_rotation(refs,nullptr,count,cameras,loop,false,intrinsics,distortion);
 }
 extern "C" hdrer_status hdrer_rotation_solve_refined(const hdrer_panorama_reference* refs,const double* focal,size_t count,hdrer_rotation_camera* cameras,double* loop){
     return solve_rotation(refs,focal,count,cameras,loop,true);

@@ -45,6 +45,21 @@ assert lib.hdrer_rotation_solve_calibrated(cr,ks,2,cams,C.byref(loop))==0
 np.testing.assert_allclose(np.array(cams[1].rotation).reshape(3,3),R,atol=.025)
 for i in range(2):
     assert (cams[i].fx,cams[i].fy,cams[i].cx,cams[i].cy)==(ks[i].fx,ks[i].fy,ks[i].cx,ks[i].cy)
+class Distortion(C.Structure):
+    _fields_=[(x,C.c_double) for x in ("k1","k2","p1","p2","k3")]
+lib.hdrer_rotation_solve_distorted.argtypes=[C.POINTER(Ref),C.POINTER(Camera),C.POINTER(Distortion),C.c_size_t,C.POINTER(Camera),C.POINTER(C.c_double)]
+d=np.array([-.12,.025,.002,-.003,0.])
+yy,xx=np.indices((h,w),dtype=np.float32)
+def distort(im,k):
+    coords=np.stack([xx,yy],axis=-1).reshape(-1,1,2)
+    uv=cv.undistortPoints(coords,k,d,P=k).reshape(h,w,2)
+    return cv.remap(im,uv[:,:,0],uv[:,:,1],cv.INTER_LINEAR)
+ad,bd=distort(a,ka),distort(bc,kb)
+dr=(Ref*2)(*[Ref(x.ctypes.data_as(C.POINTER(C.c_uint8)),w,h,x.strides[0]) for x in [ad,bd]])
+ds=(Distortion*2)(Distortion(*d),Distortion(*d))
+assert lib.hdrer_rotation_solve_distorted(dr,ks,ds,2,cams,C.byref(loop))==0
+np.testing.assert_allclose(np.array(cams[1].rotation).reshape(3,3),R,atol=.025)
+print("Distortion-aware camera solve passed")
 ks[0].fx=0
 assert lib.hdrer_rotation_solve_calibrated(cr,ks,2,cams,C.byref(loop))!=0
 print("Independent calibrated intrinsics passed")

@@ -27,6 +27,11 @@ hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const dou
  * Images must already be rectified; no distortion coefficients implied. */
 hdrer_status hdrer_rotation_solve_calibrated(const hdrer_panorama_reference* refs,
     const hdrer_rotation_camera* intrinsics,size_t count,hdrer_rotation_camera* cameras,double* max_loop_radians);
+/* Calibrated distorted references. Brown-Conrady coefficients per view.
+ * Match verification takes place in rectified pixel coordinates. */
+hdrer_status hdrer_rotation_solve_distorted(const hdrer_panorama_reference* refs,
+    const hdrer_rotation_camera* intrinsics,const hdrer_lens_distortion* distortion,
+    size_t count,hdrer_rotation_camera* cameras,double* max_loop_radians);
 /* Refine a shared focal scale jointly with rotations, starting from
  * observable automatic calibration. Scale limited to 0.8..1.25 of input.
  * Manual calibration should continue using hdrer_rotation_solve. */
