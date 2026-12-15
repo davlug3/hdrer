@@ -102,7 +102,7 @@ def merge_linear(aligned,times,ref,ghost_stops=.75,store=None):
     return out,mask,{"motion_fraction":moving/(h*w),"exposure_count":len(aligned)}
 
 
-def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,preview=None,workflow=None):
+def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,preview=None,workflow=None,crop=False):
     output=Path(output).resolve()
     report_path=Path(str(output)+".json")
     if preview and (Path(preview).exists() or Path(preview).suffix.lower()!=".png"):
@@ -220,6 +220,13 @@ def run(folder,output,decoder,max_mp=24,mode="spherical",allow_partial=False,pre
                 hdr,mask=projection.compose(files,solution,max_mp,root,seam_mode="graphcut",tile_size=frame_store.tile_size())
                 report["geometry"]=solution[-1]
             live_preview.publish(hdr,'Panorama · reconstructed RAW HDR',mask=mask,linear=True,force=True)
+            report["coverage_before_crop"]=float(mask.mean())
+            if crop:
+                import stitch_auto
+                x0,y0,x1,y1=stitch_auto.crop_bounds(mask,True)
+                report["crop"]=[x0,y0,x1,y1]
+                report["crop_retained_fraction"]=(x1-x0)*(y1-y0)/mask.size
+                hdr,mask=hdr[y0:y1,x0:x1],mask[y0:y1,x0:x1]
             progress.phase('Write HDR master',.94,.98,f'{hdr.shape[1]} × {hdr.shape[0]} pixels')
             hdrer.output(output,hdr,True)
             progress.phase('Generate preview and report',.98,.99)
@@ -246,13 +253,14 @@ def main():
     p.add_argument("--projection",choices=["planar","spherical","cylindrical"],default="spherical")
     p.add_argument("--allow-partial",action="store_true")
     p.add_argument("--preview")
+    p.add_argument("--crop",action="store_true")
     p.add_argument("--workflow",choices=["hdr_merge","hdr_stitch"])
     a=p.parse_args()
     if not math.isfinite(a.max_mp) or a.max_mp<=0:
         p.error("Positive finite pixel limit required")
     performance.configure(cv)
     try:
-        run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial,a.preview,a.workflow)
+        run(a.folder,a.output,a.decoder,a.max_mp,a.projection,a.allow_partial,a.preview,a.workflow,a.crop)
         return 0
     except (ValueError,OSError,cv.error,MemoryError,subprocess.TimeoutExpired,np.linalg.LinAlgError) as exc:
         print(f"hdrer raw: {exc}",file=sys.stderr)
