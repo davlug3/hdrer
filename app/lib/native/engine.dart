@@ -115,7 +115,7 @@ class Engine {
     final send = port.sendPort;
     try {
       await Isolate.run(() {
-        final callback = ffi.NativeCallable<_Progress>.isolateLocal((context,done,total) {
+        final callback = ffi.NativeCallable<_Progress>.isolateLocal((ffi.Pointer<ffi.Void> context, int done, int total) {
           send.send(total == 0 ? 0.0 : done / total);
           return File('$root/.flutter-cancel').existsSync() ? 1 : 0;
         }, exceptionalReturn: 1);
