@@ -187,20 +187,20 @@ extern "C" hdrer_status hdrer_calibrate_response(const hdrer_frame* frames,size_
         size_t total=0;
         for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x)total+=common(x,y);
         if(total<1024)return HDRER_INVALID_ARGUMENT;
-        size_t samples=std::min(size_t(16384),total);
+        constexpr size_t samples=256;
         std::vector<cv::Mat> data;cv::Mat times(int(count),1,CV_32F);
-        for(size_t i=0;i<count;++i){data.emplace_back(1,int(samples),CV_8UC3);times.at<float>(int(i))=frames[i].seconds;}
+        for(size_t i=0;i<count;++i){data.emplace_back(16,16,CV_8UC3);times.at<float>(int(i))=frames[i].seconds;}
         size_t rank=0,k=0;
         for(uint32_t y=0;y<h&&k<samples;++y)for(uint32_t x=0;x<w&&k<samples;++x){
             if(!common(x,y))continue;
             if(rank++!=size_t(uint64_t(k)*total/samples))continue;
-            for(size_t i=0;i<count;++i)std::memcpy(data[i].ptr<uint8_t>()+k*3,
+            for(size_t i=0;i<count;++i)std::memcpy(data[i].ptr<uint8_t>(int(k/16))+(k%16)*3,
                 frames[i].bgr+size_t(y)*frames[i].bgr_stride+x*3,3);
             ++k;
         }
         cv::Mat curve;
         // Fixed OpenCV RNG seed would alter process-global state. Use deterministic
-        // grid selection on the already sampled common pixel row instead.
+        // grid selection on the 16x16 uniformly sampled common pixels instead.
         cv::createCalibrateDebevec(256,20.f,false)->process(data,curve,times);
         if(curve.total()!=256||curve.type()!=CV_32FC3)return HDRER_NUMERIC_ERROR;
         return hdrer_response_validate(curve.ptr<float>(),response);
