@@ -30,7 +30,7 @@ def run(argv):
             return code
         report=json.loads(report_path.read_text())
         reason=report.get("error","")
-        if (report.get("status")!="failed" or not reason.startswith("Rotational geometry: ")
+        if (os.environ.get("HDRER_FOCAL_RATIO") is not None or report.get("status")!="failed" or not reason.startswith("Rotational geometry: ")
             or Path(args.output).exists() or (args.preview and Path(args.preview).exists())):
             return code
         # Preserve the first diagnostic instead of overwriting it.
