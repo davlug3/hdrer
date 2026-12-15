@@ -41,15 +41,15 @@ void hdrer_photo_close(hdrer_photo* photo);
 hdrer_status hdrer_photo_exposure_schedule(const hdrer_photo_info* info,size_t count,float* seconds);
 
 typedef struct hdrer_registration_info {
-    uint32_t model; /* 1 similarity, 2 affine, 3 homography */
+    uint32_t model; /* 1 similarity, 2 affine, 3 homography, 4 phase translation */
     uint32_t inliers;
     float median_error_proxy_px;
     float feature_coverage;
 } hdrer_registration_info;
 /* Verified SIFT + RootSIFT + mutual ratio matching on reduced proxies.
  * Source-to-target full-resolution matrix, row-major double[9].
- * Conservative first port: rejects failed feature registration; no
- * phase/ECC/local warp or intermediary rescue yet. */
+ * Verified phase translation fallback; no ECC/local warp or
+ * intermediary rescue yet. */
 hdrer_status hdrer_register_pair(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
     const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
     double* transform,hdrer_registration_info* info);
