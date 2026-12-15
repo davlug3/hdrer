@@ -72,7 +72,7 @@
 <label for="calphoto">Calibration photo (JPEG or PNG)</label><input id="calphoto" type="file" accept="image/jpeg,image/png">
 <canvas id="calcanvas" hidden aria-label="Tap the two endpoints of the measured target segment"></canvas>
 <p id="calstatus" class="hint">Choose a photo, then tap its two endpoints. Or enter pixel measurements below.</p>
-<label for="caldistance">Distance to target (mm)</label><input id="caldistance" type="number" min="0.01" step="any">
+<label for="caldistancemode">Depth measurement method</label><select id="caldistancemode"><option value="absolute">Absolute distance to target</option><option value="relative">Relative Z movement · first photo at 0</option></select><label for="caldistance" id="caldistancelabel">Distance to target (mm)</label><input id="caldistance" type="number" min="0" step="any"><p class="hint" id="caldepthhint">Measure from the same lens reference point each time.</p>
 <div class="cal-fields"><div><label for="calwidth">Image width (px)</label><input id="calwidth" type="number" min="1" step="1"></div><div><label for="calheight">Image height (px)</label><input id="calheight" type="number" min="1" step="1"></div></div>
 <label for="calspan">Measured segment (px)</label><input id="calspan" type="number" min="1" step="any">
 <div class="actions"><button id="caladd" type="button">Add measurement</button><button id="calclear" type="button">Clear endpoints</button></div>
