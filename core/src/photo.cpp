@@ -30,7 +30,7 @@ cv::Mat proxy(const cv::Mat& im,cv::Mat& scale){
     else small=im;
     cv::cvtColor(small,gray,cv::COLOR_BGR2GRAY);
     cv::createCLAHE(2.,cv::Size(8,8))->apply(gray,gray);
-    scale=(cv::Mat_<double>(3,3)<<double(gray.cols)/im.cols,0,0,0,double(gray.rows)/im.rows,0,0,0,1);
+    scale=cv::Mat(cv::Matx33d(double(gray.cols)/im.cols,0,0,0,double(gray.rows)/im.rows,0,0,0,1));
     return gray;
 }
 void rootsift(cv::Mat& d){
@@ -78,7 +78,7 @@ bool phase_verified(const cv::Mat& a,const cv::Mat& b,cv::Mat& H){
     cv::createHanningWindow(window,a.size(),CV_32F);
     double response=0;
     cv::Point2d shift=cv::phaseCorrelate(aa.clone(),bb.clone(),window,&response);
-    H=(cv::Mat_<double>(3,3)<<1,0,shift.x,0,1,shift.y,0,0,1);
+    H=cv::Mat(cv::Matx33d(1,0,shift.x,0,1,shift.y,0,0,1));
     if(response<.18||!geometry_ok(H,a.size(),b.size()))return false;
     cv::Mat aligned,valid;
     cv::warpPerspective(a,aligned,H,b.size());
@@ -187,7 +187,7 @@ extern "C" hdrer_status hdrer_warp_rows(const uint8_t* source,uint32_t sw,uint32
         // Warp a constant mask by inverse nearest-neighbor sampling without
         // allocating a second full-resolution source image.
         uint32_t top=first?first-1:0,bottom=std::min(th,first+rows+1);
-        cv::Mat T=(cv::Mat_<double>(3,3)<<1,0,0,0,1,-double(top),0,0,1);
+        cv::Mat T=cv::Mat(cv::Matx33d(1,0,0,0,1,-double(top),0,0,1));
         T=T*H;
         cv::Mat color,valid(int(bottom-top),int(tw),CV_8U);
         cv::warpPerspective(view(source,sw,sh,ss),color,T,valid.size(),cv::INTER_LINEAR);
