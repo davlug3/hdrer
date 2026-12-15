@@ -344,7 +344,7 @@ def serve(root,port):
                         save_json(p/"state.json",s)
                         return self.send(200,{"focal":focal})
                     if action=="calibrate-focal":
-                        result=focal_calibration.fit(data.get("object_mm"),data.get("samples"))
+                        result=focal_calibration.fit(data.get("object_mm"),data.get("samples"),data.get("distance_mode","absolute"))
                         return self.send(200,result)
                     if action=="analyze":
                         if busy():raise ValueError("Another task is running")
