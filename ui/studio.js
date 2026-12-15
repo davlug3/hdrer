@@ -300,7 +300,7 @@ function workflowUI(){
  const purposeHints={auto:"Uses majority agreement and preserves the reference where uncertain. May remove transient subjects.",noise_reduce:"Reduces random noise, keeping moving subjects from the reference frame.",remove_people:"Uses a consistent background seen in multiple photos. Capture at least three frames; more is better.",clean_plate:"Requires stronger agreement between photos. Where the background cannot be recovered, the reference photo is retained."};
  $("stackhint").textContent=purposeHints[$("stackpurpose").value]||"";
  $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="stack_merge"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
- $("croprow").hidden=!["photo_stitch","stack_merge"].includes(resolved);
+ $("croprow").hidden=false;
  $("fitoutputrow").hidden=raw||resolved!=="hdr_stitch"||$("projection").value!=="planar";
  $("quality").disabled=raw&&resolved!=="stack_merge";
  $("modehint").textContent=raw?(resolved==="stack_merge"?"RAW stacks require compatible camera settings and exposure metadata. Each angle is merged in developed linear 16-bit data.":"RAW uses automatic bracket grouping and the native decoder."):resolved==="photo_stitch"||resolved==="stack_merge"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
