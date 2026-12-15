@@ -2,6 +2,8 @@ name: Personal mobile builds
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
     paths:
@@ -80,7 +82,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
     needs: [android, ios]
     runs-on: ubuntu-latest
     permissions:
@@ -99,8 +101,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          BUILD_SHA: ${{ github.sha }}
         run: |
           set -eu
           cd release
           sha256sum HDRer-arm64-debug.apk HDRer-arm64-unsigned.ipa > SHA256SUMS.txt
-          gh release create "$TAG" HDRer-arm64-debug.apk HDRer-arm64-unsigned.ipa SHA256SUMS.txt --verify-tag --prerelease --title "HDRer $TAG" --notes "Experimental ARM64 builds. Android debug APK; iOS unsigned IPA requires personal signing. Device validation pending."
+          if [ "$TAG" = main ]; then
+            TAG="v0.1.0-alpha.build.$BUILD_SHA"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; preserving existing assets."
+            exit 0
+          fi
+          gh release create "$TAG" HDRer-arm64-debug.apk HDRer-arm64-unsigned.ipa SHA256SUMS.txt --target "$BUILD_SHA" --prerelease --title "HDRer $TAG" --notes "Experimental ARM64 builds. Android debug APK; iOS unsigned IPA requires personal signing. Device validation pending."

@@ -1,5 +1,6 @@
 #include "hdrer/analyze.h"
 #include "hdrer/photo.h"
+#include "hdrer/panorama.h"
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
@@ -112,8 +113,21 @@ extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t coun
             }
             if(groups.size()==1&&brackets)result.suggestion=HDRER_HDR;
             else if(groups.size()==1&&equal)result.suggestion=HDRER_SDR_STACK;
-            // Multiple groups may be unrelated scenes; require manual review
-            // until the inter-angle panorama geometry gate is integrated.
+            else if(brackets&&groups.size()>=2&&groups.size()<=16){
+                // Use a middle exposure from each group; geometry must form a
+                // verified connected overlap graph. This remains a suggestion.
+                std::vector<hdrer_panorama_reference> refs;
+                for(const auto& group:groups){
+                    auto ordered=group;
+                    std::stable_sort(ordered.begin(),ordered.end(),[&](size_t a,size_t b){return photos[a].meta.seconds<photos[b].meta.seconds;});
+                    const auto& p=photos[ordered[ordered.size()/2]].proxy;
+                    refs.push_back({p.data,uint32_t(p.cols),uint32_t(p.rows),p.step});
+                }
+                std::vector<double> matrices(refs.size()*9);hdrer_panorama_geometry geometry{};
+                if(!tick())return HDRER_NUMERIC_ERROR;
+                if(hdrer_panorama_solve(refs.data(),refs.size(),20000000,matrices.data(),&geometry)==HDRER_OK)
+                    result.suggestion=HDRER_HDR_PANORAMA;
+            }
         }
         done=total;if(!tick())return HDRER_NUMERIC_ERROR;
         *report=result;return HDRER_OK;

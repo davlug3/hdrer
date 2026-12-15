@@ -164,7 +164,8 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         draftGroups = groups; autoReview = true
                         draftMode = if (result[0] == 3) 0 else -1
-                        status = "Review ${groups.size} suggested group(s). ${result[1]} exact duplicate(s) excluded from the draft. Originals retained."
+                        val recommendation = listOf("Manual review required", "HDR suggested", "HDR panorama suggested", "SDR stack suggested").getOrElse(result[0]) { "Manual review required" }
+                        status = "$recommendation. Review ${groups.size} group(s). ${result[1]} exact duplicate(s) excluded. Originals retained."
                     }
                     return@job
                 }
@@ -181,8 +182,9 @@ class MainActivity : ComponentActivity() {
         if (busy || index !in draftGroups.indices) return
         val group = draftGroups[index]
         draftGroups = draftGroups.filterIndexed { i, _ -> i != index }
+        val retainedParents = draftGroups.flatten().mapNotNull { it.parentFile }.toSet()
+        if (draftGroups.isEmpty()) autoReview = false
         job("Removing draft copies…") {
-            val retainedParents = draftGroups.flatten().mapNotNull { it.parentFile }.toSet()
             group.mapNotNull { it.parentFile }.distinct().filterNot { it in retainedParents }.forEach { it.deleteRecursively() }
             runOnUiThread { status = "Draft angle removed. Original photos are unchanged." }
         }

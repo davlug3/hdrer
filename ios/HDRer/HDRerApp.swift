@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Foundation
 import UIKit
+import ImageIO
 
 @main
 struct HDRerApp: App {
@@ -155,7 +156,8 @@ final class Studio: ObservableObject {
                     DispatchQueue.main.async {
                         self.busy = false; self.draftGroups = reviewed; self.autoReview = true
                         self.draftMode = result[0].intValue == 3 ? 0 : -1
-                        self.status = "Review \(reviewed.count) suggested group(s). \(result[1]) exact duplicate(s) excluded from draft. Originals retained."
+                        let recommendation = ["Manual review required", "HDR suggested", "HDR panorama suggested", "SDR stack suggested"][min(3, max(0, result[0].intValue))]
+                        self.status = "\(recommendation). Review \(reviewed.count) group(s). \(result[1]) exact duplicate(s) excluded. Originals retained."
                     }
                     return
                 }
@@ -176,6 +178,7 @@ final class Studio: ObservableObject {
         guard !busy, draftGroups.indices.contains(index) else { return }
         let group = draftGroups.remove(at: index)
         let retained = Set(draftGroups.flatMap { $0 }.map { $0.deletingLastPathComponent() })
+        if draftGroups.isEmpty { autoReview = false }
         busy = true; status = "Removing draft copies…"
         DispatchQueue.global(qos: .utility).async {
             for directory in Set(group.map { $0.deletingLastPathComponent() }).subtracting(retained) { try? FileManager.default.removeItem(at: directory) }
@@ -271,6 +274,27 @@ final class Studio: ObservableObject {
     }
 }
 
+private struct ReviewThumbnail: View {
+    let url: URL
+    @State private var image: UIImage?
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFit() }
+            else { Image(systemName: "photo").foregroundStyle(.secondary) }
+        }
+        .frame(width: 64, height: 64)
+        .task(id: url) {
+            image = nil
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+            let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                           kCGImageSourceThumbnailMaxPixelSize: 128,
+                           kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
+            if let source, let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options) {
+                image = UIImage(cgImage: cg)
+            }
+        }
+    }
+}
 struct StudioView: View {
     @StateObject private var studio = Studio()
     @State private var importing = false
@@ -306,6 +330,7 @@ struct StudioView: View {
                             ForEach(studio.draftGroups[index].indices, id: \.self) { photoIndex in
                                 let url = studio.draftGroups[index][photoIndex]
                                 HStack {
+                                    ReviewThumbnail(url: url)
                                     Text("Photo " + url.lastPathComponent)
                                     Spacer()
                                     Menu("Move to group") {

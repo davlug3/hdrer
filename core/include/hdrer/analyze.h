@@ -15,6 +15,7 @@ typedef struct hdrer_analysis {
  * for group_ids and duplicate_of (UINT32_MAX means not a duplicate).
  * Group IDs are zero based; duplicates inherit the original group.
  * Suggestions require compatible EXIF and complete pairwise groups.
+ * Multi-angle HDR also requires a verified connected proxy panorama.
  * No project is created; review grouping before processing. */
 hdrer_status hdrer_analyze_paths(const char* const* paths,size_t count,
     uint32_t* group_ids,uint32_t* duplicate_of,hdrer_analysis* report,
