@@ -121,3 +121,23 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;border-
 
 .performance-control{min-width:0;border-top:1px solid var(--line);padding-top:12px}.performance-control label{font-size:12px;color:var(--muted);margin:0 0 6px}.performance-control select{font-size:13px}.performance-control .hint{margin:6px 0 0;overflow-wrap:anywhere}
 @media(max-width:820px){.performance-control{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:center}.performance-control label{margin:0}.performance-control .hint{grid-column:1/-1}}
+
+/* Task hierarchy, separate from the overall estimate and measured operation. */
+.compact-stage-count{font-size:12px;color:var(--accent);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pipeline{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:20px;min-width:0}
+.pipeline-heading{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px}
+.pipeline-heading>span{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+.pipeline-stages,.angle-steps{padding:0;margin:0;list-style:none;display:grid;gap:2px}
+.pipeline-stages{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
+.pipeline-step{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:34px;color:var(--muted);font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}
+.pipeline-number{display:grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:var(--radius);font-variant-numeric:tabular-nums}
+.pipeline-label{overflow-wrap:anywhere}.pipeline-state{font-size:11px;white-space:nowrap}
+.pipeline-step[data-state="active"]{color:var(--ink);font-weight:600}
+.pipeline-step[data-state="active"] .pipeline-number{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.pipeline-step[data-state="active"] .pipeline-state{color:var(--accent)}
+.pipeline-step[data-state="complete"] .pipeline-number,.pipeline-step[data-state="reused"] .pipeline-number{color:#a2b799}
+.pipeline-step[data-state="failed"] .pipeline-number,.pipeline-step[data-state="failed"] .pipeline-state{color:#f4a097}
+.angle-progress{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.angle-progress>progress{margin:4px 0 8px}.angle-progress .hint{margin-bottom:12px}
+@media(max-width:1100px){.pipeline-stages{grid-template-columns:1fr}}
+@media(max-width:600px){.pipeline{margin-bottom:12px;padding-bottom:12px}.pipeline-step{min-height:30px}.persistent-progress-heading{flex-wrap:wrap}.compact-stage-count{font-size:11px}.pipeline-heading h3{font-size:14px}}
