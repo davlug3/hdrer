@@ -270,3 +270,5 @@ pre{font:14px/1.6 "Fira Code",monospace}
 #diagnostic-message{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 #diagnostic-actions{margin:20px 0}
 @media(max-width:600px){#diagnostic-dialog{padding:12px}.diagnostic-heading h2{font-size:20px}.diagnostic-grid{gap:8px}.diagnostic-grid select{font-size:13px}.diagnostic-pane{height:32dvh}.diagnostic-grid .hint{font-size:11px}}
+
+#manual-start-row{margin-top:12px}#manual-controls{margin-bottom:20px}.manual-stages{list-style:none;padding:0;margin:12px 0}.manual-stage{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:8px 0}.manual-stage span{min-width:0}.manual-stage button{flex:0 0 auto;min-width:90px}.manual-stage button:disabled{opacity:.6}@media(max-width:600px){.manual-stage{font-size:13px}.manual-stage button{min-width:76px;font-size:12px}}
