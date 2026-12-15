@@ -52,7 +52,7 @@ def choose(requested, input_type, report, groups=None):
             raise ValueError("Stack Merge needs at least one repeated viewing angle")
     elif requested=="hdr_merge":
         if len(groups)!=1 or len(groups[0])<2:
-            raise ValueError("This workflow requires one reviewed angle with at least two photos")
+            raise ValueError(f"HDR Merge needs exactly one angle with at least two photos; found {len(groups)} angles. Select HDR Stitching for multiple bracketed angles, or Automatic.")
     elif len(groups)<2:
         raise ValueError("HDR Stitching requires at least two viewing angles; use HDR Merge for one angle")
     return requested
