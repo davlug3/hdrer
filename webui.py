@@ -397,9 +397,10 @@ def serve(root,port):
                             cmd=[BASE/("studio_hdr.py" if settings["projection"]=="auto" and projection=="spherical" else "auto.py"),*common,"--projection",projection,"--workflow",chosen,
                                  "--report",out/"report.json","--preview",out/"preview.png",
                                  "--checkpoint-dir",p/"checkpoints"]
-                            if settings["quality"]=="best":cmd+=["--local-refine","--blend","multiband","--seam","graphcut"]
+                            if settings["quality"]=="best":cmd+=["--blend","multiband","--seam","graphcut"]
                             if projection!="planar":cmd+=["--level"]
                             if s.get("review") is not None:cmd+=["--review",p/"review.json"]
+                        if not is_sdr and settings["crop"]:cmd+=["--crop"]
                         if settings["partial"]:cmd+=["--allow-partial"]
                         start(p,s,"render",cmd)
                     elif action=="export":
