@@ -61,8 +61,11 @@ class Capture:
         if shutil.disk_usage(self.root).free < buf.nbytes+64*1024**2:
             self.warn("Low free storage; remaining diagnostic crops were omitted.")
             return
-        if self.used+buf.nbytes-previous>LIMIT:
-            self.warn("Diagnostic storage limit reached; some crops were omitted.")
+        # Reserve half the allowance for merged and panorama evidence, even
+        # when a large bracket has many original and registered frames.
+        budget=LIMIT//2 if stage.startswith(("source-","aligned-")) else LIMIT
+        if self.used+buf.nbytes-previous>budget:
+            self.warn("Diagnostic storage allowance reached; some crops were omitted.")
             return
         tmp=self.root/".image.tmp"
         tmp.write_bytes(buf.tobytes())
@@ -100,7 +103,7 @@ class Capture:
             t,l=max(0,y-3),max(0,x-3)
             b,r=min(merged.shape[0],y+h+3),min(merged.shape[1],x+w+3)
             sub=[(i,im[t:b,l:r],valid[t:b,l:r],info) for i,im,valid,info in aligned]
-            result,valid,_=radiance.merge(sub,times,alt,ref)
+            result,valid,_,_,_=radiance._merge_strip(sub,times,alt,ref)
             core=(slice(y-t,y-t+h),slice(x-l,x-l+w))
             out=display_tone.encode(result[core],key)
             out[~valid[core]]=0
