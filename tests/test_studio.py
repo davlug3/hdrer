@@ -154,8 +154,10 @@ class StudioTests(unittest.TestCase):
                         if st["status"]!="analyzing":break
                         time.sleep(.1)
                     self.assertEqual(st["status"],"review",st["log"])
-                    req(f"api/{pid}/review",{"groups":[[0,1,2]]})
-                    req(f"api/{pid}/render",settings)
+                    hashes=[row["sha256"] for row in st["analysis"]["metadata"]]
+                    with self.assertRaises(urllib.error.HTTPError):
+                        req(f"api/{pid}/render",{**settings,"groups":[[0,1,2]],"hashes":["stale"]})
+                    req(f"api/{pid}/render",{**settings,"groups":[[0,1,2]],"hashes":hashes})
                     for _ in range(100):
                         st=json.loads(req(f"api/{pid}"))
                         if st["status"]!="rendering":break
