@@ -1,0 +1,177 @@
+#include "hdrer/core.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <new>
+#include <vector>
+
+namespace {
+using Color=std::array<float,3>;
+constexpr float epsilon=1e-12f;
+constexpr uint32_t max_side=32766;
+constexpr uint64_t max_pixels=200000000;
+struct Pixel {
+    Color result{},anchor{};
+    float anchor_score=0;
+    uint8_t covered=0,motion=0,missing=0,no_coherent=0;
+};
+struct Observation {
+    Color value;
+    int well,count;
+    bool good,valid;
+};
+
+Observation observe(const hdrer_frame& f,const float* lut,uint32_t x,uint32_t y) {
+    const auto* p=f.bgr+size_t(y)*f.bgr_stride+size_t(x)*3;
+    Observation o{};
+    o.valid=f.mask[size_t(y)*f.mask_stride+x]!=0;
+    o.well=127;
+    for(size_t c=0;c<3;++c){
+        o.value[c]=lut[size_t(p[c])*3+c]/f.seconds;
+        o.well=std::min(o.well,std::min(int(p[c]),255-int(p[c])));
+        o.count+=(p[c]>=4&&p[c]<=250);
+    }
+    o.good=o.valid&&o.count==3;
+    return o;
+}
+
+Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
+                  size_t reference,uint32_t x,uint32_t y,float stops) {
+    Pixel p{};
+    Color fallback{},numerator{};
+    std::array<bool,3> recoverable{};
+    float fallback_score=-1,denominator=0;
+    bool coherent=false;
+    // Stable reference-first ordering, exactly like radiance.py.
+    auto index=[&](size_t k){return k==0?reference:k<=reference?k-1:k;};
+    for(size_t k=0;k<count;++k){
+        size_t i=index(k);
+        auto o=observe(frames[i],lut,x,y);
+        const auto* b=frames[i].bgr+size_t(y)*frames[i].bgr_stride+size_t(x)*3;
+        for(size_t c=0;c<3;++c)recoverable[c]|=o.valid&&b[c]>=4&&b[c]<=250;
+        coherent|=o.good;
+        float quality=float(o.well)+(i==reference&&o.well>12?128.f:0.f);
+        if(o.good&&quality>p.anchor_score){p.anchor=o.value;p.anchor_score=quality;}
+        float score=float(o.count*128+o.well)+(i==reference?.01f:0.f);
+        if(o.valid&&score>fallback_score){fallback=o.value;fallback_score=score;}
+    }
+    for(size_t k=0;k<count;++k){
+        size_t i=index(k);
+        auto o=observe(frames[i],lut,x,y);
+        if(!o.good)continue;
+        float weight=float(o.well)/127.f;
+        weight*=weight;
+        for(size_t c=0;c<3;++c){
+            float v=std::max(o.value[c],epsilon);
+            if(o.well>12&&p.anchor_score>12&&
+               std::abs(std::log2(v)-std::log2(std::max(p.anchor[c],epsilon)))>stops)p.motion=1;
+            numerator[c]+=std::log(v)*weight;
+        }
+        denominator+=weight;
+    }
+    p.covered=fallback_score>=0;
+    p.no_coherent=p.covered&&!coherent;
+    for(size_t c=0;c<3;++c){
+        p.result[c]=!p.covered?0.f:!coherent?fallback[c]:
+            std::exp(numerator[c]/std::max(denominator,epsilon));
+        p.missing+=p.covered&&!recoverable[c];
+    }
+    return p;
+}
+
+bool valid_color(const Color& v){
+    for(float c:v)if(!std::isfinite(c)||c<0)return false;
+    return true;
+}
+
+bool valid_stride(size_t stride,size_t row_bytes,uint32_t height){
+    return stride>=row_bytes&&(height==1||
+        stride<=(std::numeric_limits<size_t>::max()-row_bytes)/(height-1));
+}
+}
+
+extern "C" uint32_t hdrer_core_abi_version(void){return HDRER_CORE_ABI_VERSION;}
+
+extern "C" hdrer_status hdrer_merge_rows(const hdrer_frame* frames,size_t count,
+    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,const float* lut,
+    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats){
+    if(!frames||!lut||!output||!coverage||count<1||count>250||reference>=count||
+       !width||!height||width>max_side||height>max_side||uint64_t(width)*height>max_pixels||
+       first>=height||!rows||rows>128||rows>height-first||
+       !std::isfinite(stops)||stops<0)return HDRER_INVALID_ARGUMENT;
+    for(size_t k=0;k<768;++k)if(!std::isfinite(lut[k])||lut[k]<=0)return HDRER_INVALID_ARGUMENT;
+    const float max_lut=*std::max_element(lut,lut+768);
+    for(size_t i=0;i<count;++i){
+        const auto& f=frames[i];
+        if(!f.bgr||!f.mask||!std::isfinite(f.seconds)||f.seconds<=0||
+           !valid_stride(f.bgr_stride,size_t(width)*3,height)||
+           !valid_stride(f.mask_stride,width,height))return HDRER_INVALID_ARGUMENT;
+        if(!std::isfinite(max_lut/f.seconds))return HDRER_NUMERIC_ERROR;
+    }
+    try{
+        uint32_t top=first>3?first-3:0,bottom=std::min(height,first+rows+3);
+        std::vector<Pixel> pixels(size_t(bottom-top)*width);
+        for(uint32_t y=top;y<bottom;++y)
+            for(uint32_t x=0;x<width;++x)
+                pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,stops);
+        // Separable 7x7 dilation; use only the strip plus halo, not a full-frame mask.
+        std::vector<uint8_t> horizontal(pixels.size());
+        for(uint32_t y=top;y<bottom;++y)
+            for(uint32_t x=0;x<width;++x){
+                for(uint32_t xx=x>3?x-3:0;xx<std::min(width,x+4);++xx)
+                    if(pixels[size_t(y-top)*width+xx].motion){horizontal[size_t(y-top)*width+x]=1;break;}
+            }
+        hdrer_merge_stats total{};
+        for(uint32_t y=first;y<first+rows;++y)
+            for(uint32_t x=0;x<width;++x){
+                const auto& p=pixels[size_t(y-top)*width+x];
+                bool moving=false;
+                for(uint32_t yy=y>3?y-3:0;yy<std::min(height,y+4);++yy)
+                    moving|=horizontal[size_t(yy-top)*width+x]!=0;
+                bool use=moving&&p.anchor_score>0;
+                const Color& v=use?p.anchor:p.result;
+                if(!valid_color(v))return HDRER_NUMERIC_ERROR;
+                size_t dst=size_t(y-first)*width+x;
+                std::copy(v.begin(),v.end(),output+dst*3);
+                coverage[dst]=p.covered;
+                total.covered_pixels+=p.covered;
+                total.motion_pixels+=use;
+                total.missing_channels+=p.missing;
+                total.no_coherent_pixels+=p.no_coherent;
+            }
+        if(stats)*stats=total;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" hdrer_status hdrer_tone_u16(const float* bgr,const uint8_t* mask,
+    size_t pixels,float key,float ev,uint16_t* output){
+    if(!bgr||!output||!pixels||pixels>4194304||
+       !std::isfinite(key)||key<=0||!std::isfinite(ev))return HDRER_INVALID_ARGUMENT;
+    double scale=(.18/.82)*std::exp2(double(ev))/key;
+    if(!std::isfinite(scale)||scale<=0)return HDRER_NUMERIC_ERROR;
+    for(size_t i=0;i<pixels;++i){
+        if(mask&&!mask[i]){std::fill(output+i*3,output+i*3+3,0);continue;}
+        double x[3];
+        for(size_t c=0;c<3;++c){
+            float v=bgr[i*3+c];
+            if(!std::isfinite(v))return HDRER_NUMERIC_ERROR;
+            x[c]=std::max(v,0.f);
+        }
+        double lum=x[0]*.0722+x[1]*.7152+x[2]*.2126;
+        double den=1+lum*scale;
+        if(!std::isfinite(den))return HDRER_NUMERIC_ERROR;
+        double mapped=lum*scale/den;
+        for(double& v:x)v*=scale/den;
+        double peak=*std::max_element(x,x+3);
+        double mix=std::min(1.,(1-mapped)/std::max(peak-mapped,1e-8));
+        for(size_t c=0;c<3;++c){
+            double v=std::clamp(mapped+(x[c]-mapped)*mix,0.,1.);
+            double encoded=v<=.0031308?12.92*v:1.055*std::pow(v,1./2.4)-.055;
+            output[i*3+c]=static_cast<uint16_t>(std::round(std::clamp(encoded,0.,1.)*65535.));
+        }
+    }
+    return HDRER_OK;
+}
