@@ -122,9 +122,12 @@ def candidate(images,matches,ratio):
     return [Rs[i].astype(np.float32) for i in range(n)],len(edges),float(np.median(errors)),sum(len(e[4]) for e in edges)
 
 
-def solve(images,sizes,mode,level=False,ratio=None):
+def solve(images,sizes,mode,level=False,ratio=None,locked=False):
     prior=metadata_ratio() if ratio is None else ratio
-    if prior is None:
+    if locked:
+        if prior is None:raise ValueError("Locked focal length is missing")
+        candidates=[prior]
+    elif prior is None:
         # A bounded shared-focal search, not an arbitrary per-view focal clamp.
         candidates=[.35,.45,.55,.7,.85,1.05,1.3,1.65,2.1]
     else:candidates=[prior*x for x in (1.,.9,1.1,.8,1.2)]
@@ -151,5 +154,6 @@ def solve(images,sizes,mode,level=False,ratio=None):
     progress.update("Shared-focal recovery accepted",detail=f"{edges} verified overlaps; median angular error {error:.2f} degrees")
     return warper,Ks,Rs,rois,{"mode":mode,"solver":"shared-focal-rotation-graph","bundle_adjusted":False,
         "warp_scale":scale,"verified_edges":edges,"focal_lengths_px":focals,"median_angular_error_deg":error,
-        "focal_source":"35mm-equivalent EXIF prior" if prior else "bounded shared-focal search",
+        "focal_source":os.environ.get("HDRER_FOCAL_SOURCE","manual") if locked else "35mm-equivalent EXIF prior" if prior else "bounded shared-focal search",
+        "focal_locked":locked,
         "horizon_leveling":bool(level)}
