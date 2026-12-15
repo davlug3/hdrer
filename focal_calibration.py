@@ -23,14 +23,18 @@ def check_ratio(ratio):
     return ratio
 
 
-def fit(object_mm,samples):
+def fit(object_mm,samples,distance_mode="absolute"):
+    if distance_mode not in ("absolute","relative"):raise ValueError("Invalid distance mode")
     size=positive(object_mm,"object dimension",1e5)
     if not isinstance(samples,list) or not 3<=len(samples)<=20:
         raise ValueError("Measure 3–20 photos at distinct distances")
     rows=[]
     for row in samples:
         if not isinstance(row,dict):raise ValueError("Invalid calibration sample")
-        z=positive(row.get("distance_mm"),"distance")
+        value=row.get("distance_mm")
+        if distance_mode=="relative" and not isinstance(value,bool) and value in (0,"0"):
+            z=0.
+        else:z=positive(value,"distance")
         w=positive(row.get("width"),"image width",100000)
         h=positive(row.get("height"),"image height",100000)
         span=positive(row.get("span_px"),"measured pixel span",100000)
@@ -39,8 +43,10 @@ def fit(object_mm,samples):
         rows.append({"distance_mm":z,"width":w,"height":h,"span_px":span})
     rows.sort(key=lambda s:s["distance_mm"])
     zs=[s["distance_mm"] for s in rows]
-    if len(set(zs))<3 or zs[-1]-zs[0]<.3*zs[0]:
-        raise ValueError("Use at least three distinct depths spanning at least 30% of the nearest distance")
+    if len(set(zs))<3:
+        raise ValueError("Use at least three distinct depths")
+    if distance_mode=="relative" and zs[0]!=0:
+        raise ValueError("Relative Z must start at 0 mm; subsequent values are movements away from the target")
     aspects=[max(s["width"],s["height"])/min(s["width"],s["height"]) for s in rows]
     if max(aspects)/min(aspects)>1.01:raise ValueError("Use the same camera aspect ratio and crop for every photo")
     # z = (f_px / diagonal) * size * (diagonal / span_px) + offset
@@ -51,7 +57,10 @@ def fit(object_mm,samples):
     slope=sum((x-xm)*(z-zm) for x,z in zip(xs,zs))/variance
     ratio=check_ratio(slope/size)
     offset=zm-slope*xm
-    if abs(offset)>max(50.,zs[0]*.10):
+    nearest=zs[0]-offset
+    if nearest<=0 or zs[-1]-zs[0]<.3*nearest:
+        raise ValueError("Use depths spanning at least 30% of the estimated nearest distance")
+    if distance_mode=="absolute" and abs(offset)>max(50.,zs[0]*.10):
         raise ValueError("Estimated distance-origin offset is too large; verify distances and fixed zoom/focus")
     errors=[abs(z-(slope*x+offset)) for x,z in zip(xs,zs)]
     rms=math.sqrt(statistics.mean(e*e for e in errors))
@@ -60,7 +69,7 @@ def fit(object_mm,samples):
         raise ValueError("Measurements disagree; remeasure the target endpoints and distances")
     return {"source":"measured-target","ratio":ratio,"equivalent_mm":ratio*DIAGONAL_35,
             "offset_mm":offset,"rms_mm":rms,"max_relative_error":relative,
-            "object_mm":size,"samples":rows}
+            "object_mm":size,"samples":rows,"distance_mode":distance_mode,"nearest_distance_mm":nearest}
 
 
 def validate(data):
@@ -68,7 +77,7 @@ def validate(data):
     if not isinstance(data,dict):raise ValueError("Invalid focal length settings")
     source=data.get("source","auto")
     if source=="auto":return {"source":"auto"}
-    if source=="measured-target":return fit(data.get("object_mm"),data.get("samples"))
+    if source=="measured-target":return fit(data.get("object_mm"),data.get("samples"),data.get("distance_mode","absolute"))
     value=positive(data.get("value"),"focal length")
     if source=="equivalent-mm":ratio=value/DIAGONAL_35
     elif source=="physical-mm":
