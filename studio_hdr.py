@@ -46,7 +46,13 @@ def run(argv):
         retry[index+1]="planar"
         retry=[item for item in retry if item!="--level"]
         sys.argv=[old_argv[0],*retry]
-        code=auto.main()
+        previous=os.environ.get("HDRER_DIAGNOSTICS_RETRY")
+        os.environ["HDRER_DIAGNOSTICS_RETRY"]="1"
+        try:
+            code=auto.main()
+        finally:
+            if previous is None:os.environ.pop("HDRER_DIAGNOSTICS_RETRY",None)
+            else:os.environ["HDRER_DIAGNOSTICS_RETRY"]=previous
         if report_path.is_file():
             final=json.loads(report_path.read_text())
             final["projection_attempts"]=[{"mode":"spherical","status":"rejected","reason":reason},
