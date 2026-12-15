@@ -56,12 +56,12 @@
 </section>
 <section id="settings" class="panel" hidden>
 <div class="page-heading"><h2>Render settings</h2><p>Choose how to combine the imported photos.</p></div><div class="settings-layout"><div class="settings-form">
-<label for="workflow">Processing mode</label><select id="workflow"><option value="auto">Automatic · detect from photos</option><option value="photo_stitch">Photo Stitching · normal overlapping photos</option><option value="hdr_merge">HDR Merge · one bracketed angle</option><option value="hdr_stitch">HDR Stitching · multiple bracketed angles</option><option value="stack_merge">Stack Merge · repeated shots, one or multiple angles</option></select><p id="workflowhint" class="hint"></p>
-<div id="stackpurposerow" hidden><label for="stackpurpose">What do you want to achieve?</label><select id="stackpurpose"><option value="auto">Automatic · merge consistent observations</option><option value="noise_reduce">Noise reduction · preserve reference subjects</option><option value="remove_people">Remove moving people / objects</option><option value="clean_plate">Clean plate · stricter background consensus</option></select><p id="stackhint" class="hint"></p></div>
-<label for="quality">Quality</label><select id="quality"><option value="best">Best quality · detailed blending</option><option value="fast">Fast · lower resource use</option></select>
-<div id="projectionrow"><label for="projection">Image projection</label><select id="projection"><option value="auto">Automatic · suitable default for the workflow</option><option value="spherical">Spherical · wide views and multiple rows</option><option value="cylindrical">Cylindrical · wide horizontal views</option><option value="planar">Flat · generic mosaics and narrower views</option></select></div>
+<label for="workflow">Processing mode</label><select id="workflow"><option value="auto">Automatic (detect from photos)</option><option value="photo_stitch">Photo Stitching (overlapping photos)</option><option value="hdr_merge">HDR Merge (one bracketed angle)</option><option value="hdr_stitch">HDR Stitching (multiple angles)</option><option value="stack_merge">Stack Merge (repeated shots)</option></select><p id="workflowhint" class="hint"></p>
+<div id="stackpurposerow" hidden><label for="stackpurpose">What do you want to achieve?</label><select id="stackpurpose"><option value="auto">Automatic (merge agreeing photos)</option><option value="noise_reduce">Noise reduction (preserve reference subjects)</option><option value="remove_people">Remove moving people / objects</option><option value="clean_plate">Clean plate</option></select><p id="stackhint" class="hint"></p></div>
+<label for="quality">Quality</label><select id="quality"><option value="best">Best quality</option><option value="fast">Fast (uses fewer resources)</option></select>
+<div id="projectionrow"><label for="projection">Image projection</label><select id="projection"><option value="auto">Automatic projection</option><option value="spherical">Spherical (wide views, multiple rows)</option><option value="cylindrical">Cylindrical (wide horizontal views)</option><option value="planar">Flat (mosaics and narrow views)</option></select></div>
 <details id="focalpanel"><summary>Camera focal length</summary>
-<label for="focalsource">Focal length source</label><select id="focalsource"><option value="auto">Automatic · estimate from image overlap</option><option value="equivalent-mm">Manual · 35 mm equivalent</option><option value="physical-mm">Manual · physical lens focal length</option><option value="pixels">Manual · focal length in pixels</option><option value="measured-target">Calibrate using a known-size object</option></select>
+<label for="focalsource">Focal length source</label><select id="focalsource"><option value="auto">Automatic (from image overlap)</option><option value="equivalent-mm">Manual (35 mm equivalent)</option><option value="physical-mm">Manual (physical focal length)</option><option value="pixels">Manual (pixels)</option><option value="measured-target">Calibrate using a known-size object</option></select>
 <p class="hint">Used for spherical and cylindrical stitching. A manual or measured value is locked during geometry solving. Keep the same lens, zoom, focus and crop as your panorama.</p>
 <div id="focalmanual" hidden><label for="focalvalue" id="focalvaluelabel">Focal length</label><input id="focalvalue" type="number" min="0.01" step="any">
 <div id="focalsensor" hidden><label for="sensordiagonal">Active sensor diagonal (mm)</label><input id="sensordiagonal" type="number" min="0.01" step="any"></div>
@@ -76,11 +76,11 @@
 <p id="motionstatus" class="hint" role="status">Sensors are off. Imported photos have no synchronized motion data.</p>
 <div class="actions"><button id="calcamera" type="button">Open rear camera</button><button id="calcapture" type="button" disabled>Capture measurement photo</button></div>
 <video id="calvideo" playsinline muted autoplay hidden aria-label="Calibration camera live view"></video>
-<p class="hint">Browser camera frames may use a different crop, lens or zoom than your camera app. Use the matching capture configuration for calibration and panorama photos. For external photos, use motion readings as live guidance only.</p></details>
+<p class="hint">Browser camera frames may use a different crop, lens or zoom than your camera app. Use the same lens, zoom and crop for calibration and panorama photos. For external photos, use motion readings as live guidance only.</p></details>
 <label for="calphoto">Calibration photo (JPEG or PNG)</label><input id="calphoto" type="file" accept="image/jpeg,image/png">
 <canvas id="calcanvas" hidden aria-label="Tap the two endpoints of the measured target segment"></canvas>
 <p id="calstatus" class="hint">Choose a photo, then tap its two endpoints. Or enter pixel measurements below.</p>
-<label for="caldistancemode">Depth measurement method</label><select id="caldistancemode"><option value="absolute">Absolute distance to target</option><option value="relative">Relative Z movement · first photo at 0</option></select><label for="caldistance" id="caldistancelabel">Distance to target (mm)</label><input id="caldistance" type="number" min="0" step="any"><p class="hint" id="caldepthhint">Measure from the same lens reference point each time.</p>
+<label for="caldistancemode">Depth measurement method</label><select id="caldistancemode"><option value="absolute">Absolute distance to target</option><option value="relative">Relative Z movement (start at 0 mm)</option></select><label for="caldistance" id="caldistancelabel">Distance to target (mm)</label><input id="caldistance" type="number" min="0" step="any"><p class="hint" id="caldepthhint">Measure from the same lens reference point each time.</p>
 <div class="cal-fields"><div><label for="calwidth">Image width (px)</label><input id="calwidth" type="number" min="1" step="1"></div><div><label for="calheight">Image height (px)</label><input id="calheight" type="number" min="1" step="1"></div></div>
 <label for="calspan">Measured segment (px)</label><input id="calspan" type="number" min="1" step="any">
 <div class="actions"><button id="caladd" type="button">Add measurement</button><button id="calclear" type="button">Clear endpoints</button></div>
@@ -106,10 +106,10 @@
  </div>
 </div>
 <div class="live-view">
-<div class="live-view-heading"><h3>Processing preview</h3><span id="liveage" class="hint">Waiting for image</span></div>
-<div class="live-canvas"><img id="liveimage" alt="Current processing preview" hidden><div id="liveempty">The first image will appear when the engine produces a preview.</div></div>
+<div class="live-view-heading"><h3>Processing preview</h3><span id="liveage" class="hint"></span></div>
+<div class="live-canvas"><img id="liveimage" alt="Current processing preview" hidden><div id="liveempty">Waiting for the first preview.</div></div>
 <div id="livecompare" class="live-compare" hidden><span>Reference</span><span>Current frame</span></div>
-<div class="live-caption"><strong id="livetitle">No preview yet</strong><span id="livedetail"></span></div>
+<div class="live-caption" id="livecaption" hidden><strong id="livetitle"></strong><span id="livedetail"></span></div>
 <p class="hint">Reduced-resolution processing snapshot. Display brightness is approximate; the master retains its full resolution.</p>
 </div>
 
@@ -122,7 +122,7 @@
 </section>
 <section id="result" class="panel" hidden><div class="page-heading"><h2>Result &amp; export</h2><p id="resultdesc">Inspect the preview and export your image.</p></div><div class="result-layout"><div class="result-main"><div id="viewer"><img id="preview" alt="Combined photograph" hidden><p id="nopreview">Create a PNG preview to inspect this result.</p></div>
 <label for="zoom">Zoom <output id="zoomvalue">100%</output></label><input type="range" id="zoom" min="100" max="300" value="100">
-</div><div class="inspector"><h3>Export settings</h3><label for="format">File format</label><select id="format"><option value="hdr">Radiance HDR · master</option><option value="exr">OpenEXR · float (codec dependent)</option><option value="tiff">TIFF · 16-bit tone mapped</option><option value="png">PNG · 16-bit tone mapped</option><option value="jpg">JPEG · shareable</option></select>
+</div><div class="inspector"><h3>Export settings</h3><label for="format">File format</label><select id="format"><option value="hdr">Radiance HDR (master)</option><option value="exr">OpenEXR (float, codec dependent)</option><option value="tiff">TIFF (16-bit tone mapped)</option><option value="png">PNG (16-bit tone mapped)</option><option value="jpg">JPEG</option></select>
 <label for="ev">SDR display exposure <output id="evvalue">0 EV</output></label><input id="ev" type="range" min="-4" max="4" step=".25" value="0"><p class="hint">Changes exported display brightness, not the original master.</p>
 <div class="actions"><button id="previewexport" class="secondary">Update preview</button><button id="export" class="primary">Create export</button></div><div id="downloads"></div><button id="rerender" class="secondary">Change render settings</button></div></div></section>
 <footer>Experimental imaging engine <span>Offline · JPEG / PNG / RAW</span></footer>

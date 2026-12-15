@@ -256,7 +256,7 @@ function workflowUI(){
  const help={photo_stitch:"Combine ordinary overlapping photographs, with no exposure metadata required.",hdr_merge:"Merge different exposures of one viewing angle.",hdr_stitch:"Combine exposure brackets across multiple angles.",stack_merge:"Combine repeated photos to reduce noise or remove transient foregrounds. Each angle is aligned and merged before stitching. Supports JPEG/PNG and RAW."};
  $("workflowhint").textContent=selected==="auto"?(suggestion?.workflow?"Suggested: "+labels[resolved]+". "+suggestion.reason:suggestion?.reason||"The engine will inspect the angle groups."):(help[selected]||"");
  $("stackpurposerow").hidden=resolved!=="stack_merge";
- const purposeHints={auto:"Uses majority agreement and preserves the reference where uncertain. May remove transient subjects.",noise_reduce:"Reduces random noise, keeping moving subjects from the reference frame.",remove_people:"Uses a consistent background seen in multiple photos. Capture at least three frames; more is better.",clean_plate:"Requires stronger agreement across observations. Areas without reliable background retain the reference."};
+ const purposeHints={auto:"Uses majority agreement and preserves the reference where uncertain. May remove transient subjects.",noise_reduce:"Reduces random noise, keeping moving subjects from the reference frame.",remove_people:"Uses a consistent background seen in multiple photos. Capture at least three frames; more is better.",clean_plate:"Requires stronger agreement between photos. Where the background cannot be recovered, the reference photo is retained."};
  $("stackhint").textContent=purposeHints[$("stackpurpose").value]||"";
  $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="stack_merge"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
  $("croprow").hidden=!["photo_stitch","stack_merge"].includes(resolved);
@@ -343,14 +343,14 @@ function renderLivePreview(data){
  if(liveProject!==data.id){
    liveProject=data.id;liveKey="";liveLoaded="";
    $("liveimage").hidden=true;$("liveimage").removeAttribute("src");
-   $("liveempty").hidden=false;$("livecompare").hidden=true;
+   $("liveempty").hidden=false;$("livecompare").hidden=true;$("livecaption").hidden=true;
  }
  if(!v||!/^live-[0-9a-f]{16}\.jpg$/.test(v.file)){
    liveKey="";liveLoaded="";
    $("liveimage").hidden=true;$("liveimage").removeAttribute("src");
-   $("liveempty").hidden=false;$("livecompare").hidden=true;
-   $("livetitle").textContent="No preview yet";$("livedetail").textContent="";
-   $("liveage").textContent="Waiting for image";return;
+   $("liveempty").hidden=false;$("livecompare").hidden=true;$("livecaption").hidden=true;
+   $("livetitle").textContent="";$("livedetail").textContent="";
+   $("liveage").textContent="";return;
  }
  const key=data.id+":"+v.file;
  if(key!==liveKey){
@@ -359,7 +359,7 @@ function renderLivePreview(data){
    image.onload=()=>{
      if(liveKey!==key)return;
      image.id="liveimage";image.alt="Current processing preview";$("liveimage").replaceWith(image);
-     $("liveempty").hidden=true;$("livecompare").hidden=!v.comparison;
+     $("liveempty").hidden=true;$("livecompare").hidden=!v.comparison;$("livecaption").hidden=false;
      $("livetitle").textContent=v.title;
      $("livedetail").textContent=[v.detail,v.width+" × "+v.height+" px source"].filter(Boolean).join(" · ");
      liveLoaded=key;

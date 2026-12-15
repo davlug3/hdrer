@@ -1,6 +1,6 @@
 # HDRer
 
-Offline high-quality HDR merging and panorama stitching for Android/Termux.
+Merge exposure brackets into HDR images, stitch panoramas and combine repeated photos on Android/Termux. All processing runs locally.
 
 ## Automatic handheld rendering (experimental)
 
@@ -11,7 +11,7 @@ python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png \
 python webui.py --port 8765
 ```
 
-The default strict renderer uses compatible EXIF exposures and a shared calibrated response, conservative registration, planar graph geometry, motion-aware merging and tiled float compositing. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. A diagnostic JSON report accompanies the master. The web launcher uses this strict mode and prints the stable localhost address.
+The strict renderer requires compatible EXIF exposures. It aligns photos, solves planar graph geometry or rotational geometry, calibrates a shared camera response, merges exposures while accounting for motion, and blends floating-point HDR data in tiles. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. The renderer writes a diagnostic JSON report alongside the master. The web launcher uses strict mode and prints its localhost address.
 
 For missing or incompatible exposure metadata, explicitly opt into the separate approximate photometry prototype:
 
@@ -19,7 +19,7 @@ For missing or incompatible exposure metadata, explicitly opt into the separate 
 python hdrer.py auto /path/to/photos -o estimated.hdr --allow-estimated
 ```
 
-This mode can estimate relative exposure from unsaturated aligned pixels with an assumed sRGB response. It is not guaranteed to recover true scene radiance from processed JPEGs. Review its separate diagnostic report, rejected frames and coverage. This path is experimental and does not yet share all strict-mode safeguards or preview options.
+This mode estimates relative exposure from unsaturated, aligned pixels using an assumed sRGB response. Processed JPEGs may not contain enough information to recover true scene radiance. Review its separate diagnostic report, rejected frames and coverage. This path is experimental and does not yet share all strict-mode safeguards or preview options.
 
 The strict engine also supports rotational bundle adjustment and partial spherical/cylindrical projection. The estimated-photometry engine remains planar. Guarded residual optical flow and graph-cut seam selection are opt-in. They can fall back to global alignment or feather blending with diagnostics. Neither engine guarantees full 360 seam closure or strong parallax correction. On-device tests are deferred by request; desktop CI does not establish Termux compatibility.
 
@@ -43,15 +43,23 @@ These commands produce display-referred SDR, not reconstructed HDR. For people r
 
 Run `python webui.py` and open `http://127.0.0.1:8765/`. Create a project, select photos from the Android browser file picker, and analyze. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
 
-Choose a processing mode and Best quality or Fast. The automatic projection option defaults to planar for ordinary stitching and spherical for HDR stitching; single-angle jobs require no projection. Explicit projection and crop controls remain available. Render, analysis and export tasks show estimated overall progress, measured frame/row/view counters, current operation, elapsed time, stage-only ETA when measurable, recent stage history and a copyable technical log. Native operations without a measurable counter display an indeterminate stage bar and time since the last report. Overall progress uses workflow stage weights, not predicted runtime; 100% is set only after the process exits successfully. Cancel and retry to reuse cached completed JPEG angles. Projects, imported copies and results persist under the workspace. Final panorama composition restarts on retry; RAW jobs restart entirely.
+Choose a processing mode and quality preset. Automatic projection selects planar for ordinary stitching and spherical for HDR stitching. Single-angle jobs need no projection. You can choose projection and crop settings manually.
+
+Render, analysis and export tasks show estimated overall progress, measured frame/row/view counters, current operation, elapsed time, stage-only ETA when measurable, recent stage history and a copyable technical log. Native operations without a measurable counter display an indeterminate stage bar and time since the last report. The overall percentage is weighted by processing stages and does not predict remaining runtime. Studio reports 100% only after the worker exits successfully.
+
+Cancel and retry to reuse cached completed JPEG angles. Projects, imported copies and results persist under the workspace. Final panorama composition restarts on retry; RAW jobs restart entirely.
 
 Inspect the tone-mapped panorama with zoom, adjust SDR exposure, and create PNG, TIFF, JPEG, Radiance HDR or codec-dependent OpenEXR exports. Download the diagnostic report. Imported photos are copied into the local workspace; monitor disk space. The preview is SDR, not a native HDR-display or immersive 360 viewer. Native Android browser/device validation is deferred.
 
 ## Automatic handheld alignment
 
-Every HDR bracket and stack uses exposure-normalized feature matching, selects a similarity, affine or perspective transform, retries with AKAZE (or ORB when AKAZE is unavailable) when SIFT fails, and tries independently verified phase correlation as a translation fallback. Small residual transforms are refined with ECC only when independent spatial agreement improves. If the preferred sharp reference cannot align all frames, the engine tries up to two alternate references and a verified intermediary path. Invalid warp borders are masked. Low-feature same-angle grouping also tries phase correlation on projects of up to 24 images to bound mobile processing cost. Planar stitching uses exposure-normalized mutual features; rotational stitching retains global camera optimization.
+Every HDR bracket and stack uses exposure-normalized feature matching, selects a similarity, affine or perspective transform, retries with AKAZE (or ORB when AKAZE is unavailable) when SIFT fails, and tries independently verified phase correlation as a translation fallback. Small residual transforms are refined with ECC only when independent spatial agreement improves. If the preferred sharp reference cannot align all frames, the engine tries up to two alternate references and a verified intermediary path. The engine masks invalid warp borders.
 
-The Best quality Studio preset enables a confidence-gated residual mesh for noise-reduction stacks and JPEG HDR brackets, with guarded dense optical flow as a fallback and high-precision payload refinement in RAW HDR and RAW noise-reduction jobs. The mesh estimates overlapping local translations, rejects isolated or incoherent controls, limits strain, interpolates supported displacements, and accepts the result only when proxy correlation improves without significant coverage loss. Unsupported controls stay at global alignment. The two residual methods are alternatives, not successive resamplings. Moving-object removal deliberately retains global geometry rather than warping transient subjects into agreement. Failed registrations are reported, never silently accepted; strict jobs require reliable frames unless partial results are explicitly permitted. Strong depth discontinuities, large parallax, major viewpoint changes, blur and absent texture remain physical constraints. This is residual stack alignment, not a full scene-depth or inter-angle panorama mesh optimizer. Native Android and real-photo validation remain pending.
+Low-feature same-angle grouping also tries phase correlation on projects of up to 24 images to bound mobile processing cost. Planar stitching uses exposure-normalized mutual features; rotational stitching retains global camera optimization.
+
+The Best quality Studio preset enables a confidence-gated residual mesh for noise-reduction stacks and JPEG HDR brackets, with guarded dense optical flow as a fallback and high-precision payload refinement in RAW HDR and RAW noise-reduction jobs. The mesh estimates overlapping local translations, rejects isolated or incoherent controls, limits strain, interpolates supported displacements, and accepts the result only when proxy correlation improves without significant coverage loss. Unsupported controls stay at global alignment. The engine uses one residual method per refinement, avoiding successive resampling.
+
+Moving-object removal deliberately retains global geometry rather than warping transient subjects into agreement. Failed registrations are reported, never silently accepted; strict jobs require reliable frames unless partial results are explicitly permitted. Strong depth discontinuities, large parallax, major viewpoint changes, blur and absent texture remain physical constraints. This is residual stack alignment, not a full scene-depth or inter-angle panorama mesh optimizer. Native Android and real-photo validation remain pending.
 
 ## Adaptive mobile resource management
 
@@ -59,7 +67,7 @@ The Studio output limit defaults to Automatic (0 in advanced settings; a 200 MP 
 
 JPEG HDR, RAW HDR and Stack Merge decode one source at a time, store full-resolution source/aligned arrays on disk, and use adaptive strip buffers for global and local warping and radiance or temporal merging. Alignment proxies retain their existing reduced resolution; the native master remains full resolution. Available memory and cgroup limits determine the working-buffer target; the compositor chooses 128/256/512-pixel tiles. Temporary data live beside the render output and are removed after successful/failed processing via temporary-directory cleanup (an abrupt OS kill may leave scratch files). Each angle reports memory target and temporary array storage. Explicit free-space guards fail before many large allocations.
 
-This is not a hard RAM ceiling: a single image decode, OpenCV's native routines, panorama seam/projection preparation, checkpoint reads and final image encoding can still need substantial memory. Real Android peak memory and throughput require device testing. Keep sufficient free local storage and do not delete the original inputs.
+Peak RAM can exceed the working-buffer target during image decoding, native OpenCV operations, seam and projection preparation, checkpoint reads and final encoding. Real Android peak memory and throughput require device testing. Keep sufficient free local storage and do not delete the original inputs.
 
 ## Advanced quality options
 
@@ -93,7 +101,7 @@ It reports candidate groups and pair diagnostics using exposure-normalized featu
 
 ## Status
 
-Experimental. Native Termux is the primary target; desktop Linux is a secondary target. No root, cloud, or graphical display is required. Do not treat the initial planar HDR panorama implementation as production-quality or as a full spherical stitcher.
+HDRer is experimental. Termux is the primary target, with desktop Linux as a secondary target. No root, cloud, or graphical display is required. Do not treat the initial planar HDR panorama implementation as production-quality or as a full spherical stitcher.
 
 ## Installation (Termux)
 
@@ -157,10 +165,10 @@ Paths are relative to the manifest. Use identical bracket schedules across views
 ## Architecture and quality requirements
 
 1. Ingest: validate files, extract EXIF exposure/ISO/aperture/orientation, explicit override, deterministic bracket grouping, LibRaw linear RAW development, ICC handling.
-2. Register brackets: exposure-robust MTB plus subpixel refinement, valid masks, local motion detection and deghosting.
+2. Register brackets: exposure-tolerant MTB plus subpixel refinement, valid masks, local motion detection and deghosting.
 3. Reconstruct scene radiance: calibrated response (Debevec/Robertson) for encoded inputs; noise/saturation-aware linear merge for RAW. Use a shared response across compatible bracket groups. Exposure fusion (Mertens) is an optional SDR mode, never labeled as true HDR.
-4. Solve panorama geometry using mid-exposure proxies: SIFT, robust matching, global bundle adjustment, lens distortion and spherical/cylindrical projections. Reuse the same geometry for linear HDR data and masks. Initial planar homography chaining is deliberately limited.
-5. Composite: float32 radiance through warping and blending, robust overlap gains, seam optimization and float multiband blending; never feed HDR radiance through the standard integer panorama blender. Preserve valid masks, scene-relative scale and highlight values above 1.0.
+4. Solve panorama geometry using mid-exposure proxies: SIFT, outlier-resistant matching, global bundle adjustment, lens distortion and spherical/cylindrical projections. Reuse the same geometry for linear HDR data and masks. Initial planar homography chaining is deliberately limited.
+5. Composite: float32 radiance through warping and blending, outlier-resistant overlap gains, seam optimization and float multiband blending; never feed HDR radiance through the standard integer panorama blender. Preserve valid masks, scene-relative scale and highlight values above 1.0.
 6. Output: float EXR/RGBE HDR, global natural tone mapping to 16-bit TIFF/PNG or JPEG; optional GPano and Ultra HDR JPEG gain maps later.
 7. Resource control: proxy-resolution geometry, tile/stream full-resolution rendering, bounded memory and threads, resumable jobs, explicit progress and failure diagnostics. No silent downscaling or overwrites.
 
@@ -176,7 +184,9 @@ See [the professional quality roadmap](docs/roadmap.md) for P0–P8 deliverables
 
 ### Live resource usage
 
-The Studio workspace displays current combined server/worker resident memory (RSS), sampled peak RSS, CPU utilization normalized to available logical cores, allocated project file storage, temporary scratch files and free space on the project filesystem. The values refresh with project polling; the directory scan is cached for five seconds. Summed RSS may count shared pages twice; CPU/RAM do not include independent decoder subprocesses, and the peak is sampled rather than a kernel high-water mark. Android may restrict access to process or device memory statistics; inaccessible readings are shown as unavailable. No root or additional packages are required.
+Studio displays combined server and worker RAM (RSS), sampled peak RAM, CPU usage as a percentage of available logical cores, allocated project storage, scratch storage and free disk space. Readings refresh with project polling. Storage scans are cached for five seconds.
+
+RSS can count shared pages twice. CPU and RAM readings exclude separate decoder processes, and the sampled peak may miss short-lived spikes. Android may restrict access to process or device memory statistics; inaccessible readings are shown as unavailable. No root or additional packages are required.
 
 ### Automatic projection recovery
 
@@ -188,10 +198,18 @@ Studio shows actual reduced-resolution image snapshots during analysis, exposure
 
 ### Performance profiles
 
-Select a profile in the Studio sidebar before starting a task. Adaptive (default) chooses up to 75% of affinity-visible CPU cores, bounded by available memory and readable CPU/SoC thermal zones. Battery saver uses up to two cores, Balanced half, High performance 75%, and Maximum all visible cores. These are thread budgets, not guaranteed CPU utilization. Independent overlap comparisons and JPEG HDR radiance strips run concurrently when memory permits; disk-backed full-resolution frame alignment remains sequential. Parallel strip work preserves the motion halo and output ordering. Native numerical library thread pools are limited inside Studio workers to avoid oversubscription. Adaptive checks thermal/memory data at startup and when scheduling the parallel stages, not continuously during individual native calls. Missing temperature data is not guessed. The new processing code may invalidate previous angle checkpoints; originals are unchanged.
+Select a profile in the Studio sidebar before starting a task. Adaptive (default) chooses up to 75% of affinity-visible CPU cores, bounded by available memory and readable CPU/SoC thermal zones. Battery saver uses up to two cores, Balanced half, High performance 75%, and Maximum all visible cores. These settings control thread budgets; actual CPU usage depends on the work.
+
+Independent overlap comparisons and JPEG HDR radiance strips run concurrently when memory permits; disk-backed full-resolution frame alignment remains sequential. Parallel strip work preserves the motion halo and output ordering. Native numerical library thread pools are limited inside Studio workers to avoid oversubscription.
+
+Adaptive checks memory and temperature at startup and before parallel stages. It does not monitor continuously inside native calls. Temperature readings may be unavailable. Processing code changes may invalidate existing angle checkpoints; originals remain unchanged.
 
 ### Camera focal length calibration
 
-In Render settings → Camera focal length, select automatic estimation, manual 35mm-equivalent millimeters, physical millimeters with the active sensor diagonal, or pixels at a known image resolution. For target calibration, use a flat measured segment, fixed lens/zoom/focus/crop, and three or more substantially separated depths. Import photos or capture browser camera frames and tap the segment endpoints. Enter absolute distances or relative axial displacements from the first position (0 mm). The fit estimates focal length normalized to image diagonal and a distance-origin offset, and rejects inconsistent measurements. Save the profile per project. Spherical/cylindrical geometry uses the selected focal length as a locked parameter and still verifies rotational overlaps; planar geometry does not use it.
+Open Render settings → Camera focal length. Choose automatic estimation, enter a 35 mm-equivalent focal length, enter physical focal length with the active sensor diagonal, or specify focal length in pixels at a known resolution.
 
-Optional phone motion assistance uses browser DeviceOrientation and DeviceMotion when permitted. Manually align the first view and set a reference; relative orientation drift, recent angular velocity and gravity-compensated acceleration provide guidance. Browser camera captures retain near-capture readings and report excessive motion as a warning, not a fabricated correction or depth measurement. Imported photos have no synchronized sensor readings. Sensor and camera access require browser permission, may be unavailable, and stop when leaving calibration or hiding the page. No cloud upload or native sensor service is used. Browser camera frames can have a different lens, crop, stabilization and zoom than the external camera app; calibrate with the matching configuration. Neither the accelerometer nor gyro provides reliable metric depth, and this focal calibration is not a full intrinsic/distortion calibration.
+To calibrate from photos, use a flat segment of known length. Keep the lens, zoom, focus and crop fixed, and capture at three or more well-separated depths. Import photos or capture browser camera frames and tap the segment endpoints. Enter absolute distances or relative axial displacements from the first position (0 mm).
+
+HDRer fits focal length as a fraction of the image diagonal and estimates the distance-origin offset. It rejects inconsistent measurements. Save the profile per project. Spherical/cylindrical geometry uses the selected focal length as a locked parameter and still verifies rotational overlaps; planar geometry does not use it.
+
+Optional phone motion assistance uses browser DeviceOrientation and DeviceMotion when permitted. Manually align the first view and set a reference; relative orientation drift, recent angular velocity and gravity-compensated acceleration provide guidance. Browser camera captures retain near-capture readings and warn about excessive motion. They do not correct geometry or measure depth. Imported photos have no synchronized sensor readings. Sensor and camera access require browser permission, may be unavailable, and stop when leaving calibration or hiding the page. All readings stay local. HDRer does not use a native sensor service. Browser camera frames can have a different lens, crop, stabilization and zoom than the external camera app; calibrate with the matching configuration. Neither the accelerometer nor gyro provides reliable metric depth, and this focal calibration is not a full intrinsic/distortion calibration.
