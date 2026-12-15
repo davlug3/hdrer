@@ -1,3 +1,15 @@
 .venv/
 __pycache__/
 *.py[cod]
+
+# Local native mobile build outputs and downloaded SDKs
+/mobile/vendor/
+/android/.gradle/
+/android/local.properties
+/android/app/build/
+/android/app/.cxx/
+/ios/HDRer.xcodeproj/
+/ios/build/
+/build/
+/artifacts/
+/Payload/
