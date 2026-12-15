@@ -493,6 +493,8 @@ function renderInfo(data,initial=false){
  if(option&&data.name)option.textContent=data.name+" · "+data.status;
  $("performance").disabled=active.has(data.status)||uploading;if(!active.has(data.status))$("performancehint").textContent="Adjusts processing threads for the next task. Image quality is unchanged.";document.body.dataset.running=String(active.has(data.status));renderResources(data.resources);$("status").textContent=data.status;$("count").textContent=data.count+" imported photos";
  $("files").disabled=data.status!=="import"||uploading;document.querySelector(".drop").classList.toggle("unavailable",$("files").disabled);$("analyze").disabled=data.count===0||uploading||active.has(data.status);
+ importTypeUI(data);
+ if(data.import_mode==="mixed"){$("files").disabled=true;$("analyze").disabled=true;document.querySelector(".drop").classList.add("unavailable");}
  syncGroups(data);
  workflowUI();
  if(active.has(data.status)){
@@ -550,15 +552,51 @@ $("cleanup-cache").onclick=()=>cleanupProject("cache");
 $("cleanup-restart").onclick=()=>cleanupProject("restart");
 $("new").onclick=async()=>{if(uploading||changing)return;let name=prompt("Project name","My panorama");if(name===null)return;try{let p=await api("projects",{name:name.trim()||"My panorama"});await openProject(p.id);}catch(e){error(e);}};
 $("projects").onchange=()=>openProject($("projects").value).catch(error);
+function importFileMode(name){
+ const ext=name.toLowerCase().split(".").pop();
+ if(["jpg","jpeg","png"].includes(ext))return "jpeg";
+ if(["dng","cr2","cr3","nef","arw","raf","orf","rw2","pef"].includes(ext))return "raw";
+ return null;
+}
+function importTypeUI(data){
+ const locked=data?.import_mode;
+ if(locked==="jpeg"||locked==="raw")$("mode").value=locked;
+ $("mode").disabled=uploading||!!locked||!!(data&&data.status!=="import");
+ $("importtypehint").textContent=locked==="mixed"?"This older project contains mixed formats. Create a new project and select the desired format before importing.":locked?"Photo type locked to imported "+(locked==="raw"?"RAW":"JPEG / PNG")+" files. Select mixed files; only matching photos are copied.":"Select photos of any type together. Only files matching your selected photo type will be imported.";
+}
 $("files").onchange=async()=>{
- if(!project){error(Error("Create a project first using New project."));return;}if(uploading||info.status!=="import")return;let files=Array.from($("files").files);if(!files.length)return;uploading=true;clearError();
- $("files").disabled=true;$("analyze").disabled=true;$("new").disabled=true;$("projects").disabled=true;
+ if(!project){error(Error("Create a project first using New project."));return;}
+ if(uploading||changing||info.status!=="import")return;
+ const selected=Array.from($("files").files),mode=$("mode").value;
+ if(!selected.length)return;
+ clearError();
+ const files=selected.filter(f=>importFileMode(f.name)===mode);
+ const skipped=selected.length-files.length;
+ const wrongType=selected.filter(f=>importFileMode(f.name)&&importFileMode(f.name)!==mode).length;
+ const unsupported=skipped-wrongType;
+ const summary=skipped?" Skipped "+skipped+" ("+wrongType+" other photo type, "+unsupported+" unsupported).":"";
+ if(!files.length){
+   $("uploadstatus").textContent="No matching "+(mode==="raw"?"RAW":"JPEG / PNG")+" photos selected."+summary;
+   $("files").value="";return;
+ }
+ uploading=true;requestEpoch++;
+ $("files").disabled=true;$("mode").disabled=true;$("analyze").disabled=true;$("new").disabled=true;$("projects").disabled=true;$("manage-storage").disabled=true;
  let progress=$("uploadprogress");progress.hidden=false;progress.max=files.length;progress.value=0;
- try{for(let i=0;i<files.length;i++){let file=files[i];$("uploadstatus").textContent="Importing "+(i+1)+" of "+files.length+": "+file.name;
-   let r=await fetch("api/"+project+"/upload",{method:"POST",headers:{"X-Filename":encodeURIComponent(file.name),"Content-Type":"application/octet-stream"},body:file});
-   let v=await r.json();if(!r.ok)throw Error(v.error);progress.value=i+1;$("count").textContent=v.count+" imported photos";}
-   $("uploadstatus").textContent="Import complete. Ready to analyze.";if(files.every(f=>/\.(dng|cr2|cr3|nef|arw|raf|orf|rw2|pef)$/i.test(f.name)))$("mode").value="raw";
- }catch(e){error(e);}finally{uploading=false;$("files").value="";$("files").disabled=false;$("new").disabled=false;$("projects").disabled=false;progress.hidden=true;await refresh();}
+ let done=0;
+ try{
+   for(let i=0;i<files.length;i++){
+     const file=files[i];$("uploadstatus").textContent="Importing "+(i+1)+" of "+files.length+": "+file.name+summary;
+     const r=await fetch("api/"+project+"/upload",{method:"POST",headers:{"X-Filename":encodeURIComponent(file.name),"X-Photo-Type":mode,"Content-Type":"application/octet-stream"},body:file});
+     const v=await r.json();if(!r.ok)throw Error(v.error);
+     done++;progress.value=done;info.count=v.count;info.import_mode=v.import_mode;info.settings.mode=mode;
+     $("count").textContent=v.count+" imported photos";
+   }
+   $("uploadstatus").textContent="Imported "+done+" of "+selected.length+" selected files."+summary+" Ready to analyze.";
+ }catch(e){error(e);$("uploadstatus").textContent="Imported "+done+" of "+files.length+" matching files before an error."+summary;}
+ finally{
+   uploading=false;$("files").value="";$("files").disabled=false;$("new").disabled=false;$("projects").disabled=false;$("manage-storage").disabled=false;progress.hidden=true;
+   importTypeUI(info);workflowUI();$("analyze").disabled=!info.count||info.import_mode==="mixed";await refresh();
+ }
 };
 $("analyze").onclick=()=>action("analyze",settings());
 $("addgroup").onclick=()=>{groupCount++;renderGroups();};
@@ -568,7 +606,7 @@ $("render").onclick=async()=>{if(!validateFocalFields())return;if(!$("mp").check
 $("workflow").onchange=workflowUI;
 $("projection").onchange=workflowUI;
 $("stackpurpose").onchange=workflowUI;
-$("mode").onchange=workflowUI;
+$("mode").onchange=()=>{workflowUI();$("uploadstatus").textContent="";};
 $("copylog").onclick=async()=>{try{await navigator.clipboard.writeText($("log").textContent);$("copylog").textContent="Copied";setTimeout(()=>$("copylog").textContent="Copy log",1500);}catch(e){error(e);}};
 $("logbottom").onclick=()=>{$("log").scrollTop=$("log").scrollHeight;};
 $("cancel").onclick=async()=>{let r=await action("cancel",{});if(r)$("cancel").disabled=true;};
