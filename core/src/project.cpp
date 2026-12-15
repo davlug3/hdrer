@@ -2,6 +2,7 @@
 #include "hdrer/photo.h"
 #include "hdrer/codec.h"
 #include "hdrer/panorama.h"
+#include "hdrer/stack.h"
 #include <sstream>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -83,17 +84,18 @@ struct Map{
     void sync(){require(!writable|| (msync(data,length,MS_SYNC)==0&&fsync(fd)==0));}
 };
 using Photo=std::unique_ptr<hdrer_photo,decltype(&hdrer_photo_close)>;
-struct Config{size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;};
+struct Config{size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;};
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
-    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2")&&c.count>=2&&c.count<=(version=="HDRER1"?16:64)&&(c.method==0||c.method==1));
+    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2"||version=="HDRER3")&&c.count>=2&&c.count<=(version=="HDRER2"?64:16)&&(c.method==0||c.method==1));
     for(size_t i=0;i<c.count;++i){float t;require(bool(in>>t)&&std::isfinite(t)&&t>0);c.times.push_back(t);}
     if(version=="HDRER2"){
         size_t n=0,total=0;require(bool(in>>n)&&n>=2&&n<=16);
         for(size_t i=0;i<n;++i){size_t k;require(bool(in>>k)&&k>=2&&k<=16);c.groups.push_back(k);total+=k;}
         require(total==c.count);
     }else c.groups.push_back(c.count);
+    if(version=="HDRER3"){require(c.method==1&&bool(in>>c.stack_mode)&&c.stack_mode>=0&&c.stack_mode<=2);}
     return c;
 }
 Config angle(const Config& c,size_t i){
@@ -205,6 +207,57 @@ void merge(const fs::path& directory,const fs::path& response_path,const fs::pat
         tick(cb,ctx,first+rows,s.h);
     }
     hdr.sync();mask.sync();
+}
+// Stack jobs use explicit inverse sRGB (display-referred, not HDR).
+// Convert only one strip per aligned frame; bounded by a 32 MiB float budget.
+void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,Size s,hdrer_project_progress cb,void* ctx){
+    Aligned a(directory,c,s);size_t area=size_t(s.w)*s.h;
+    Map linear(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
+    float lut[256];for(int i=0;i<256;++i){float v=i/255.f;lut[i]=v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);}
+    size_t row_bytes=size_t(s.w)*3*sizeof(float)*c.count;
+    uint32_t strip=uint32_t(std::max(size_t(1),std::min(size_t(32),size_t(32*1024*1024)/row_bytes)));
+    std::vector<std::vector<float>> storage(c.count);
+    std::vector<hdrer_stack_frame> frames(c.count);
+    for(uint32_t first=0;first<s.h;first+=strip){
+        uint32_t rows=std::min(strip,s.h-first);size_t offset=size_t(first)*s.w, n=size_t(rows)*s.w;
+        for(size_t i=0;i<c.count;++i){
+            auto& buf=storage[i];buf.resize(n*3);
+            auto src=a.frames[i].bgr+offset*3;
+            for(size_t j=0;j<n*3;++j)buf[j]=lut[src[j]];
+            frames[i]={buf.data(),a.frames[i].mask+offset,size_t(s.w)*3,s.w};
+        }
+        check(hdrer_stack_rows(frames.data(),frames.size(),s.w,rows,0,rows,s.ref,
+            static_cast<hdrer_stack_mode>(c.stack_mode),.025f,linear.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
+        tick(cb,ctx,first+rows,s.h);
+    }
+    linear.sync();mask.sync();
+}
+// Stack output is SDR. Encode the linear values to sRGB without HDR tone mapping.
+void stack_png(const fs::path& root,const fs::path& out,Size s,bool thumbnail,hdrer_project_progress cb,void* ctx){
+    Map linear(root/"merge/hdr.f32"),mask(root/"merge/mask.u8");
+    size_t area=size_t(s.w)*s.h;require(linear.length==area*3*sizeof(float)&&mask.length==area);
+    {
+        Map scratch(out/"scratch.u16",area*3*sizeof(uint16_t));
+        for(uint32_t y=0;y<s.h;++y){
+            size_t offset=size_t(y)*s.w;
+            for(size_t x=0;x<s.w;++x)for(int ch=0;ch<3;++ch){
+                size_t k=(offset+x)*3+ch;float v=linear.ptr<float>()[k];
+                require(std::isfinite(v)&&v>=0&&v<=1);
+                float srgb=v<=.0031308f?12.92f*v:1.055f*std::pow(v,1.f/2.4f)-.055f;
+                scratch.ptr<uint16_t>()[k]=mask.ptr<uint8_t>()[offset+x]?uint16_t(std::lround(std::clamp(srgb,0.f,1.f)*65535)):0;
+            }
+            if(y%32==0)tick(cb,ctx,y,s.h);
+        }
+        cv::Mat im(int(s.h),int(s.w),CV_16UC3,scratch.data);
+        require(cv::imwrite((out/(thumbnail?"preview.png":"stack.png")).string(),im));
+        if(thumbnail){
+            double scale=std::min(1.,1280./std::max(s.w,s.h));cv::Mat small,thumb;
+            cv::resize(im,small,cv::Size(std::max(1,int(s.w*scale)),std::max(1,int(s.h*scale))),0,0,cv::INTER_AREA);
+            small.convertTo(thumb,CV_8UC3,1./257.);
+            require(cv::imwrite((out/"thumbnail.png").string(),thumb));
+        }
+    }
+    fs::remove(out/"scratch.u16");
 }
 // Grouped projects share one response, estimated from angle 1 or explicitly
 // chosen inverse sRGB. No independent radiometric normalization is allowed.
@@ -345,6 +398,28 @@ extern "C" hdrer_status hdrer_project_create(const char* root,const char* const*
     uint32_t group=uint32_t(count);
     return hdrer_project_create_grouped(root,paths,count,&group,1,method);
 }
+extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode){
+    if(!root||!paths||count<2||count>16||mode<0||mode>2)return HDRER_INVALID_ARGUMENT;
+    try{
+        fs::path r(root);if(!fs::create_directory(r))return HDRER_INVALID_ARGUMENT;
+        try{
+            fs::create_directory(r/"input");std::vector<hdrer_photo_info> info(count);std::vector<float> times(count);
+            for(size_t i=0;i<count;++i){
+                require(paths[i]&&fs::is_regular_file(paths[i])&&fs::file_size(paths[i])<=256u*1024u*1024u);
+                require(fs::copy_file(paths[i],input(r,i)));
+                Map data(input(r,i));check(hdrer_photo_metadata(data.ptr<uint8_t>(),data.length,&info[i]));
+                require(info[i].orientation==0||info[i].orientation==1);
+                require(info[i].width==info[0].width&&info[i].height==info[0].height);
+            }
+            check(hdrer_photo_exposure_schedule(info.data(),count,times.data()));
+            for(auto t:times)require(t==times[0]);
+            std::ofstream out(r/"project.txt");out<<"HDRER3 "<<count<<" 1 "<<std::setprecision(9);
+            for(auto t:times)out<<t<<" ";
+            out<<mode;out.close();require(bool(out));return HDRER_OK;
+        }catch(...){fs::remove_all(r);throw;}
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_INVALID_ARGUMENT;}
+}
 extern "C" hdrer_status hdrer_project_completed(const char* root,uint32_t* value){
     if(!root||!value)return HDRER_INVALID_ARGUMENT;
     try{fs::path r(root);config(r);Lock lock(r);*value=completed(r);return HDRER_OK;}
@@ -368,12 +443,16 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
                 auto a=angle(c,0);auto dir=grouped?angle_dir(registration,0):registration;
                 calibrate(dir,tmp,a,registered_size(dir,a));
             }else if(stage==2){
-                if(grouped)compose_grouped(r,tmp,c,cb,ctx);
+                if(c.stack_mode>=0)merge_stack(registration,tmp,c,registered_size(registration,c),cb,ctx);
+                else if(grouped)compose_grouped(r,tmp,c,cb,ctx);
                 else merge(registration,r/"calibrate/response.f32",tmp,c,registered_size(registration,c),cb,ctx);
             }else{
                 auto s=registered_size(grouped?r/"merge":registration,c);
-                if(stage==3)master(r,tmp,s,cb,ctx);
-                if(stage==4)preview(r,tmp,s,cb,ctx);
+                if(c.stack_mode>=0)stack_png(r,tmp,s,stage==4,cb,ctx);
+                else{
+                    if(stage==3)master(r,tmp,s,cb,ctx);
+                    if(stage==4)preview(r,tmp,s,cb,ctx);
+                }
             }
             tick(cb,ctx,1,1);save(tmp/"done","HDRER1");fs::rename(tmp,dest);
         }catch(...){fs::remove_all(tmp);throw;}

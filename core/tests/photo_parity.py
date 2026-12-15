@@ -160,9 +160,35 @@ def project_test(lib):
         assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
         assert not (root/"master").exists()
+    stack_project_test(lib,progress,cancel)
     grouped_project_test(lib,callback,progress,cancel)
     print("Native project: frozen inputs, stage order, cancellation, export and rerun verified")
 
+
+def stack_project_test(lib,progress,cancel):
+    lib.hdrer_project_create_stack.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.c_int]
+    rng=np.random.default_rng(22)
+    base=rng.integers(30,220,(320,480,3),np.uint8)
+    with tempfile.TemporaryDirectory() as folder:
+        parent=Path(folder); paths=[]
+        for i in range(3):
+            ok,png=cv.imencode(".png",base);assert ok
+            tiff=exif("<",125);chunk=b"eXIf"+tiff
+            data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
+            p=parent/f"{i}.png";p.write_bytes(data);paths.append(str(p).encode())
+        array=(C.c_char_p*3)(*paths)
+        root=parent/"stack";r=str(root).encode()
+        assert lib.hdrer_project_create_stack(r,array,3,1)==0
+        assert lib.hdrer_project_run(r,0,cancel,None)!=0
+        for stage in range(5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
+        image=cv.imread(str(root/"master/stack.png"),cv.IMREAD_UNCHANGED)
+        assert image.dtype==np.uint16 and image.shape==base.shape
+        np.testing.assert_allclose(image[5:-5,5:-5],base[5:-5,5:-5].astype(np.uint16)*257,atol=1)
+        assert not (root/"master/panorama.hdr").exists()
+        assert lib.hdrer_project_reset(r,2)==0
+        assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+        assert lib.hdrer_project_run(r,2,progress,None)==0
 
 def grouped_project_test(lib,callback,progress,cancel):
     lib.hdrer_project_create_grouped.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.POINTER(C.c_uint32),C.c_size_t,C.c_int]

@@ -16,3 +16,5 @@ Status labels: implemented primitive, integrated, validated on device. Never con
 Current increment: dependency-free native stack row primitive (average, observed majority, clean plate); not wired into project workflow or native UI. It uses aligned equal-exposure linear input, an absolute tolerance in the supplied scale, and conservative reference fallback. It is not yet numerical parity with Python's reference-preserving denoiser or consensus implementation. Next integrate disk-backed project storage, alignment, scale-aware thresholds and parity fixtures before enabling native stack mode.
 
 Preserve originals, validity masks, shared scene-linear scale and explicit failure diagnostics. No generated missing detail. All processing remains local. See roadmap.md for Python reference state.
+
+Native stack project integration: HDRER3 manifest, strict equal-exposure metadata, existing registration and stage recovery, bounded strip conversion, 16-bit sRGB SDR master and thumbnail. Mobile creation/export UI is not yet wired. Fixed tolerance and simple averaging remain experimental; Python parity and real-device validation pending.

@@ -17,6 +17,10 @@ hdrer_status hdrer_project_create(const char* root,const char* const* paths,size
  * Existing single-angle projects remain compatible. */
 hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method);
+/* Experimental SDR stack: 2..16 equal-exposure compatible JPEG/PNG inputs.
+ * mode: 0 average, 1 majority, 2 clean plate. Uses inverse sRGB.
+ * Output master/stack.png is 16-bit SDR, never panorama.hdr. */
+hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode);
 /* Stage order: register, calibrate, merge/compose, master, preview.
  * Completed count 0..5; output published only after each stage completes.
  * Progress callback may return nonzero to cancel between operations.
