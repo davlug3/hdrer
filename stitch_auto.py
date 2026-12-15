@@ -45,7 +45,9 @@ def crop_bounds(mask, crop):
     step=max(1,int(np.ceil(max(m.shape)/384)))
     ystarts=np.arange(0,m.shape[0],step);xstarts=np.arange(0,m.shape[1],step)
     # logical AND over exact source blocks, including partial edge blocks.
-    grid=np.logical_and.reduceat(np.logical_and.reduceat(m,ystarts,axis=0),xstarts,axis=1)
+    grid=np.empty((len(ystarts),len(xstarts)),bool)
+    for i,y in enumerate(ystarts):
+        grid[i]=np.logical_and.reduceat(m[y:y+step].all(axis=0),xstarts)
     heights=np.zeros(grid.shape[1],int)
     best=(0,0,0,0);area=0
     for y,row in enumerate(grid):
