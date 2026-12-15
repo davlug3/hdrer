@@ -189,9 +189,10 @@ function fillFocal(f){
  $("calresult").textContent=f.source==="measured-target"?formatFocal(f):"Add at least three measurements.";
  $("focalsaved").textContent=formatFocal(f);
 }
-$("focalsource").onchange=focalUI;
+$("focalsource").onchange=()=>{if($("focalsource").value!=="measured-target")stopCalibrationDevices();focalUI();};
+$("focalpanel").addEventListener("toggle",()=>{if(!$("focalpanel").open)stopCalibrationDevices();});
 $("calphoto").onchange=async()=>{
- const file=$("calphoto").files[0];if(!file)return;
+ const file=$("calphoto").files[0];if(!file)return;stopCamera();
  const seq=++calSequence;calImage=null;calPoints=[];calPose=null;calSource="imported";$("calcanvas").hidden=true;
  $("calspan").value="";$("calstatus").textContent="Reading photo…";
  try{
