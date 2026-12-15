@@ -40,6 +40,7 @@ jobs:
       - run: cmake --build build/photo --parallel
       - run: python core/tests/photo_parity.py build/photo/libhdrer_core.so
       - run: python core/tests/panorama_parity.py build/photo/libhdrer_core.so
+      - run: python core/tests/rotation_solve.py build/photo/libhdrer_core.so
   android-arm64:
     runs-on: ubuntu-latest
     timeout-minutes: 15

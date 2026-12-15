@@ -1,0 +1,30 @@
+#ifndef HDRER_ROTATION_SOLVE_H
+#define HDRER_ROTATION_SOLVE_H
+#include "hdrer/rotation.h"
+#include "hdrer/panorama.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct hdrer_rotation_camera {
+    uint32_t width,height;
+    double fx,fy,cx,cy,rotation[9];
+} hdrer_rotation_camera;
+typedef struct hdrer_rotation_canvas {
+    uint32_t width,height;
+    double scale,theta0,v0;
+} hdrer_rotation_canvas;
+/* Optional OpenCV module. Estimate rotations from unordered overlapping
+ * references with known focal lengths in pixels. Centered pinhole cameras.
+ * Output camera-to-world rotations relative to first reference.
+ * Reject disconnected or inconsistent rotational matches. */
+hdrer_status hdrer_rotation_solve(const hdrer_panorama_reference* refs,const double* focal,
+    size_t count,hdrer_rotation_camera* cameras,double* max_loop_radians);
+/* Conservative sampled boundary canvas, using caller-selected scale.
+ * Supports partial panoramas and longitude seam crossing. Rejects polar
+ * coverage and ambiguous near-full-circle bounds rather than guessing. */
+hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* cameras,size_t count,
+    hdrer_projection projection,double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas);
+#ifdef __cplusplus
+}
+#endif
+#endif
