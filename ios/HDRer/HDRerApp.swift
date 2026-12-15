@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import Foundation
+import UIKit
 
 @main
 struct HDRerApp: App {
@@ -151,6 +152,9 @@ struct StudioView: View {
                                 .disabled(studio.busy)
                         }
                         if studio.completed >= 5 {
+                            if let thumbnail = UIImage(contentsOfFile: root.appendingPathComponent("preview/thumbnail.png").path) {
+                                Image(uiImage: thumbnail).resizable().scaledToFit().accessibilityLabel("Tone-mapped HDR preview")
+                            }
                             ShareLink("Share PNG preview", item: root.appendingPathComponent("preview/preview.png"))
                                 .disabled(studio.busy)
                         }
