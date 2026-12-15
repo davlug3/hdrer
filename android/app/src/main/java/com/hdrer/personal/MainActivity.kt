@@ -7,6 +7,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import android.os.Build
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,6 +73,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val saved = getPreferences(MODE_PRIVATE).getString("current", null)
         if (saved != null) {
             val root = File(filesDir, saved)
@@ -72,7 +81,14 @@ class MainActivity : ComponentActivity() {
             if (n >= 0) { project = root; activeStack = isStack(root); completed = n; status = "Saved project restored." }
         }
         refreshProjects()
-        setContent { MaterialTheme { Surface(modifier = Modifier.fillMaxSize()) { Studio() } } }
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val context = LocalContext.current
+            val colors = if (Build.VERSION.SDK_INT >= 31) {
+                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else if (dark) darkColorScheme() else lightColorScheme()
+            MaterialTheme(colorScheme = colors) { Surface(Modifier.fillMaxSize()) { Studio() } }
+        }
     }
 
     private fun scanProjects(): List<SavedProject> = filesDir.listFiles().orEmpty()
@@ -263,7 +279,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Studio() {
-        var autoImport by remember { mutableStateOf(false) }
+        var autoImport by rememberSaveable { mutableStateOf(false) }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) importPhotos(uris, autoImport)
         }
@@ -277,26 +293,53 @@ class MainActivity : ComponentActivity() {
         }
         var confirmReset by remember { mutableStateOf<Int?>(null) }
         var confirmClear by remember { mutableStateOf(false) }
-        var showProjects by remember { mutableStateOf(false) }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("HDRer", style = MaterialTheme.typography.headlineLarge)
-            Text("Offline computational photography · development build", style = MaterialTheme.typography.bodyMedium)
-            Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("New project type", style = MaterialTheme.typography.titleMedium)
+        var showProjects by rememberSaveable { mutableStateOf(false) }
+        var tab by rememberSaveable { mutableIntStateOf(if (project == null) 0 else 1) }
+        LaunchedEffect(project) { if (project != null) tab = 1 }
+        val tabs = listOf("New", "Process", "Projects")
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            val wide = maxWidth >= 840.dp
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Text("HDRer", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 12.dp))
+                Text("Offline photo studio", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TabRow(selectedTabIndex = tab) {
+                    tabs.forEachIndexed { index, title ->
+                        Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
+                    }
+                }
+                if (busy) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(status, style = MaterialTheme.typography.bodyMedium)
+                        if (busy) TextButton(onClick = { cancelled.set(true) }) { Text("Cancel operation") }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    key(tab) {
+                    Column(Modifier.widthIn(max = if (wide) 800.dp else 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (tab == 0) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("1. Choose a workflow", style = MaterialTheme.typography.titleLarge)
+                Column(Modifier.selectableGroup()) {
                 for (mode in -1..2) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = draftMode == mode, onClick = { draftMode = mode }, enabled = !busy && (draftGroups.isEmpty() || autoReview))
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = draftMode == mode, enabled = !busy && (draftGroups.isEmpty() || autoReview), role = Role.RadioButton, onClick = { draftMode = mode }).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = draftMode == mode, onClick = null, enabled = !busy && (draftGroups.isEmpty() || autoReview))
+                        Spacer(Modifier.width(12.dp))
                         Text(if (mode < 0) "HDR / planar panorama" else stackModes[mode])
                     }
                 }
+                }
                 if (draftMode < 0) {
-                Text("Panorama projection")
+                Text("Panorama projection", style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.selectableGroup()) {
                 for (option in -1..1) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = projection == option, onClick = { projection = option }, enabled = !busy)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = projection == option, enabled = !busy, role = Role.RadioButton, onClick = { projection = option }).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = projection == option, onClick = null, enabled = !busy)
+                        Spacer(Modifier.width(12.dp))
                         Text(when(option) { 0 -> "Spherical (experimental)"; 1 -> "Cylindrical (experimental)"; else -> "Planar" })
                     }
+                }
                 }
                 if (projection >= 0) {
                     OutlinedTextField(value = focalRatioText, onValueChange = { focalRatioText = it }, enabled = !busy,
@@ -311,7 +354,9 @@ class MainActivity : ComponentActivity() {
                 }
                 Text("Select all brackets for one viewing angle at a time. Use overlapping angles for a panorama.")
                 } else Text("Select 2–16 repeated JPEG/PNG photos with the same exposure, camera and dimensions. Output is SDR. Consensus needs repeated background observations; persistent objects may remain.")
-                OutlinedButton(onClick = { autoImport = true; picker.launch(arrayOf("image/jpeg", "image/png")) }, enabled = !busy && draftGroups.isEmpty()) { Text("Analyze unordered photos") }
+                HorizontalDivider()
+                Text("2. Import and review photos", style = MaterialTheme.typography.titleLarge)
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { autoImport = true; picker.launch(arrayOf("image/jpeg", "image/png")) }, enabled = !busy && draftGroups.isEmpty()) { Text("Analyze unordered photos") }
                 for ((index, group) in draftGroups.withIndex()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (draftMode >= 0) "Stack · ${group.size} photos" else "Angle ${index + 1} · ${group.size} photos", modifier = Modifier.weight(1f))
@@ -332,16 +377,16 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                OutlinedButton(onClick = { autoImport = false; picker.launch(arrayOf("image/jpeg", "image/png")) },
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { autoImport = false; picker.launch(arrayOf("image/jpeg", "image/png")) },
                     enabled = !busy && (draftMode < 0 || draftGroups.isEmpty()) && draftGroups.size < 16 && draftGroups.sumOf { it.size } < 64) {
                     Text(if (draftMode >= 0) "Select stack photos" else "Add angle")
                 }
-                Button(onClick = { createProject() }, enabled = !busy && draftGroups.isNotEmpty()) {
+                Button(modifier = Modifier.fillMaxWidth(), onClick = { createProject() }, enabled = !busy && draftGroups.isNotEmpty()) {
                     Text(if (draftMode >= 0) "Create SDR stack" else if (projection == 0) "Create spherical panorama" else if (projection == 1) "Create cylindrical panorama" else if (draftGroups.size > 1) "Create planar panorama" else "Create HDR project")
                 }
                 Text("Draft copies are temporary until the project is created. Saved projects are not overwritten.")
             } }
-            Card {
+            if (tab == 2) Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Projects and storage", style = MaterialTheme.typography.titleMedium)
                     Text("${savedProjects.size} saved projects · ${formatBytes(freeBytes)} free")
@@ -355,7 +400,7 @@ class MainActivity : ComponentActivity() {
                                 Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.root.lastModified())))
                                 Text("${item.stages}/5 stages · ${formatBytes(item.bytes)}", style = MaterialTheme.typography.bodySmall)
                             }
-                            TextButton(onClick = { openProject(item) }, enabled = !busy && item.root != project) {
+                            TextButton(onClick = { openProject(item); tab = 1 }, enabled = !busy && item.root != project) {
                                 Text(if (item.root == project) "Current" else "Open")
                             }
                         }
@@ -363,13 +408,15 @@ class MainActivity : ComponentActivity() {
                     OutlinedButton(onClick = { confirmClear = true }, enabled = !busy && project != null) { Text("Clear generated files") }
                 }
             }
-            Text(status)
-            if (busy) {
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { cancelled.set(true) }) { Text("Request cancellation") }
+            if (tab == 1 && project == null) {
+                Text("No project selected", style = MaterialTheme.typography.titleLarge)
+                Text("Create a project or open one from Projects.")
+                Button(onClick = { tab = 0 }) { Text("New project") }
             }
-            if (project != null) {
-                Text("Saved stages: $completed of 5", style = MaterialTheme.typography.titleLarge)
+            if (tab == 1 && project != null) {
+                Text("Processing", style = MaterialTheme.typography.titleLarge)
+                Text("$completed of 5 stages saved", style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(progress = { completed / 5f }, modifier = Modifier.fillMaxWidth())
                 for ((i, label) in labels.withIndex()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("${i + 1}. $label", modifier = Modifier.weight(1f))
@@ -378,7 +425,7 @@ class MainActivity : ComponentActivity() {
                         }) { Text(if (i < completed) "Rerun" else if (i == completed) "Run" else "Waiting") }
                     }
                 }
-                Button(enabled = !busy && completed < 5, onClick = { runStages(true) }) { Text("Run remaining stages") }
+                Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && completed < 5, onClick = { runStages(true) }) { Text("Run remaining stages") }
                 if (completed >= 4) OutlinedButton(enabled = !busy, onClick = {
                     val name = if (activeStack) "stack.png" else "panorama.hdr"
                     exportFile = File(project, "master/$name"); exporter.launch(name)
@@ -394,8 +441,12 @@ class MainActivity : ComponentActivity() {
                     exportFile = File(project, "preview/preview.png"); exporter.launch("preview.png")
                 }) { Text("Export PNG preview") }
             }
-            Text("Keep the app open during processing. Completed stages survive an interruption. Panoramas use experimental feather blending. Rotational projections support partial views and experimental horizontal 360° rings. Polar coverage is unsupported. RAW is not available yet.",
+            if (tab == 1) Text("Keep the app open during processing. Completed stages survive an interruption. Panoramas use experimental feather blending. Rotational projections support partial views and experimental horizontal 360° rings. Polar coverage is unsupported. RAW is not available yet.",
                 style = MaterialTheme.typography.bodySmall)
+                    }
+                    }
+                }
+            }
         }
         if (confirmClear) {
             AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear generated files?") },
