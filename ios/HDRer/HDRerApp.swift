@@ -24,6 +24,15 @@ final class Studio: ObservableObject {
     @Published var fraction = 0.0
     @Published var srgb = false
     let cancelled = CancelFlag()
+    struct SavedProject: Identifiable {
+        let root: URL
+        let stages: Int
+        let bytes: Int64
+        let modified: Date
+        var id: String { root.path }
+    }
+    @Published var savedProjects: [SavedProject] = []
+    @Published var freeBytes: Int64 = 0
 
     private var projectsDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -37,6 +46,62 @@ final class Studio: ObservableObject {
             let n = HDRerBridge.completed(root: root.path)
             if n >= 0 { project = root; completed = n; status = "Saved project restored." }
         }
+    }
+
+    func refreshProjects() {
+        let directory = projectsDirectory
+        DispatchQueue.global(qos: .utility).async {
+            let manager = FileManager.default
+            let urls = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+            let list: [SavedProject] = urls.compactMap { root in
+                guard root.lastPathComponent.hasPrefix("project-"),
+                      UUID(uuidString: String(root.lastPathComponent.dropFirst(8))) != nil,
+                      let values = try? root.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey]),
+                      values.isDirectory == true else { return nil }
+                let stages = HDRerBridge.completed(root: root.path)
+                guard stages >= 0 else { return nil }
+                var bytes: Int64 = 0
+                if let iterator = manager.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) {
+                    for case let file as URL in iterator {
+                        if let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true {
+                            bytes += Int64(info.fileSize ?? 0)
+                        }
+                    }
+                }
+                return SavedProject(root: root, stages: stages, bytes: bytes, modified: values.contentModificationDate ?? .distantPast)
+            }.sorted { $0.modified > $1.modified }
+            let free = (try? directory.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity) ?? 0
+            DispatchQueue.main.async {
+                if !self.busy { self.savedProjects = list; self.freeBytes = Int64(free) }
+            }
+        }
+    }
+
+    func openProject(_ item: SavedProject) {
+        guard !busy else { return }
+        let n = HDRerBridge.completed(root: item.root.path)
+        guard n >= 0 else { status = "Project unavailable."; refreshProjects(); return }
+        project = item.root; completed = n
+        UserDefaults.standard.set(item.root.lastPathComponent, forKey: "currentProject")
+        status = "Saved project opened."
+    }
+
+    func clearGenerated() {
+        guard !busy, let root = project else { return }
+        busy = true; status = "Clearing generated files…"; fraction = 0
+        DispatchQueue.global(qos: .userInitiated).async {
+            let code = HDRerBridge.reset(root: root.path, stage: 0)
+            DispatchQueue.main.async {
+                self.busy = false
+                if code == 0 { self.completed = 0; self.status = "Generated files cleared. Imported originals retained." }
+                else { self.status = "Could not clear generated files." }
+                self.refreshProjects()
+            }
+        }
+    }
+
+    func formatBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     func importPhotos(_ urls: [URL]) {
@@ -61,6 +126,7 @@ final class Studio: ObservableObject {
                         self.project = root; self.completed = 0
                         UserDefaults.standard.set(root.lastPathComponent, forKey: "currentProject")
                         self.status = "Project saved. Run registration first."
+                        self.refreshProjects()
                     } else {
                         self.status = "Import rejected (\(code)). Check JPEG/PNG, compatible EXIF exposure tags and orientation."
                     }
@@ -77,7 +143,7 @@ final class Studio: ObservableObject {
         guard start < labels.count else { return }
         busy = true; cancelled.set(false); fraction = 0; status = "Processing…"
         DispatchQueue.global(qos: .userInitiated).async {
-            defer { DispatchQueue.main.async { self.busy = false } }
+            defer { DispatchQueue.main.async { self.busy = false; self.refreshProjects() } }
             if let reset {
                 guard HDRerBridge.reset(root: root.path, stage: reset) == 0 else {
                     DispatchQueue.main.async { self.status = "Could not reset stage." }; return
@@ -112,6 +178,8 @@ struct StudioView: View {
     @State private var importing = false
     @State private var resetStage: Int?
     @State private var confirming = false
+    @State private var confirmingClear = false
+    @State private var showProjects = false
 
     var body: some View {
         NavigationStack {
@@ -121,6 +189,28 @@ struct StudioView: View {
                     Text(studio.srgb ? "Explicit standard sRGB approximation" : "Estimate calibrated camera response").font(.caption)
                     Button("Import bracket photos") { importing = true }.disabled(studio.busy)
                     Text("Each new import creates a separate project. Existing files are retained.").font(.caption)
+                }
+                Section("Projects and storage") {
+                    Text("\(studio.savedProjects.count) saved projects · \(studio.formatBytes(studio.freeBytes)) free")
+                    if let current = studio.savedProjects.first(where: { $0.root == studio.project }) {
+                        Text("Current project: \(studio.formatBytes(current.bytes))")
+                    }
+                    DisclosureGroup("Browse saved projects", isExpanded: $showProjects) {
+                        ForEach(studio.savedProjects) { item in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(item.modified.formatted(date: .abbreviated, time: .shortened))
+                                    Text("\(item.stages)/5 stages · \(studio.formatBytes(item.bytes))").font(.caption)
+                                }
+                                Spacer()
+                                Button(item.root == studio.project ? "Current" : "Open") { studio.openProject(item) }
+                                    .buttonStyle(.borderless)
+                                    .disabled(studio.busy || item.root == studio.project)
+                            }
+                        }
+                    }
+                    Button("Clear generated files", role: .destructive) { confirmingClear = true }
+                        .disabled(studio.busy || studio.project == nil)
                 }
                 Section("Processing") {
                     Text(studio.status)
@@ -166,6 +256,13 @@ struct StudioView: View {
                 }
             }
             .navigationTitle("HDRer")
+            .onAppear { studio.refreshProjects() }
+            .alert("Clear generated files?", isPresented: $confirmingClear) {
+                Button("Clear", role: .destructive) { studio.clearGenerated() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("All saved processing stages and local HDR/PNG results for the current project will be removed. Export important results first. Imported originals remain.")
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png], allowsMultipleSelection: true) { result in
                 switch result {
                 case .success(let urls): studio.importPhotos(urls)
