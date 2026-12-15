@@ -13,3 +13,7 @@ __pycache__/
 /build/
 /artifacts/
 /Payload/
+
+# Local processing workspace and compiled Termux decoder
+/hdrer-jobs/
+/native/hdrer-raw-decode
