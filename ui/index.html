@@ -79,7 +79,7 @@
 <ol id="calsamples" class="cal-samples"></ol>
 <button id="calestimate" type="button" class="secondary">Estimate focal length</button>
 <p id="calresult" class="hint" role="status">Add at least three measurements.</p>
-</div></details>
+</div><button id="focalsave" type="button" class="secondary">Save focal length</button><p id="focalsaved" class="hint" role="status">Automatic focal estimation.</p></details>
 </div><div class="inspector"><details open><summary>Output settings</summary><label id="croprow" class="check"><input type="checkbox" id="crop" checked>Crop stitched SDR photos to a fully covered rectangle</label><label for="mp">Output resolution limit (MP)</label><input type="number" id="mp" min="0" max="200" value="0"><p class="hint">0 = automatic (up to 200 MP). Memory and temporary storage are managed separately. No silent reduction of image resolution.</p><div id="fitoutputrow" hidden><label class="check"><input type="checkbox" id="fitoutput">Fit panorama within the output limit if necessary</label><p class="hint">Optional, planar JPEG HDR only. Reduces final panorama resolution, not the input HDR angle merges. Leave off to require native resolution.</p></div><label class="check"><input type="checkbox" id="partial">Allow partial results if some frames fail</label><p class="hint">Review the diagnostic report for rejected frames.</p></details>
 <p id="modehint" class="hint"></p><button id="render" class="primary">Combine photos</button></div></div>
 </section>
