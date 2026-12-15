@@ -1,0 +1,115 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'native/engine.dart';
+
+void main() => runApp(const StudioApp());
+class StudioApp extends StatelessWidget {
+  const StudioApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title:'HDRer Studio',
+    theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:Colors.teal),useMaterial3:true),
+    darkTheme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:Colors.teal,brightness:Brightness.dark),useMaterial3:true),
+    home:const Studio());
+}
+class Studio extends StatefulWidget {
+  const Studio({super.key});
+  @override
+  State<Studio> createState()=>_StudioState();
+}
+class _StudioState extends State<Studio> {
+  final groups=<List<String>>[];
+  final focal=TextEditingController();
+  int projection=-1, stack=-1, method=1, completed=0, tab=0;
+  String? root;
+  List<String> projects=[];
+  bool busy=false;
+  double progress=0;
+  String status='Import exposure brackets to start.';
+  final stages=['Register photos','Calibrate response','Merge / stitch','Write master','Generate preview'];
+  Future<Directory> directory() async {
+    final d=Directory('${(await getApplicationDocumentsDirectory()).path}/projects');
+    return d.create(recursive:true);
+  }
+  @override
+  void initState(){super.initState(); refresh();}
+  @override
+  void dispose(){focal.dispose();super.dispose();}
+  Future<void> refresh() async {
+    final d=await directory();
+    final entries=await d.list(followLinks:false).where((e)=>e is Directory && File('${e.path}/project.txt').existsSync()).toList();
+    if(mounted)setState(()=>projects=entries.map((e)=>e.path).toList()..sort());
+  }
+  Future<void> task(Future<void> Function() action) async {
+    if(busy)return;
+    setState((){busy=true;progress=0;});
+    try{await action();}catch(e){if(mounted)setState(()=>status=e.toString());}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  Future<void> add() => task(() async {
+    final picked=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['jpg','jpeg','png']);
+    if(picked==null)return;
+    final paths=picked.files.map((f)=>f.path).whereType<String>().toList();
+    if(paths.length<2||paths.length>16||groups.length>=16||groups.fold<int>(0,(n,g)=>n+g.length)+paths.length>64)throw StateError('Use 2–16 photos per angle, at most 64 total.');
+    setState(()=>groups.add(paths));
+  });
+  Future<void> create()=>task(() async {
+    final f=focal.text.trim().isEmpty?0.0:double.tryParse(focal.text);
+    if(groups.isEmpty || (stack>=0&&groups.length!=1) || (stack<0&&projection>=0&&(groups.length<2||f==null||!f.isFinite||(f!=0&&(f<.15||f>10)))))throw StateError('Check groups and focal ratio.');
+    final path='${(await directory()).path}/project-${DateTime.now().microsecondsSinceEpoch}';
+    await Engine.create(path,groups.map((g)=>List<String>.of(g)).toList(),method,stack>=0?-1:projection,f??0,stack);
+    if(mounted)setState((){root=path;completed=0;groups.clear();tab=1;status='Project saved.';});
+    await refresh();
+  });
+  Future<void> open(String path)=>task(() async {
+    final n=await Engine.completed(path);
+    if(mounted)setState((){root=path;completed=n;tab=1;status='Project opened.';});
+  });
+  Future<void> runStage()=>task(() async {
+    final path=root!;
+    final flag=File('$path/.flutter-cancel');
+    if(await flag.exists())await flag.delete();
+    try{
+      await Engine.run(path,completed,(p){if(mounted)setState(()=>progress=p.clamp(0,1).toDouble());});
+      if(mounted)setState(()=>status='Stage complete.');
+    }finally{
+      if(await flag.exists())await flag.delete();
+      final n=await Engine.completed(path);
+      if(mounted)setState(()=>completed=n);
+    }
+  });
+  Future<void> reset(int stage) async {
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Reset generated stages?'),content:const Text('This removes generated results from this stage onward, but preserves source photos. Export first.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Reset'))]));
+    if(yes==true)await task(()async{await Engine.reset(root!,stage);final n=await Engine.completed(root!);if(mounted)setState(()=>completed=n);});
+  }
+  @override
+  Widget build(BuildContext context){
+    final preview=root==null?null:File('$root/preview/preview.jpg');
+    return Scaffold(appBar:AppBar(title:const Text('HDRer Studio')),bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:busy?null:(n)=>setState(()=>tab=n),destinations:const [NavigationDestination(icon:Icon(Icons.add_photo_alternate_outlined),label:'New'),NavigationDestination(icon:Icon(Icons.tune),label:'Process'),NavigationDestination(icon:Icon(Icons.folder_outlined),label:'Projects')]),body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:760),child:ListView(padding:const EdgeInsets.all(20),children:[
+      Text(status),if(busy)LinearProgressIndicator(value:progress==0?null:progress),
+      if(tab==0)...[
+        const SizedBox(height:20),
+        DropdownButtonFormField<int>(value:stack,decoration:const InputDecoration(labelText:'Workflow'),items:const [DropdownMenuItem(value:-1,child:Text('HDR panorama / brackets')),DropdownMenuItem(value:0,child:Text('SDR average')),DropdownMenuItem(value:1,child:Text('SDR consensus')),DropdownMenuItem(value:2,child:Text('SDR clean plate'))],onChanged:busy?null:(v)=>setState(()=>stack=v!)),
+        if(stack<0)...[
+          DropdownButtonFormField<int>(value:projection,decoration:const InputDecoration(labelText:'Projection'),items:const [DropdownMenuItem(value:-1,child:Text('Planar')),DropdownMenuItem(value:0,child:Text('Spherical')),DropdownMenuItem(value:1,child:Text('Cylindrical'))],onChanged:busy?null:(v)=>setState(()=>projection=v!)),
+          if(projection>=0)TextField(controller:focal,enabled:!busy,decoration:const InputDecoration(labelText:'Focal ratio (blank = auto)')),
+          SwitchListTile(title:const Text('Standard inverse sRGB'),value:method==1,onChanged:busy?null:(v)=>setState(()=>method=v?1:0)),
+        ],
+        for(var i=0;i<groups.length;i++) ListTile(title:Text('Angle ${i+1}'),subtitle:Text('${groups[i].length} photos'),trailing:IconButton(onPressed:busy?null:()=>setState(()=>groups.removeAt(i)),icon:const Icon(Icons.close))),
+        OutlinedButton(onPressed:busy?null:add,child:const Text('Import angle')),
+        FilledButton(onPressed:busy||groups.isEmpty?null:create,child:const Text('Create project')),
+      ],
+      if(tab==1)...[
+        if(root==null)const Text('Create or open a project first.'),
+        if(root!=null)...[
+          for(var i=0;i<stages.length;i++)ListTile(leading:Icon(i<completed?Icons.check_circle:Icons.circle_outlined),title:Text(stages[i]),trailing:i<completed?IconButton(onPressed:busy?null:()=>reset(i),icon:const Icon(Icons.restart_alt)):null),
+          FilledButton(onPressed:busy||completed>=5?null:runStage,child:const Text('Run next stage')),
+          if(busy)OutlinedButton(onPressed:()=>File('$root/.flutter-cancel').writeAsString('cancel'),child:const Text('Cancel processing')),
+          if(preview!=null&&preview.existsSync())Image.file(preview),
+        ],
+      ],
+      if(tab==2)for(final p in projects)ListTile(title:Text(p.split('/').last),onTap:busy?null:()=>open(p)),
+    ])))));}
+}
