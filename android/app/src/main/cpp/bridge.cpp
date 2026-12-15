@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <cmath>
 #include <string>
 #include <vector>
 #include "hdrer/project.h"
@@ -116,5 +117,30 @@ extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_createRotationa
         }
         for(auto& s:paths)ptrs.push_back(s.c_str());
         return hdrer_project_create_rotational(str(env,root).c_str(),ptrs.data(),ptrs.size(),groups.data(),groups.size(),method,projection,focalRatio);
+    }catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_hdrer_personal_Native_createCalibrated(JNIEnv* env,jobject,jstring root,jobjectArray files,jintArray sizes,jint method,jint projection,jdoubleArray profile){
+    if(!root||!files||!sizes||!profile||env->GetArrayLength(profile)!=11)return HDRER_INVALID_ARGUMENT;
+    jsize n=env->GetArrayLength(files),g=env->GetArrayLength(sizes);
+    if(n<4||n>64||g<2||g>16)return HDRER_INVALID_ARGUMENT;
+    try{
+        std::vector<jint> raw(g);env->GetIntArrayRegion(sizes,0,g,raw.data());
+        if(env->ExceptionCheck())return HDRER_INVALID_ARGUMENT;
+        std::vector<uint32_t> groups;
+        for(auto k:raw){if(k<2||k>16)return HDRER_INVALID_ARGUMENT;groups.push_back(uint32_t(k));}
+        std::vector<std::string> paths;std::vector<const char*> ptrs;
+        for(jsize i=0;i<n;++i){
+            auto s=static_cast<jstring>(env->GetObjectArrayElement(files,i));
+            paths.push_back(str(env,s));env->DeleteLocalRef(s);
+            if(env->ExceptionCheck()||paths.back().empty())return HDRER_INVALID_ARGUMENT;
+        }
+        for(auto& s:paths)ptrs.push_back(s.c_str());
+        double v[11];env->GetDoubleArrayRegion(profile,0,11,v);
+        if(env->ExceptionCheck()||!std::isfinite(v[0])||!std::isfinite(v[1])||v[0]<1||v[1]<1||v[0]>32766||v[1]>32766||std::floor(v[0])!=v[0]||std::floor(v[1])!=v[1])return HDRER_INVALID_ARGUMENT;
+        hdrer_rotation_camera k{uint32_t(v[0]),uint32_t(v[1]),v[2],v[3],v[4],v[5],{}};
+        hdrer_lens_distortion d{v[6],v[7],v[8],v[9],v[10]};
+        std::vector<hdrer_rotation_camera> ks(g,k);std::vector<hdrer_lens_distortion> ds(g,d);
+        return hdrer_project_create_calibrated(str(env,root).c_str(),ptrs.data(),ptrs.size(),groups.data(),groups.size(),method,projection,ks.data(),ds.data());
     }catch(...){return HDRER_NUMERIC_ERROR;}
 }

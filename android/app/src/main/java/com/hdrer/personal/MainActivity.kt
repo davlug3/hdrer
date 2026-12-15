@@ -35,6 +35,7 @@ object Native {
     init { System.loadLibrary("hdrer_jni") }
     external fun create(root: String, paths: Array<String>, method: Int): Int
     external fun createRotational(root: String, paths: Array<String>, sizes: IntArray, method: Int, projection: Int, focalRatio: Double): Int
+    external fun createCalibrated(root: String, paths: Array<String>, sizes: IntArray, method: Int, projection: Int, profile: DoubleArray): Int
     external fun createGrouped(root: String, paths: Array<String>, sizes: IntArray, method: Int): Int
     external fun analyze(paths: Array<String>): IntArray?
     external fun createStack(root: String, paths: Array<String>, mode: Int): Int
@@ -48,6 +49,8 @@ object Native {
 class MainActivity : ComponentActivity() {
     private val stackModes = listOf("Average / noise reduction", "Majority consensus", "Clean plate")
     private var projection by mutableIntStateOf(-1)
+    private var lensProfileEnabled by mutableStateOf(false)
+    private var lensProfileText by mutableStateOf("")
     private var focalRatioText by mutableStateOf("")
     private var draftMode by mutableIntStateOf(-1)
     private var activeStack by mutableStateOf(false)
@@ -228,7 +231,18 @@ class MainActivity : ComponentActivity() {
         val mode = draftMode
         val selectedProjection = if (mode < 0) projection else -1
         val focalRatio = if (focalRatioText.isBlank()) 0.0 else focalRatioText.trim().toDoubleOrNull()
-        if (selectedProjection >= 0 && (groups.size < 2 || focalRatio == null || !focalRatio.isFinite() || (focalRatio != 0.0 && focalRatio !in 0.15..10.0))) {
+        val profile = if (selectedProjection >= 0 && lensProfileEnabled) {
+            val values = lensProfileText.trim().split(Regex("[,\\s]+")).map { it.toDoubleOrNull() }
+            if (values.size != 11 || values.any { it == null || !it.isFinite() }) {
+                status = "Enter all 11 calibrated lens values in the displayed order."; return
+            }
+            values.map { it!! }.toDoubleArray()
+        } else null
+        if (profile != null && (profile[0] !in 1.0..32766.0 || profile[1] !in 1.0..32766.0 || profile[0] % 1 != 0.0 || profile[1] % 1 != 0.0 || profile[2] <= 0 || profile[3] <= 0 || profile.drop(6).any { kotlin.math.abs(it) > 3 })) {
+            status = "Invalid lens dimensions, focal lengths or distortion coefficients."; return
+        }
+        if (selectedProjection >= 0 && groups.size < 2) { status = "Add at least two angles."; return }
+        if (selectedProjection >= 0 && profile == null && (groups.size < 2 || focalRatio == null || !focalRatio.isFinite() || (focalRatio != 0.0 && focalRatio !in 0.15..10.0))) {
             status = "Rotational panoramas require at least two angles. Leave focal ratio blank for auto, or enter 0.15–10."; return
         }
         if (mode >= 0 && groups.size != 1) { status = "Select one group for a stack."; return }
@@ -236,6 +250,7 @@ class MainActivity : ComponentActivity() {
             val root = File(filesDir, "project-" + UUID.randomUUID())
             val paths = groups.flatten().map { it.absolutePath }.toTypedArray()
             val code = if (mode >= 0) Native.createStack(root.absolutePath, paths, mode)
+                else if (profile != null) Native.createCalibrated(root.absolutePath, paths, groups.map { it.size }.toIntArray(), method, selectedProjection, profile)
                 else if (selectedProjection >= 0) Native.createRotational(root.absolutePath, paths, groups.map { it.size }.toIntArray(), method, selectedProjection, focalRatio!!)
                 else Native.createGrouped(root.absolutePath, paths, groups.map { it.size }.toIntArray(), method)
             check(code == 0) { if (mode >= 0) "Stack rejected ($code). Use equal-exposure, same-size photos with compatible EXIF." else "Project rejected ($code). Check compatible EXIF metadata, orientation and distinct exposures in every angle." }
@@ -342,10 +357,20 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 if (projection >= 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = lensProfileEnabled, onCheckedChange = { lensProfileEnabled = it }, enabled = !busy)
+                        Spacer(Modifier.width(8.dp)); Text("Use calibrated lens profile")
+                    }
+                    if (lensProfileEnabled) {
+                        OutlinedTextField(value = lensProfileText, onValueChange = { lensProfileText = it }, enabled = !busy,
+                            label = { Text("Calibrated lens values") }, modifier = Modifier.fillMaxWidth())
+                        Text("Enter width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3 separated by commas or spaces. Use measured calibration for the same lens and native image size in every angle.")
+                    } else {
                     OutlinedTextField(value = focalRatioText, onValueChange = { focalRatioText = it }, enabled = !busy,
                         singleLine = true, label = { Text("Focal ratio (blank = auto)") },
                         modifier = Modifier.fillMaxWidth())
                     Text("Leave blank for experimental automatic calibration. Manual: focal pixels / encoded width, e.g. 3000 / 4000 = 0.75. Same lens and framing required.")
+                    }
                 }
                 Text("Camera response for new projects")
                 Row(verticalAlignment = Alignment.CenterVertically) {
