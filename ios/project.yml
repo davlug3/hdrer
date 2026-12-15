@@ -1,0 +1,50 @@
+name: HDRer
+options:
+  bundleIdPrefix: com.hdrer
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    HEADER_SEARCH_PATHS: "$(SRCROOT)/../core/include"
+    FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../mobile/vendor/ios"
+    SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/HDRer/Bridge.h"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  HDRer:
+    type: application
+    platform: iOS
+    sources:
+      - path: HDRer
+      - path: ../core/src
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hdrer.personal
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: HDRer
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+    dependencies:
+      - framework: ../mobile/vendor/ios/opencv2.framework
+        embed: false
+      - sdk: Accelerate.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: CoreGraphics.framework
+      - sdk: ImageIO.framework
+      - sdk: UIKit.framework
+      - sdk: CoreImage.framework
+      - sdk: QuartzCore.framework
+      - sdk: Metal.framework
+      - sdk: libz.tbd
+      - sdk: libc++.tbd
+schemes:
+  HDRer:
+    build:
+      targets:
+        HDRer: all
