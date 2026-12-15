@@ -1,0 +1,65 @@
+name: Flutter mobile migration
+on:
+  workflow_dispatch:
+  push:
+    branches: [flutter-migration]
+    paths: ['app/**', 'core/**', 'mobile/**', 'HDRerCore.podspec', '.github/workflows/flutter-mobile.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+      - run: sh mobile/fetch-opencv.sh android
+      - working-directory: app
+        run: |
+          flutter create --platforms=android --org com.hdrer --project-name hdrer_studio --no-pub .
+          python platform/configure.py android
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter build apk --debug --target-platform android-arm64
+          unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep 'lib/arm64-v8a/libhdrer_core.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HDRer-Flutter-Android
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: sh mobile/fetch-opencv.sh ios
+      - working-directory: app
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter create --platforms=ios --org com.hdrer --project-name hdrer_studio --no-pub .
+          flutter pub get
+          if [ ! -f ios/Podfile ]; then
+            flutter build ios --config-only --no-codesign
+          fi
+          python platform/configure.py ios
+          flutter build ios --release --no-codesign
+          nm -gU build/ios/iphoneos/Runner.app/Runner | grep '_hdrer_project_run'
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry HDRer-Flutter-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HDRer-Flutter-iOS
+          path: app/HDRer-Flutter-unsigned.ipa
+          if-no-files-found: error

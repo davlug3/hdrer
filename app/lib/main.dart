@@ -86,7 +86,7 @@ class _StudioState extends State<Studio> {
   }
   @override
   Widget build(BuildContext context){
-    final preview=root==null?null:File('$root/preview/preview.jpg');
+    final preview=root==null?null:File('$root/preview/preview.png');
     return Scaffold(appBar:AppBar(title:const Text('HDRer Studio')),bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:busy?null:(n)=>setState(()=>tab=n),destinations:const [NavigationDestination(icon:Icon(Icons.add_photo_alternate_outlined),label:'New'),NavigationDestination(icon:Icon(Icons.tune),label:'Process'),NavigationDestination(icon:Icon(Icons.folder_outlined),label:'Projects')]),body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:760),child:ListView(padding:const EdgeInsets.all(20),children:[
       Text(status),if(busy)LinearProgressIndicator(value:progress==0?null:progress),
       if(tab==0)...[
