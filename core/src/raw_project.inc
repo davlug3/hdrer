@@ -1,0 +1,387 @@
+// Internal project helpers. Included inside project.cpp's private namespace.
+#ifdef HDRER_WITH_LIBRAW
+struct RawProfile {
+  float wb[4]{}, rgb[3][4]{};
+  unsigned white = 0, limit = 0;
+  std::string format;
+  bool xtrans = false;
+  void read(LibRaw &decoder) {
+    auto &d = decoder.imgdata;
+    const char *unpack = decoder.unpack_function_name();
+    require(unpack && d.idata.raw_count == 1 && d.idata.colors == 3 &&
+            !d.idata.is_foveon);
+    const auto maker = d.idata.maker_index;
+    const std::string codec(unpack);
+    xtrans = d.idata.filters == LIBRAW_XTRANS;
+    require(d.idata.filters > 1000 || xtrans);
+    // Retain the original DNG/NEF cache identifiers. Gate new formats by
+    // decoder and sensor layout even for extensionless project copies.
+    if (d.idata.dng_version && !xtrans)
+      format = "1";
+    else if (!d.idata.dng_version && !xtrans && codec == "nikon_load_raw()")
+      format = "0";
+    else if (!d.idata.dng_version && !xtrans &&
+             maker == LIBRAW_CAMERAMAKER_Canon &&
+             codec == "lossless_jpeg_load_raw()")
+      format = "CR2";
+    else if (!xtrans && maker == LIBRAW_CAMERAMAKER_Canon &&
+             codec == "crxLoadRaw()")
+      format = "CR3";
+    else if (!xtrans && maker == LIBRAW_CAMERAMAKER_Sony &&
+             (codec == "sony_arw2_load_raw()" ||
+              codec == "sony_arw_load_raw()"))
+      format = "ARW";
+    else if (xtrans && !d.idata.dng_version &&
+             maker == LIBRAW_CAMERAMAKER_Fujifilm &&
+             codec == "fuji_compressed_load_raw()")
+      format = "RAF";
+    else
+      throw Failure("Unsupported RAW sensor or compression");
+    auto &s = d.sizes;
+    require(s.width && s.height && s.raw_width <= 32766 &&
+            s.raw_height <= 32766 &&
+            uint64_t(s.raw_width) * s.raw_height <= 100000000 &&
+            s.width + s.left_margin <= s.raw_width &&
+            s.height + s.top_margin <= s.raw_height &&
+            (s.flip == 0 || s.flip == 3 || s.flip == 5 || s.flip == 6) &&
+            s.pixel_aspect == 1);
+    white = d.color.maximum;
+    limit = white;
+    for (unsigned x : d.color.linear_max)
+      if (x && x < limit)
+        limit = x;
+    require(white > 0 && white <= 65535);
+    for (int i = 0; i < 3; i++) {
+      wb[i] = d.color.pre_mul[i];
+      require(std::isfinite(wb[i]) && wb[i] > 0);
+      double sum = 0;
+      for (int j = 0; j < 3; j++) {
+        rgb[i][j] = d.color.rgb_cam[i][j];
+        sum += std::abs(rgb[i][j]);
+      }
+      require(std::isfinite(sum) && sum > 0 && sum < 100);
+    }
+    wb[3] = wb[1];
+  }
+  std::string key() const {
+    std::ostringstream out;
+    out << (xtrans ? "XTRANS1 " : "BAYER1 ") << LibRaw::version() << " "
+        << white << " " << limit << " " << format << std::setprecision(9);
+    for (auto x : wb)
+      out << " " << x;
+    for (auto &row : rgb)
+      for (auto x : row)
+        out << " " << x;
+    return out.str();
+  }
+};
+RawProfile open_raw(LibRaw &decoder, const fs::path &path) {
+  require(decoder.open_file(path.c_str()) == LIBRAW_SUCCESS);
+  RawProfile p;
+  p.read(decoder);
+  return p;
+}
+// Fast corruption check for the immutable, app-owned project copies.
+std::string raw_checksum(const fs::path &path) {
+  Map m(path);
+  require(m.length <= 256u * 1024u * 1024u);
+  return std::to_string(
+      crc32(0, m.ptr<uint8_t>(), static_cast<uInt>(m.length)));
+}
+void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
+  LibRaw decoder;
+  auto profile = open_raw(decoder, input(root, index));
+  save(root / ("raw-crc-" + std::to_string(index)),
+       raw_checksum(input(root, index)));
+  auto &d = decoder.imgdata;
+  auto &s = d.sizes;
+  info.width = s.flip & 4 ? s.height : s.width;
+  info.height = s.flip & 4 ? s.width : s.height;
+  info.orientation = 1;
+  info.seconds = d.other.shutter;
+  info.iso = d.other.iso_speed;
+  info.f_number = d.other.aperture;
+  std::snprintf(info.make, sizeof(info.make), "%s", d.idata.make);
+  std::snprintf(info.model, sizeof(info.model), "%s", d.idata.model);
+  info.present = HDRER_EXIF_SHUTTER | HDRER_EXIF_APERTURE | HDRER_EXIF_ISO |
+                 HDRER_EXIF_MAKE | HDRER_EXIF_MODEL;
+  if (d.other.focal_len > 0) {
+    info.focal_mm = d.other.focal_len;
+    info.present |= HDRER_EXIF_FOCAL;
+  }
+  auto path = root / "raw-profile.txt";
+  if (index == 0)
+    save(path, profile.key());
+  else {
+    std::ifstream in(path);
+    std::string line;
+    require(std::getline(in, line) && line == profile.key());
+  }
+}
+// Keep the camera channels in 16 bits until after demosaicing. Scaling by
+// the largest daylight coefficient reserves white-balance headroom.
+void develop_raw(const fs::path &root, size_t index, float seconds,
+                 cv::Mat &linear, cv::Mat &valid, cv::Mat &proxy) {
+  LibRaw decoder;
+  auto profile = open_raw(decoder, input(root, index));
+  std::ifstream in(root / "raw-profile.txt");
+  std::string line;
+  require(std::getline(in, line) && line == profile.key());
+  auto &d = decoder.imgdata;
+  require(d.other.shutter == seconds);
+  auto s = d.sizes;
+  require(linear.cols == (s.flip & 4 ? s.height : s.width) &&
+          linear.rows == (s.flip & 4 ? s.width : s.height));
+  auto &p = d.params;
+  p.output_bps = 16;
+  p.output_color = 0;
+  p.no_auto_bright = 1;
+  p.adjust_maximum_thr = 0;
+  p.use_auto_wb = p.use_camera_wb = 0;
+  p.highlight = 1;
+  p.user_qual = 3;
+  p.gamm[0] = p.gamm[1] = 1;
+  p.user_flip = 0;
+  std::copy_n(profile.wb, 4, p.user_mul);
+  require(decoder.unpack() == LIBRAW_SUCCESS && d.rawdata.raw_image &&
+          d.sizes.raw_pitch >= 2u * s.raw_width);
+  cv::Mat clean(s.height, s.width, CV_8U);
+  for (int y = 0; y < s.height; y++) {
+    auto row = d.rawdata.raw_image +
+               size_t(y + s.top_margin) * (d.sizes.raw_pitch / 2) +
+               s.left_margin;
+    auto mask = clean.ptr<uint8_t>(y);
+    for (int x = 0; x < s.width; x++)
+      mask[x] = row[x] < profile.limit ? 255 : 0;
+  }
+  // Quality 3 selects AHD on Bayer and three passes on X-Trans.
+  // Expand clipped sites over a larger neighborhood for the 6x6 CFA.
+  int footprint = profile.xtrans ? 17 : 9;
+  cv::erode(clean, clean, cv::Mat::ones(footprint, footprint, CV_8U));
+  require(decoder.dcraw_process() == LIBRAW_SUCCESS && d.image &&
+          d.sizes.iwidth == s.width && d.sizes.iheight == s.height);
+  for (int y = 0; y < s.height; y++)
+    for (int x = 0; x < s.width; x++) {
+      int u = x, v = y;
+      if (s.flip == 3) {
+        u = s.width - 1 - x;
+        v = s.height - 1 - y;
+      }
+      if (s.flip == 5) {
+        u = y;
+        v = s.width - 1 - x;
+      }
+      if (s.flip == 6) {
+        u = s.height - 1 - y;
+        v = x;
+      }
+      const auto px = d.image[size_t(y) * s.width + x];
+      auto &ok = valid.at<uint8_t>(v, u);
+      ok = clean.at<uint8_t>(y, x);
+      for (int j = 0; j < 3; j++)
+        if (px[j] == 65535)
+          ok = 0;
+      for (int k = 0; k < 3; k++) {
+        float value = 0;
+        for (int j = 0; j < 3; j++)
+          value += profile.rgb[2 - k][j] * px[j];
+        value /= 65535.f;
+        linear.ptr<float>(v)[3 * u + k] = value;
+        proxy.ptr<uint8_t>(v)[3 * u + k] =
+            cv::saturate_cast<uint8_t>(255 * std::sqrt(std::max(0.f, value)));
+      }
+    }
+}
+#endif
+void project_info(const fs::path &root, size_t i, int method,
+                  hdrer_photo_info &info) {
+  if (method == 2) {
+#ifdef HDRER_WITH_LIBRAW
+    raw_info(root, i, info);
+    return;
+#else
+    throw Failure("RAW unavailable");
+#endif
+  }
+  Map data(input(root, i));
+  check(hdrer_photo_metadata(data.ptr<uint8_t>(), data.length, &info));
+}
+#ifdef HDRER_WITH_LIBRAW
+void register_raw(const fs::path &root, const fs::path &out, const Config &c,
+                  hdrer_project_progress cb, void *ctx) {
+  std::vector<size_t> order(c.count);
+  std::iota(order.begin(), order.end(), 0);
+  std::stable_sort(order.begin(), order.end(),
+                   [&](auto i, auto j) { return c.times[i] < c.times[j]; });
+  size_t ref = order[c.count / 2];
+  std::swap(order[0], order[c.count / 2]);
+
+  LibRaw header;
+  open_raw(header, input(root, c.offset + ref));
+  auto s = header.imgdata.sizes;
+  int w = s.flip & 4 ? s.height : s.width, h = s.flip & 4 ? s.width : s.height;
+  size_t area = size_t(w) * h;
+  require(fs::space(out).available > area * (c.count * 14 + 19));
+  std::unique_ptr<Map> target;
+  for (size_t n = 0; n < c.count; n++) {
+    auto i = order[n];
+    auto dir = out / std::to_string(i);
+    fs::create_directory(dir);
+    Map color(dir / "linear.f32", area * 12), mask(dir / "mask.u8", area),
+        coverage(dir / "coverage.u8", area);
+    auto proxy = std::make_unique<Map>(dir / "bgr.u8", area * 3);
+    cv::Mat a(h, w, CV_8UC3, proxy->data);
+    if (i == ref) {
+      cv::Mat dst(h, w, CV_32FC3, color.data), ok(h, w, CV_8U, mask.data);
+      develop_raw(root, c.offset + i, c.times[i], dst, ok, a);
+      std::memset(coverage.data, 255, area);
+      proxy->sync();
+      target = std::move(proxy);
+    } else {
+      Map temp(dir / "source", area * 12), flags(dir / "valid", area);
+      fs::remove(dir / "source");
+      fs::remove(dir / "valid");
+      cv::Mat src(h, w, CV_32FC3, temp.data), ok(h, w, CV_8U, flags.data);
+      develop_raw(root, c.offset + i, c.times[i], src, ok, a);
+      cv::Matx33d H;
+      hdrer_registration_info stats{};
+      check(hdrer_register_pair(a.data, w, h, a.step, target->ptr<uint8_t>(), w,
+                                h, a.step, H.val, &stats));
+      size_t covered = 0;
+      for (int y = 0; y < h; y += 32) {
+        int rows = std::min(32, h - y);
+        size_t off = size_t(y) * w;
+        cv::Mat dst(rows, w, CV_32FC3, color.ptr<float>() + off * 3),
+            valid(rows, w, CV_8U, mask.ptr<uint8_t>() + off);
+        cv::Mat cov(rows, w, CV_8U, coverage.ptr<uint8_t>() + off);
+        auto T = cv::Matx33d(1, 0, 0, 0, 1, -y, 0, 0, 1) * H;
+        cv::warpPerspective(src, dst, T, dst.size(), cv::INTER_LINEAR);
+        // Distinguish sensor clipping from missing geometric coverage.
+        cv::warpPerspective(ok, valid, T, dst.size(), cv::INTER_LINEAR,
+                            cv::BORDER_CONSTANT, cv::Scalar(0));
+        cv::compare(valid, 255, valid, cv::CMP_EQ);
+        cv::Matx33d inv = T.inv();
+        for (int r = 0; r < rows; r++)
+          for (int x = 0; x < w; x++) {
+            auto p = inv * cv::Vec3d(x, r, 1);
+            double u = p[0] / p[2], v = p[1] / p[2];
+            bool inside = u >= 0 && u <= w - 1 && v >= 0 && v <= h - 1;
+            cov.at<uint8_t>(r, x) = inside ? 255 : 0;
+            if (!inside)
+              valid.at<uint8_t>(r, x) = 0;
+            covered += inside;
+          }
+        tick(cb, ctx, n, c.count);
+      }
+      require(covered >= area * .65);
+      fs::remove(dir / "bgr.u8");
+    }
+    if (c.stack_mode >= 0) {
+      // SDR stacks retain measured saturated pixels. Bound display gamut
+      // explicitly and keep the original clipping mask for diagnostics.
+      size_t adjusted = 0;
+      for (size_t j = 0; j < area * 3; j++) {
+        float &value = color.ptr<float>()[j];
+        require(std::isfinite(value));
+        adjusted += value < 0 || value > 1;
+        value = std::clamp(value, 0.f, 1.f);
+      }
+      save(dir / "sdr-gamut.txt", std::to_string(adjusted));
+    }
+    color.sync();
+    mask.sync();
+    coverage.sync();
+    tick(cb, ctx, n + 1, c.count);
+  }
+  save(out / "size.txt",
+       std::to_string(w) + " " + std::to_string(h) + " " + std::to_string(ref));
+}
+#endif
+void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
+               Size s, hdrer_project_progress cb, void *ctx) {
+  size_t area = size_t(s.w) * s.h;
+  std::vector<std::unique_ptr<Map>> colors, masks, coverage;
+  for (size_t i = 0; i < c.count; i++) {
+    auto base = dir / std::to_string(i);
+    colors.emplace_back(new Map(base / "linear.f32"));
+    masks.emplace_back(new Map(base / "mask.u8"));
+    coverage.emplace_back(new Map(base / "coverage.u8"));
+    require(colors.back()->length == area * 12 &&
+            masks.back()->length == area && coverage.back()->length == area);
+  }
+  Map hdr(out / "hdr.f32", area * 12), valid(out / "mask.u8", area),
+      clipped(out / "clipped.u8", area);
+  size_t missing = 0, negative = 0;
+  for (size_t j = 0; j < area; j++) {
+    if (j % (32 * s.w) == 0)
+      tick(cb, ctx, j / s.w, s.h);
+    size_t best = c.count;
+    bool seen = false;
+    for (size_t i = 0; i < c.count; i++) {
+      seen |= coverage[i]->ptr<uint8_t>()[j] != 0;
+      if (!masks[i]->ptr<uint8_t>()[j])
+        continue;
+      if (best == c.count || c.times[i] > c.times[best])
+        best = i;
+    }
+    if (best == c.count) {
+      clipped.ptr<uint8_t>()[j] = seen ? 255 : 0;
+      missing += seen;
+      continue;
+    }
+    if (masks[s.ref]->ptr<uint8_t>()[j])
+      best = s.ref;
+    auto sample = [&](size_t i) {
+      auto p = colors[i]->ptr<float>() + 3 * j;
+      return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
+    };
+    auto anchor = sample(best);
+    cv::Vec3d sum(0, 0, 0);
+    double weight = 0;
+    for (size_t i = 0; i < c.count; i++) {
+      if (!masks[i]->ptr<uint8_t>()[j])
+        continue;
+      auto v = sample(i);
+      double floor = .002 / std::min(c.times[i], c.times[best]);
+      if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor)
+        continue;
+      sum += v * c.times[i];
+      weight += c.times[i];
+    }
+    require(weight > 0);
+    for (int k = 0; k < 3; k++) {
+      double x = sum[k] / weight;
+      negative += x < 0;
+      require(std::isfinite(x) && x <= std::numeric_limits<float>::max());
+      hdr.ptr<float>()[3 * j + k] = float(std::max(0., x));
+    }
+    valid.ptr<uint8_t>()[j] = 255;
+  }
+  require(cv::countNonZero(cv::Mat(s.h, s.w, CV_8U, valid.data)) > 0);
+  hdr.sync();
+  valid.sync();
+  clipped.sync();
+  save(out / "raw-stats.txt", "no_usable_exposure " + std::to_string(missing) +
+                                  "\nnegative_channels_clamped " +
+                                  std::to_string(negative) + "\n");
+  tick(cb, ctx, s.h, s.h);
+}
+
+void verify_raw_inputs(const fs::path &root, const Config &c) {
+  if (c.method != 2)
+    return;
+#ifdef HDRER_WITH_LIBRAW
+  LibRaw decoder;
+  auto profile = open_raw(decoder, input(root, 0));
+  std::string line;
+  std::ifstream settings(root / "raw-profile.txt");
+  require(std::getline(settings, line) && line == profile.key());
+  for (size_t i = 0; i < c.count; ++i) {
+    std::ifstream crc(root / ("raw-crc-" + std::to_string(i)));
+    require(std::getline(crc, line) && line == raw_checksum(input(root, i)));
+  }
+#else
+  (void)root;
+  throw Failure("RAW unavailable");
+#endif
+}

@@ -7,3 +7,37 @@ The first slice includes explicit angle imports, grouped HDR / rotational projec
 Remaining: Android/iOS native library packaging, calibrated lens profiles, automatic photo grouping, previews/export parity, cleanup, tests and signed device builds. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
 
 Do not ship until device validation and feature parity. Flutter and package versions are provisional until the SDK resolves the dependencies and the lockfile is committed.
+
+## Experimental RAW import
+
+Enable **Camera RAW (experimental)** before importing the first angle. Pick original files using the document picker. Add each angle separately. Use one camera, fixed ISO and aperture, matching daylight profile and 2–16 exposures per angle. Vary shutter time for HDR. For an SDR stack, use one angle and identical shutter times. Automatic grouping remains limited to JPEG/PNG.
+
+The picker accepts six extensions. The native engine checks the actual sensor layout and decoder after copying each original. Keep one format per project.
+
+| Extension | Supported variant | Test source |
+|---|---|---|
+| DNG | Single-image Bayer | Synthetic shutter brackets |
+| NEF | Nikon nikon_load_raw | Nikon D3S |
+| ARW | Sony sony_arw_load_raw or sony_arw2_load_raw | DSLR-A200 (2271), ILCE-7SM2 (1080) |
+| CR2 | Canon lossless_jpeg_load_raw | Canon EOS 20D, sample 1018 |
+| CR3 | Canon crxLoadRaw | Canon EOS R6, sample 4659 |
+| RAF | Fujifilm compressed X-Trans | Fujifilm X-S10, sample 4190 |
+
+Linear DNG, ProRAW, reduced-resolution sRAW/mRAW, multi-image RAW and other decoder variants are outside this scope. Missing required metadata, inconsistent profiles, unavailable codecs or registration failures stop processing.
+
+The decoder uses fixed daylight gains normalized for highlight headroom, AHD demosaicing for Bayer or three-pass X-Trans interpolation for RAF and a floating-point conversion to linear sRGB primaries. The registration proxy never feeds the merge. HDR excludes clipped observations and their surrounding interpolation footprint. Areas with no usable exposure remain masked and can appear black. Check the merge warning and shoot a shorter exposure if necessary. The merge reports negative channels set to zero. SDR stacks retain observed saturation and record per-frame display gamut adjustments in sdr-gamut.txt. Sensor data and a single full frame still need memory during development. Aligned float images and masks also require substantial temporary disk space.
+
+Project checksums detect accidental changes to imported copies. A different decoder profile or changed file blocks reuse. Reimport originals into a new project in that case. Existing JPEG/PNG projects do not need LibRaw.
+
+### Build and verify
+
+Run `sh mobile/fetch-libraw.sh` from the repository root before configuring either Flutter runner. The build uses the [LibRaw 0.22.3 source archive](https://www.libraw.org/data/LibRaw-0.22.3.tar.gz), with zlib and without optional external RAW decoders. The script verifies SHA-256 and reads the upstream source list. Both mobile builds include the upstream notices.
+
+For desktop testing use CMake options `-DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON -DHDRER_WITH_LIBRAW=ON -DHDRER_BUNDLED_LIBRAW=ON`. Omit the bundled option to use pkg-config libraw_r. Keep OpenCV 5.1.
+
+- Run `python core/tests/raw_project.py /path/to/libhdrer_core.so` for synthetic DNG brackets, masks, rotation, stacks, cancellation, integrity and a two-angle panorama.
+- Run `python core/tests/raw_camera.py /path/to/libhdrer_core.so /path/to/iss030e122639.NEF native/hdrer-raw-decode` with the [rawpy Nikon D3S sample](https://github.com/letmaik/rawpy/blob/main/test/iss030e122639.NEF). This checks development against the Termux reference using a repeated single capture. It does not establish real bracket or panorama quality.
+
+For the additional camera checks, substitute the matching original from [raw.pixls.us](https://raw.pixls.us/) using the sample ID above. Sony ILCE-7S sample 1582 lacks aperture data and tests rejection. The test verifies the file SHA-256 before decoding. It checks dimensions, decoder selection and the 95th percentile of absolute channel error on sampled midtones after daylight gain normalization. The threshold is 0.002 on a 0–1 scale. Samples remain outside the repository.
+
+Real-camera DNG brackets, moving subjects, memory limits, Flutter runner builds and iPhone validation remain pending.

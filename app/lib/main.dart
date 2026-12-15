@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
 import 'lens_profile.dart';
+import 'raw_formats.dart';
 
 void main() => runApp(const StudioApp());
 class StudioApp extends StatelessWidget {
@@ -53,9 +54,18 @@ class _StudioState extends State<Studio> {
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> add() => task(() async {
-    final picked=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['jpg','jpeg','png']);
+    if(method==2 && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
+    final picked=await FilePicker.platform.pickFiles(
+      allowMultiple:true,
+      type:method==2 ? FileType.any : FileType.custom,
+      allowedExtensions:method==2 ? null : ['jpg','jpeg','png'],
+    );
     if(picked==null)return;
     final paths=picked.files.map((f)=>f.path).whereType<String>().toList();
+    if(paths.length!=picked.files.length) throw StateError('Some originals could not be read.');
+    if(method==2 && picked.files.any((f)=>!supportedRawName(f.name))) {
+      throw StateError('Choose DNG, NEF, ARW, CR2, CR3 or RAF originals.');
+    }
     if(paths.length<2||paths.length>16||groups.length>=16||groups.fold<int>(0,(n,g)=>n+g.length)+paths.length>64)throw StateError('Use 2–16 photos per angle, at most 64 total.');
     setState(()=>groups.add(paths));
   });
@@ -118,7 +128,22 @@ class _StudioState extends State<Studio> {
     if(mounted)setState(()=>processing=true);
     try{
       await Engine.run(path,completed,(p){if(mounted)setState(()=>progress=p.clamp(0,1).toDouble());});
-      if(mounted)setState(()=>status='Stage complete.');
+      var message='Stage complete.';
+      if(completed==2 && await File('$path/raw-profile.txt').exists()){
+        var missing=0;
+        var negative=0;
+        await for(final entry in Directory('$path/merge').list()){
+          if(entry is! File || !entry.uri.pathSegments.last.startsWith('raw-stats')) continue;
+          for(final line in await entry.readAsLines()){
+            final fields=line.split(' ');
+            if(fields.first=='no_usable_exposure') missing+=int.parse(fields.last);
+            if(fields.first=='negative_channels_clamped') negative+=int.parse(fields.last);
+          }
+        }
+        if(missing>0) message+=' $missing angle pixels have no usable exposure and are masked. Try a shorter exposure.';
+        if(negative>0) message+=' $negative negative color values were set to zero.';
+      }
+      if(mounted)setState(()=>status=message);
     }finally{
       if(mounted)setState((){processing=false;previewRevision++;});
       if(await flag.exists())await flag.delete();
@@ -138,6 +163,14 @@ class _StudioState extends State<Studio> {
       if(tab==0)...[
         const SizedBox(height:20),
         DropdownButtonFormField<int>(initialValue:stack,decoration:const InputDecoration(labelText:'Workflow'),items:const [DropdownMenuItem(value:-1,child:Text('HDR panorama / brackets')),DropdownMenuItem(value:0,child:Text('SDR average')),DropdownMenuItem(value:1,child:Text('SDR consensus')),DropdownMenuItem(value:2,child:Text('SDR clean plate'))],onChanged:busy?null:(v)=>setState(()=>stack=v!)),
+        SwitchListTile(
+          title:const Text('Camera RAW (experimental)'),
+          subtitle:Text(method==2
+            ? 'DNG, NEF, ARW, CR2, CR3 and RAF. Supported variants only. Import each angle manually using the same camera, ISO and aperture. Clear all angles to change format.'
+            : 'Use LibRaw for full-resolution linear processing.'),
+          value:method==2,
+          onChanged:busy||groups.isNotEmpty?null:(v)=>setState(()=>method=v?2:1),
+        ),
         if(stack<0)...[
           DropdownButtonFormField<int>(initialValue:projection,decoration:const InputDecoration(labelText:'Projection'),items:const [DropdownMenuItem(value:-1,child:Text('Planar')),DropdownMenuItem(value:0,child:Text('Spherical')),DropdownMenuItem(value:1,child:Text('Cylindrical'))],onChanged:busy?null:(v)=>setState(()=>projection=v!)),
           if(projection>=0)...[
@@ -145,10 +178,10 @@ class _StudioState extends State<Studio> {
             if(calibrated)TextField(controller:lens,enabled:!busy,maxLines:3,decoration:const InputDecoration(labelText:'Lens profile',helperText:'width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3',helperMaxLines:2))
             else TextField(controller:focal,enabled:!busy,decoration:const InputDecoration(labelText:'Focal ratio (blank = auto)')),
           ],
-          SwitchListTile(title:const Text('Standard inverse sRGB'),value:method==1,onChanged:busy?null:(v)=>setState(()=>method=v?1:0)),
+          if(method!=2)SwitchListTile(title:const Text('Standard inverse sRGB'),value:method==1,onChanged:busy?null:(v)=>setState(()=>method=v?1:0)),
         ],
         for(var i=0;i<groups.length;i++) ListTile(title:Text('Angle ${i+1}'),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${groups[i].length} photos'),for(final path in groups[i]) Text(path.split('/').last,maxLines:1,overflow:TextOverflow.ellipsis)]),trailing:IconButton(onPressed:busy?null:()=>setState(()=>groups.removeAt(i)),icon:const Icon(Icons.close))),
-        OutlinedButton(onPressed:busy||groups.isNotEmpty?null:analyze,child:const Text('Analyze unordered photos')),
+        if(method!=2)OutlinedButton(onPressed:busy||groups.isNotEmpty?null:analyze,child:const Text('Analyze unordered photos')),
         OutlinedButton(onPressed:busy?null:add,child:const Text('Import angle')),
         FilledButton(onPressed:busy||groups.isEmpty?null:create,child:const Text('Create project')),
       ],

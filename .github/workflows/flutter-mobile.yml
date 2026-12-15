@@ -23,6 +23,7 @@ jobs:
         with:
           packages: platform-tools
       - run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+      - run: sh mobile/fetch-libraw.sh
       - run: sh mobile/fetch-opencv.sh android
       - working-directory: app
         run: |
@@ -46,6 +47,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+      - run: sh mobile/fetch-libraw.sh
       - run: sh mobile/fetch-opencv.sh ios
       - working-directory: app
         run: |
@@ -57,7 +59,7 @@ jobs:
           fi
           python platform/configure.py ios
           flutter build ios --release --no-codesign
-          for symbol in hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_analyze_paths; do
+          for symbol in hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_analyze_paths hdrer_raw_version_v1; do
             nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_${symbol}$"
           done
           mkdir -p Payload

@@ -6,6 +6,11 @@ app = Path(__file__).resolve().parents[1]
 platform = sys.argv[1]
 if platform == "android":
     android = app / "android/app"
+    notices = android / "src/main/assets/LibRaw"
+    notices.mkdir(parents=True, exist_ok=True)
+    for name in ("COPYRIGHT", "LICENSE.CDDL", "LICENSE.LGPL"):
+        source = app.parent / "mobile/vendor/libraw-src" / name
+        (notices / name).write_bytes(source.read_bytes())
     gradle = android / "build.gradle.kts"
     s = gradle.read_text()
     marker = "// HDRer native integration"
@@ -49,7 +54,7 @@ elif platform == "ios":
     # no Swift/Objective-C source references them.
     symbols = ["create_grouped", "create_rotational", "create_calibrated",
                "create_stack", "completed", "run", "reset"]
-    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths"]
+    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths", "hdrer_raw_version_v1"]
     flags = " ".join("-Wl,-u,_" + x + " -Wl,-exported_symbol,_" + x for x in symbols)
     for xcconfig in (runner / "Flutter").glob("*.xcconfig"):
         if xcconfig.name == "Generated.xcconfig":

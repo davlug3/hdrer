@@ -1,0 +1,130 @@
+"""Exercise the actual LibRaw/FFI path using deterministic uncompressed Bayer DNG."""
+import ctypes as C
+from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory
+import sys
+import numpy as np
+
+
+def dng(path, ev, iso=100, flip=1, shift=0):
+    w, h = 640, 480
+    rng = np.random.default_rng(515)
+    y, x = np.indices((h, w))
+    signal = rng.integers(80, 790, (h//8, w//8))[y//8, x//8]
+    signal[80:160, 80:160] = 1200
+    signal[180:240, 80:160] = 4095
+    signal[260:320, 80:160] = 501
+    signal[340:400, 80:160] = 502
+    if shift:
+        # Shift both the texture and the photometric patches together.
+        signal = np.roll(signal, shift, axis=1)
+    pixels = np.minimum(signal*ev, 4095).astype('<u2').tobytes()
+    tags = {}
+
+    def field(tag, kind, data):
+        if kind == 2:
+            data = data.encode() + b'\0'
+        elif kind in (5, 10):
+            data = b''.join(pack('<ii', a, b) for a, b in data)
+        else:
+            data = pack('<' + {1:'B', 3:'H', 4:'I'}[kind]*len(data), *data)
+        tags[tag] = kind, len(data)//{1:1, 2:1, 3:2, 4:4, 5:8, 10:8}[kind], data
+
+    for k,v in {256:w, 257:h, 273:4096, 278:h, 279:len(pixels), 50717:4095}.items():
+        field(k, 4, [v])
+    for k,v in {258:16, 259:1, 262:32803, 274:flip, 277:1, 284:1,
+                50714:0, 50778:21}.items():
+        field(k, 3, [v])
+    field(34665, 4, [2048])
+    field(271, 2, 'HDRer')
+    field(272, 2, 'Synthetic')
+    field(33421, 3, [2, 2])
+    field(33422, 1, [0, 1, 1, 2])
+    field(33434, 5, [(ev, 100)])
+    field(33437, 5, [(4, 1)])
+    field(50706, 1, [1, 4, 0, 0])
+    field(50707, 1, [1, 1, 0, 0])
+    field(50708, 2, 'HDRer Synthetic')
+    field(50721, 10, [(v, 10000) for v in
+          (32405, -15371, -4985, -9693, 18760, 415, 556, -2040, 10572)])
+    field(50728, 5, [(1, 1)]*3)
+    header = b'II'+pack('<HIH', 42, 8, len(tags))
+    extra = b''
+    base = 14+12*len(tags)
+    for tag,(kind,count,data) in sorted(tags.items()):
+        header += pack('<HHI', tag, kind, count)
+        if len(data) <= 4:
+            header += data.ljust(4, b'\0')
+        else:
+            header += pack('<I', base+len(extra))
+            extra += data + b'\0'*(len(data)%2)
+    path.write_bytes((header+b'\0'*4+extra).ljust(2048,b'\0')+
+                     pack('<HHHIHIH',1,34855,3,1,iso,0,0).ljust(2048,b'\0')+pixels)
+
+
+def test(lib, root):
+    assert lib.hdrer_raw_version_v1() > 0
+    files = [root/f'{i}.dng' for i in range(3)]
+    for f,ev in zip(files, [1, 2, 4]):
+        dng(f, ev)
+    paths = (C.c_char_p*3)(*(bytes(f) for f in files))
+    project = root/'hdr'
+    def run(p, stage):
+        result = lib.hdrer_project_run(bytes(p), stage, None, None)
+        assert result == 0, (p, stage, result)
+
+    assert lib.hdrer_project_create(bytes(project), paths, 3, 2) == 0, 'DNG import'
+    callback = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_uint32)
+    cancel = callback(lambda ctx, done, total: int(done > 0))
+    assert lib.hdrer_project_run(bytes(project), 0, cancel, None) != 0
+    assert not (project/'register').exists() and not (project/'pending-register').exists()
+    for stage in range(5):
+        run(project, stage)
+    completed = C.c_uint32()
+    assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) == 0
+    assert completed.value == 5
+    frozen = project/'input/0'
+    original = frozen.read_bytes()
+    frozen.write_bytes(original[:-1]+bytes([original[-1]^1]))
+    assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) != 0
+    frozen.write_bytes(original)
+    assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) == 0
+    assert (project/'master/panorama.hdr').stat().st_size > 100
+    data = np.fromfile(project/'merge/hdr.f32', np.float32).reshape(480,640,3)
+    valid = np.fromfile(project/'merge/mask.u8', np.uint8).reshape(480,640)
+    clipped = np.fromfile(project/'merge/clipped.u8', np.uint8).reshape(480,640)
+    assert valid[110,110] and not valid[210,110] and clipped[210,110]
+    assert np.isfinite(data).all() and data[110,110].min()>1
+    np.testing.assert_allclose(data[110,110]/data[280,110],1200/501,rtol=.001)
+    assert np.all(data[370,110]>data[280,110])
+    other = [root/'b1.dng', root/'b2.dng']
+    for f, ev in zip(other, [1,2]):
+        dng(f, ev, shift=-192)
+    panorama = root/'panorama'
+    sources = (C.c_char_p*4)(*(bytes(f) for f in files[:2]+other))
+    groups = (C.c_uint32*2)(2,2)
+    assert lib.hdrer_project_create_grouped(bytes(panorama),sources,4,groups,2,2)==0
+    for stage in range(5):
+        run(panorama, stage)
+    assert int((panorama/'merge/size.txt').read_text().split()[0]) > 800
+    assert (panorama/'merge/raw-stats-1.txt').is_file()
+    dng(files[0], 1, iso=200)
+    bad = root/'bad'
+    assert lib.hdrer_project_create(bytes(bad),paths,3,2) != 0 and not bad.exists()
+    files[0].write_bytes(b'not a DNG')
+    assert lib.hdrer_project_create(bytes(bad),paths,3,2) != 0 and not bad.exists()
+    stack = root/'stack'
+    for f in files:
+        dng(f, 1, flip=6)
+    assert lib.hdrer_project_create_stack(bytes(stack),paths,3,10) == 0
+    for stage in range(5):
+        run(stack, stage)
+    assert (stack/'register/size.txt').read_text().startswith('480 640 ')
+    assert (stack/'master/stack.png').is_file()
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory() as directory:
+        test(C.CDLL(sys.argv[1]), Path(directory))
+    print('RAW project checks passed')

@@ -5,10 +5,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* LibRaw numeric version, or zero in decoder-disabled builds. */
+int hdrer_raw_version_v1(void);
 /* Optional OpenCV/POSIX workflow. New private app-owned directory only.
  * Source paths are copied; original files are never modified.
  * Method 0: calibrated Debevec; 1: explicit standard inverse sRGB.
- * 2..16 JPEG/PNG inputs, compatible EXIF shutter brackets. */
+ * Method 2: linear DNG/NEF/ARW/CR2/CR3/RAF via LibRaw. Never mix input types.
+ * 2..16 JPEG/PNG or supported RAW inputs, compatible EXIF shutter brackets. */
 hdrer_status hdrer_project_create(const char* root,const char* const* paths,size_t count,int method);
 /* Explicit consecutive angle groups, 2..16 brackets per group, <=64
  * photos total, 1..16 groups. Camera compatibility across all groups
@@ -30,6 +33,7 @@ hdrer_status hdrer_project_create_calibrated(const char* root,const char* const*
     const uint32_t* group_sizes,size_t group_count,int method,int projection,
     const hdrer_rotation_camera* intrinsics,const hdrer_lens_distortion* distortion);
 /* Experimental SDR stack: 2..16 equal-exposure compatible JPEG/PNG inputs.
+ * Add 10 to the stack mode for linear RAW input.
  * mode: 0 average, 1 majority, 2 clean plate. Uses inverse sRGB.
  * Output master/stack.png is 16-bit SDR, never panorama.hdr. */
 hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode);

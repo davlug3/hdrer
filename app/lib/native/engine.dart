@@ -37,6 +37,12 @@ typedef _Cal = ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf
 typedef _Analyze = ffi.Int32 Function(ffi.Pointer<ffi.Pointer<Utf8>>, ffi.Size, ffi.Pointer<ffi.Uint32>, ffi.Pointer<ffi.Uint32>, ffi.Pointer<Analysis>, ffi.Pointer<ffi.NativeFunction<_Progress>>, ffi.Pointer<ffi.Void>);
 
 class Engine {
+  static bool hasRaw() {
+    final lib = open();
+    return lib.providesSymbol('hdrer_raw_version_v1') &&
+        lib.lookupFunction<ffi.Int32 Function(),int Function()>('hdrer_raw_version_v1')() > 0;
+  }
+
   static Future<Map<String, Object>> analyze(List<String> paths) => Isolate.run(() => using((a) {
     final p = a<ffi.Pointer<Utf8>>(paths.length);
     final ids = a<ffi.Uint32>(paths.length);
@@ -74,7 +80,7 @@ class Engine {
           }
           final int code;
           if (stack >= 0) {
-            code = lib.lookupFunction<_Stack, int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf8>>, int, int)>('hdrer_project_create_stack')(r,p,paths.length,stack);
+            code = lib.lookupFunction<_Stack, int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf8>>, int, int)>('hdrer_project_create_stack')(r,p,paths.length,method==2 ? stack+10 : stack);
           } else if (projection >= 0 && profile != null) {
             final cameras=arena<Camera>(groups.length);
             final distortion=arena<Distortion>(groups.length);
@@ -90,6 +96,9 @@ class Engine {
             code = lib.lookupFunction<_Rot, int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf8>>, int, ffi.Pointer<ffi.Uint32>, int,int,int,double)>('hdrer_project_create_rotational')(r,p,paths.length,sizes,groups.length,method,projection,focal);
           } else {
             code = lib.lookupFunction<_Create, int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf8>>, int, ffi.Pointer<ffi.Uint32>, int,int)>('hdrer_project_create_grouped')(r,p,paths.length,sizes,groups.length,method);
+          }
+          if (code != 0 && method==2) {
+            throw StateError('RAW import failed. Check camera model, compression and sensor type. Use one RAW format with matching camera, ISO and aperture. Check shutter times for the selected workflow.');
           }
           if (code != 0) throw StateError('Project rejected (native status $code). Check photo metadata and grouping.');
         });

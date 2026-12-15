@@ -8,6 +8,18 @@
 #include "multiband.h"
 #include <opencv2/stitching/detail/seam_finders.hpp>
 #include <sstream>
+#include <limits>
+#ifdef HDRER_WITH_LIBRAW
+#include <libraw/libraw.h>
+#include <zlib.h>
+#endif
+extern "C" int hdrer_raw_version_v1(){
+#ifdef HDRER_WITH_LIBRAW
+    return LibRaw::versionNumber();
+#else
+    return 0;
+#endif
+}
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -92,7 +104,7 @@ struct Config{size_t count;int method;std::vector<float> times;std::vector<size_
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
-    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2"||version=="HDRER3"||(version=="HDRER4"||version=="HDRER5"))&&c.count>=2&&c.count<=((version=="HDRER2"||(version=="HDRER4"||version=="HDRER5"))?64:16)&&(c.method==0||c.method==1));
+    require(bool(in>>version>>c.count>>c.method)&&(version=="HDRER1"||version=="HDRER2"||version=="HDRER3"||(version=="HDRER4"||version=="HDRER5"))&&c.count>=2&&c.count<=((version=="HDRER2"||(version=="HDRER4"||version=="HDRER5"))?64:16)&&(c.method==0||c.method==1||(c.method==2&&hdrer_raw_version_v1())));
     for(size_t i=0;i<c.count;++i){float t;require(bool(in>>t)&&std::isfinite(t)&&t>0);c.times.push_back(t);}
     if(version=="HDRER2"||(version=="HDRER4"||version=="HDRER5")){
         size_t n=0,total=0;require(bool(in>>n)&&n>=2&&n<=16);
@@ -105,7 +117,7 @@ Config config(const fs::path& root){
         require(bool(in>>k.width>>k.height>>k.fx>>k.fy>>k.cx>>k.cy>>d.k1>>d.k2>>d.p1>>d.p2>>d.k3));
         c.intrinsics.push_back(k);c.distortion.push_back(d);
     }
-    if(version=="HDRER3"){require(c.method==1&&bool(in>>c.stack_mode)&&c.stack_mode>=0&&c.stack_mode<=2);}
+    if(version=="HDRER3"){require(c.method!=0&&bool(in>>c.stack_mode)&&c.stack_mode>=0&&c.stack_mode<=2);}
     return c;
 }
 Config angle(const Config& c,size_t i){
@@ -146,7 +158,11 @@ double score(const cv::Mat& im){
     cv::Scalar m,d;cv::meanStdDev(sharp,m,d);
     return std::log1p(d[0]*d[0])*usable;
 }
+#include "raw_project.inc"
 void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer_project_progress cb,void* ctx){
+#ifdef HDRER_WITH_LIBRAW
+    if(c.method==2)return register_raw(root,out,c,cb,ctx);
+#endif
     std::vector<double> scores;std::vector<size_t> order(c.count);
     std::iota(order.begin(),order.end(),0);
     for(size_t i=0;i<c.count;++i){auto p=decode(input(root,c.offset+i));scores.push_back(score(pixels(p)));tick(cb,ctx,uint32_t(i+1),uint32_t(c.count*4));}
@@ -198,6 +214,7 @@ struct Aligned{
     }
 };
 void calibrate(const fs::path& directory,const fs::path& out,const Config& c,Size s){
+    if(c.method==2)return save(out/"linear.txt","RAW scene linear");
     float curve[768];
     if(c.method==1)check(hdrer_response_srgb(nullptr,curve));
     else{
@@ -208,6 +225,7 @@ void calibrate(const fs::path& directory,const fs::path& out,const Config& c,Siz
     Map response(out/"response.f32",sizeof(curve));std::memcpy(response.data,curve,sizeof(curve));response.sync();
 }
 void merge(const fs::path& directory,const fs::path& response_path,const fs::path& out,const Config& c,Size s,hdrer_project_progress cb,void* ctx){
+    if(c.method==2)return merge_raw(directory,out,c,s,cb,ctx);
     Aligned a(directory,c,s);Map response(response_path);
     require(response.length==768*sizeof(float));size_t area=size_t(s.w)*s.h;
     Map hdr(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
@@ -221,7 +239,27 @@ void merge(const fs::path& directory,const fs::path& response_path,const fs::pat
 // Stack jobs use explicit inverse sRGB (display-referred, not HDR).
 // Convert only one strip per aligned frame; bounded by a 32 MiB float budget.
 void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,Size s,hdrer_project_progress cb,void* ctx){
-    Aligned a(directory,c,s);size_t area=size_t(s.w)*s.h;
+    size_t area=size_t(s.w)*s.h;
+    if(c.method==2){
+        std::vector<std::unique_ptr<Map>> colors,masks;
+        std::vector<hdrer_stack_frame> frames;
+        for(size_t i=0;i<c.count;i++){
+            auto dir=directory/std::to_string(i);
+            colors.emplace_back(new Map(dir/"linear.f32"));
+            masks.emplace_back(new Map(dir/"coverage.u8"));
+            require(colors.back()->length==area*12&&masks.back()->length==area);
+            frames.push_back({colors.back()->ptr<float>(),masks.back()->ptr<uint8_t>(),size_t(s.w)*3,s.w});
+        }
+        Map linear(out/"hdr.f32",area*12),mask(out/"mask.u8",area);
+        for(uint32_t y=0;y<s.h;y+=32){
+            auto rows=std::min(32u,s.h-y);size_t offset=size_t(y)*s.w;
+            check(hdrer_stack_rows(frames.data(),frames.size(),s.w,s.h,y,rows,s.ref,
+                static_cast<hdrer_stack_mode>(c.stack_mode),.025f,linear.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
+            tick(cb,ctx,y+rows,s.h);
+        }
+        linear.sync();mask.sync();return;
+    }
+    Aligned a(directory,c,s);
     Map linear(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
     float lut[256];for(int i=0;i<256;++i){float v=i/255.f;lut[i]=v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);}
     size_t row_bytes=size_t(s.w)*3*sizeof(float)*c.count;
@@ -459,7 +497,14 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     save(out/"size.txt",std::to_string(w)+" "+std::to_string(h)+" "+std::to_string(geometry.anchor));
     // Retain only the composed master buffers and geometry report.
     views.clear();rotational_views.clear();stores.clear();
-    for(size_t i=0;i<n;++i)fs::remove_all(angle_dir(out,i));
+    for(size_t i=0;i<n;++i){
+        if(c.method==2){
+            auto dir=angle_dir(out,i);
+            fs::rename(dir/"raw-stats.txt",out/("raw-stats-"+std::to_string(i)+".txt"));
+            fs::rename(dir/"clipped.u8",out/("clipped-"+std::to_string(i)+".u8"));
+        }
+        fs::remove_all(angle_dir(out,i));
+    }
 }
 size_t write_bytes(void* f,const uint8_t* p,size_t n){return std::fwrite(p,1,n,static_cast<FILE*>(f));}
 void master(const fs::path& root,const fs::path& out,Size s,hdrer_project_progress cb,void* ctx){
@@ -499,7 +544,7 @@ void preview(const fs::path& root,const fs::path& out,Size s,hdrer_project_progr
 }
 }
 static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio,const hdrer_rotation_camera* intrinsics=nullptr,const hdrer_lens_distortion* distortion=nullptr){
-    if(!root||!paths||!groups||!group_count||group_count>16||count<2||count>64||(method!=0&&method!=1))return HDRER_INVALID_ARGUMENT;
+    if(!root||!paths||!groups||!group_count||group_count>16||count<2||count>64||(method!=0&&method!=1&&method!=2))return HDRER_INVALID_ARGUMENT;
     if(projection!=-1&&(group_count<2||(projection!=0&&projection!=1)||!std::isfinite(focal_ratio)||(focal_ratio!=0&&(focal_ratio<.15||focal_ratio>10))))return HDRER_INVALID_ARGUMENT;
     size_t sum=0;
     for(size_t i=0;i<group_count;++i){if(groups[i]<2||groups[i]>16)return HDRER_INVALID_ARGUMENT;sum+=groups[i];}
@@ -512,7 +557,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
                 require(paths[i]&&fs::is_regular_file(paths[i]));
                 require(fs::file_size(paths[i])<=256u*1024u*1024u);
                 require(fs::copy_file(paths[i],input(r,i)));
-                Map data(input(r,i));check(hdrer_photo_metadata(data.ptr<uint8_t>(),data.length,&info[i]));
+                project_info(r,i,method,info[i]);
                 // No silent orientation mismatch: first prototype requires normal orientation.
                 require(info[i].orientation==0||info[i].orientation==1);
             }
@@ -561,6 +606,8 @@ extern "C" hdrer_status hdrer_project_create(const char* root,const char* const*
     return hdrer_project_create_grouped(root,paths,count,&group,1,method);
 }
 extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode){
+    int method=1;
+    if(mode>=10&&mode<=12){method=2;mode-=10;}
     if(!root||!paths||count<2||count>16||mode<0||mode>2)return HDRER_INVALID_ARGUMENT;
     try{
         fs::path r(root);if(!fs::create_directory(r))return HDRER_INVALID_ARGUMENT;
@@ -569,13 +616,13 @@ extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* 
             for(size_t i=0;i<count;++i){
                 require(paths[i]&&fs::is_regular_file(paths[i])&&fs::file_size(paths[i])<=256u*1024u*1024u);
                 require(fs::copy_file(paths[i],input(r,i)));
-                Map data(input(r,i));check(hdrer_photo_metadata(data.ptr<uint8_t>(),data.length,&info[i]));
+                project_info(r,i,method,info[i]);
                 require(info[i].orientation==0||info[i].orientation==1);
                 require(info[i].width==info[0].width&&info[i].height==info[0].height);
             }
             check(hdrer_photo_exposure_schedule(info.data(),count,times.data()));
             for(auto t:times)require(t==times[0]);
-            std::ofstream out(r/"project.txt");out<<"HDRER3 "<<count<<" 1 "<<std::setprecision(9);
+            std::ofstream out(r/"project.txt");out<<"HDRER3 "<<count<<" "<<method<<" "<<std::setprecision(9);
             for(auto t:times)out<<t<<" ";
             out<<mode;out.close();require(bool(out));return HDRER_OK;
         }catch(...){fs::remove_all(r);throw;}
@@ -584,7 +631,11 @@ extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* 
 }
 extern "C" hdrer_status hdrer_project_completed(const char* root,uint32_t* value){
     if(!root||!value)return HDRER_INVALID_ARGUMENT;
-    try{fs::path r(root);config(r);Lock lock(r);*value=completed(r);return HDRER_OK;}
+    try{
+        fs::path r(root);auto c=config(r);Lock lock(r);
+        verify_raw_inputs(r,c);
+        *value=completed(r);return HDRER_OK;
+    }
     catch(...){return HDRER_INVALID_ARGUMENT;}
 }
 extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_project_progress cb,void* ctx){
@@ -596,6 +647,7 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
         require(!fs::exists(dest));fs::remove_all(tmp);fs::create_directory(tmp);
         try{
             tick(cb,ctx,0,1);
+            verify_raw_inputs(r,c);
             bool grouped=c.groups.size()>1;
             auto registration=r/"register";
             if(stage==0){
