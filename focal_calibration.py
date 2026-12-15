@@ -29,6 +29,7 @@ def fit(object_mm,samples,distance_mode="absolute"):
     if not isinstance(samples,list) or not 3<=len(samples)<=20:
         raise ValueError("Measure 3–20 photos at distinct distances")
     rows=[]
+    motion_warnings=[]
     for row in samples:
         if not isinstance(row,dict):raise ValueError("Invalid calibration sample")
         value=row.get("distance_mm")
@@ -40,7 +41,32 @@ def fit(object_mm,samples,distance_mode="absolute"):
         span=positive(row.get("span_px"),"measured pixel span",100000)
         diagonal=math.hypot(w,h)
         if span<50 or span>diagonal*.85:raise ValueError("Target span must be at least 50 pixels and below 85% of image diagonal")
-        rows.append({"distance_mm":z,"width":w,"height":h,"span_px":span})
+        sample={"distance_mm":z,"width":w,"height":h,"span_px":span}
+        capture_source=row.get("capture_source","manual")
+        if capture_source not in ("manual","imported","browser-camera"):
+            raise ValueError("Invalid calibration capture source")
+        if "capture_source" in row:sample["capture_source"]=capture_source
+        motion=row.get("motion")
+        if motion is not None:
+            if capture_source!="browser-camera" or not isinstance(motion,dict):
+                raise ValueError("Motion readings must accompany a live camera capture")
+            measured={}
+            for key,limit,threshold in (("orientation_drift_deg",180.001,3.),
+                                        ("rotation_rate_deg_s",10000.,8.),
+                                        ("linear_accel_m_s2",1000.,.5)):
+                value=motion.get(key)
+                if value is None:measured[key]=None;continue
+                if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 0<=value<=limit:
+                    raise ValueError("Invalid motion reading")
+                measured[key]=float(value)
+                if value>threshold:
+                    label={"orientation_drift_deg":"orientation drift","rotation_rate_deg_s":"rotation rate","linear_accel_m_s2":"linear acceleration"}[key]
+                    motion_warnings.append(f"Measurement {len(rows)+1}: high {label} ({value:.1f}); consider retaking it.")
+            sample["motion"]=measured
+        rows.append(sample)
+    known_sources={r.get("capture_source") for r in rows}
+    if "browser-camera" in known_sources and "imported" in known_sources:
+        raise ValueError("Do not mix browser camera frames with imported photos; lens/crop may differ")
     rows.sort(key=lambda s:s["distance_mm"])
     zs=[s["distance_mm"] for s in rows]
     if len(set(zs))<3:
@@ -69,7 +95,8 @@ def fit(object_mm,samples,distance_mode="absolute"):
         raise ValueError("Measurements disagree; remeasure the target endpoints and distances")
     return {"source":"measured-target","ratio":ratio,"equivalent_mm":ratio*DIAGONAL_35,
             "offset_mm":offset,"rms_mm":rms,"max_relative_error":relative,
-            "object_mm":size,"samples":rows,"distance_mode":distance_mode,"nearest_distance_mm":nearest}
+            "object_mm":size,"samples":rows,"distance_mode":distance_mode,"nearest_distance_mm":nearest,
+            "motion_warnings":motion_warnings}
 
 
 def validate(data):
