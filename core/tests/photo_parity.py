@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import sys
 import zlib
+import tempfile
 import cv2 as cv
 import numpy as np
 
@@ -24,7 +25,7 @@ class Registration(C.Structure):
               ("median_error_proxy_px",C.c_float),("feature_coverage",C.c_float)]
 
 
-def exif(endian="<"):
+def exif(endian="<",shutter_denominator=125):
     # Minimal self-contained TIFF IFD0 and Exif IFD, both byte orders.
     pack=lambda fmt,*v:struct.pack(endian+fmt,*v)
     def entry(tag,typ,count,value):
@@ -37,7 +38,7 @@ def exif(endian="<"):
             entry(0x0112,3,1,pack("H",1))+entry(0x8769,4,1,pack("I",child))+pack("I",0)+
             pack("H",3)+entry(0x829a,5,1,pack("I",data))+
             entry(0x829d,5,1,pack("I",data+8))+entry(0x8827,3,1,pack("H",100))+
-            pack("I",0)+pack("IIII",1,125,4,1))
+            pack("I",0)+pack("IIII",1,shutter_denominator,4,1))
 
 
 def run(path):
@@ -112,7 +113,54 @@ def run(path):
     curve=np.zeros((256,3),np.float32)
     assert lib.hdrer_calibrate_response(frames,len(frames),64,64,ptr(curve,F32))==0
     assert np.isfinite(curve).all() and np.all(curve>0) and np.all(np.diff(curve,axis=0)>=0)
+    project_test(lib)
     print("Native photo module: EXIF endian parity, metadata gate, decode, translation, strip mask and calibrated LUT passed")
+
+
+def project_test(lib):
+    callback=C.CFUNCTYPE(C.c_int,C.c_void_p,C.c_uint32,C.c_uint32)
+    lib.hdrer_project_create.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.c_int]
+    lib.hdrer_project_completed.argtypes=[C.c_char_p,C.POINTER(C.c_uint32)]
+    lib.hdrer_project_run.argtypes=[C.c_char_p,C.c_uint32,callback,C.c_void_p]
+    lib.hdrer_project_reset.argtypes=[C.c_char_p,C.c_uint32]
+    @callback
+    def progress(_,done,total):return 0
+    @callback
+    def cancel(_,done,total):return 1
+    rng=np.random.default_rng(33)
+    base=rng.integers(30,115,(320,480,3),np.uint8)
+    with tempfile.TemporaryDirectory() as folder:
+        parent=Path(folder);paths=[]
+        for i,(image,den) in enumerate(((base,125),(base*2,62))):
+            ok,png=cv.imencode(".png",image);assert ok
+            tiff=exif("<",den);chunk=b"eXIf"+tiff
+            data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
+            p=parent/f"{i}.png";p.write_bytes(data);paths.append(str(p).encode())
+        root=parent/"project";r=str(root).encode()
+        array=(C.c_char_p*2)(*paths);count=C.c_uint32()
+        assert lib.hdrer_project_create(r,array,2,1)==0
+        assert lib.hdrer_project_create(r,array,2,1)!=0
+        assert lib.hdrer_project_run(r,2,progress,None)!=0
+        assert lib.hdrer_project_run(r,0,cancel,None)!=0
+        assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==0
+        for stage in range(5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
+            assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==stage+1
+        import rgbe
+        hdr=rgbe.read(root/"master/panorama.hdr")
+        assert hdr.shape==base.shape and np.isfinite(hdr).all()
+        preview=cv.imread(str(root/"preview/preview.png"),cv.IMREAD_UNCHANGED)
+        assert preview.shape==base.shape and preview.dtype==np.uint16
+        original=(root/"master/panorama.hdr").read_bytes()
+        assert lib.hdrer_project_reset(r,4)==0
+        assert not (root/"preview").exists()
+        assert lib.hdrer_project_run(r,4,progress,None)==0
+        assert (root/"master/panorama.hdr").read_bytes()==original
+        assert lib.hdrer_project_reset(r,2)==0
+        assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
+        assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+        assert not (root/"master").exists()
+    print("Native project: frozen inputs, stage order, cancellation, export and rerun verified")
 
 
 if __name__=="__main__":run(sys.argv[1])
