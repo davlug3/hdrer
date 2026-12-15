@@ -170,6 +170,36 @@ class StudioTests(unittest.TestCase):
                     self.assertIn("stitched.png",st["artifacts"])
                     self.assertNotIn("panorama.hdr",st["artifacts"])
                     self.assertGreater(len(req(f"api/{pid}/download/stitched.png")),100)
+                    # Cleanup must preserve input data and current output until
+                    # the user explicitly selects a full processing reset.
+                    path=root/"projects"/pid
+                    originals={x.name:x.read_bytes() for x in (path/"input").iterdir()}
+                    old=path/"renders"/"abcdef0123456789"
+                    old.mkdir();(old/"old.hdr").write_bytes(b"old")
+                    cache=path/"checkpoints";cache.mkdir(exist_ok=True)
+                    (cache/"cache.bin").write_bytes(b"cache")
+                    with self.assertRaises(urllib.error.HTTPError):
+                        req(f"api/{pid}/cleanup",{"mode":"restart"})
+                    cleaned=json.loads(req(f"api/{pid}/cleanup",{"mode":"cache","confirmed":True}))
+                    self.assertEqual(cleaned["status"],"result")
+                    self.assertFalse(old.exists())
+                    self.assertFalse(cache.exists())
+                    self.assertIn("stitched.png",cleaned["artifacts"])
+                    self.assertGreater(len(req(f"api/{pid}/download/stitched.png")),100)
+                    reset=json.loads(req(f"api/{pid}/cleanup",{"mode":"restart","confirmed":True}))
+                    self.assertEqual(reset["status"],"import")
+                    self.assertEqual(reset["count"],3)
+                    self.assertIsNone(reset["analysis"])
+                    self.assertEqual(reset["artifacts"],[])
+                    self.assertIsNone(reset["attempt"])
+                    self.assertFalse((path/"renders").exists())
+                    self.assertEqual({x.name:x.read_bytes() for x in (path/"input").iterdir()},originals)
+                    req(f"api/{pid}/analyze",settings)
+                    for _ in range(100):
+                        reset=json.loads(req(f"api/{pid}"))
+                        if reset["status"]!="analyzing":break
+                        time.sleep(.1)
+                    self.assertEqual(reset["status"],"review",reset["log"])
                 finally:
                     p.terminate();p.wait(timeout=10)
 
