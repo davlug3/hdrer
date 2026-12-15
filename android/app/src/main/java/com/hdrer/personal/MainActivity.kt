@@ -43,6 +43,9 @@ class MainActivity : ComponentActivity() {
     private var srgb by mutableStateOf(false)
     private val cancelled = AtomicBoolean(false)
     private var exportFile: File? = null
+    private data class SavedProject(val root: File, val stages: Int, val bytes: Long)
+    private var savedProjects by mutableStateOf<List<SavedProject>>(emptyList())
+    private var freeBytes by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,8 +55,44 @@ class MainActivity : ComponentActivity() {
             val n = Native.completed(root.absolutePath)
             if (n >= 0) { project = root; completed = n; status = "Saved project restored." }
         }
+        refreshProjects()
         setContent { MaterialTheme { Surface(modifier = Modifier.fillMaxSize()) { Studio() } } }
     }
+
+    private fun scanProjects(): List<SavedProject> = filesDir.listFiles().orEmpty()
+        .filter { it.isDirectory && it.name.matches(Regex("project-[0-9a-fA-F-]{36}")) }
+        .mapNotNull { root ->
+            val stages = Native.completed(root.absolutePath)
+            if (stages < 0) null else SavedProject(root, stages, root.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+        }.sortedByDescending { it.root.lastModified() }
+
+    private fun refreshProjects() {
+        thread(name = "hdrer-project-list") {
+            val list = scanProjects()
+            val free = filesDir.usableSpace
+            runOnUiThread { if (!busy) { savedProjects = list; freeBytes = free } }
+        }
+    }
+
+    private fun openProject(item: SavedProject) {
+        if (busy) return
+        val n = Native.completed(item.root.absolutePath)
+        if (n < 0) { status = "Project unavailable."; refreshProjects(); return }
+        project = item.root; completed = n
+        getPreferences(MODE_PRIVATE).edit().putString("current", item.root.name).apply()
+        status = "Saved project opened."
+    }
+
+    private fun clearGenerated() {
+        val root = project ?: return
+        job("Clearing generated files…") {
+            check(Native.reset(root.absolutePath, 0) == 0) { "Could not clear generated files." }
+            runOnUiThread { completed = 0; status = "Generated files cleared. Imported originals retained." }
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String =
+        android.text.format.Formatter.formatFileSize(this, bytes)
 
     private fun job(message: String, task: () -> Unit) {
         if (busy) return
@@ -61,7 +100,7 @@ class MainActivity : ComponentActivity() {
         thread(name = "hdrer-worker") {
             try { task() }
             catch (e: Exception) { runOnUiThread { status = e.message ?: "Processing failed." } }
-            finally { Native.callback = null; runOnUiThread { busy = false } }
+            finally { Native.callback = null; runOnUiThread { busy = false; refreshProjects() } }
         }
     }
 
@@ -141,6 +180,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         var confirmReset by remember { mutableStateOf<Int?>(null) }
+        var confirmClear by remember { mutableStateOf(false) }
+        var showProjects by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("HDRer", style = MaterialTheme.typography.headlineLarge)
@@ -154,6 +195,28 @@ class MainActivity : ComponentActivity() {
                 Button(onClick = { picker.launch(arrayOf("image/jpeg", "image/png")) }, enabled = !busy) { Text("Import bracket photos") }
                 Text("New imports create a separate project. Previously saved files are not overwritten.")
             } }
+            Card {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Projects and storage", style = MaterialTheme.typography.titleMedium)
+                    Text("${savedProjects.size} saved projects · ${formatBytes(freeBytes)} free")
+                    savedProjects.firstOrNull { it.root == project }?.let { Text("Current project: ${formatBytes(it.bytes)}") }
+                    OutlinedButton(onClick = { showProjects = !showProjects; refreshProjects() }, enabled = !busy) {
+                        Text(if (showProjects) "Hide projects" else "Browse saved projects")
+                    }
+                    if (showProjects) for (item in savedProjects) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.root.lastModified())))
+                                Text("${item.stages}/5 stages · ${formatBytes(item.bytes)}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { openProject(item) }, enabled = !busy && item.root != project) {
+                                Text(if (item.root == project) "Current" else "Open")
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = { confirmClear = true }, enabled = !busy && project != null) { Text("Clear generated files") }
+                }
+            }
             Text(status)
             if (busy) {
                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
@@ -186,6 +249,12 @@ class MainActivity : ComponentActivity() {
             }
             Text("Keep the app open during processing. Completed stages survive an interruption. Panorama stitching and RAW imports are not available in this prototype.",
                 style = MaterialTheme.typography.bodySmall)
+        }
+        if (confirmClear) {
+            AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear generated files?") },
+                text = { Text("All processing stages, cached images and local HDR/PNG results for the current project will be removed. Export important results first. Imported originals remain.") },
+                confirmButton = { TextButton(onClick = { confirmClear = false; clearGenerated() }) { Text("Clear") } },
+                dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
         }
         confirmReset?.let { stage ->
             AlertDialog(onDismissRequest = { confirmReset = null }, title = { Text("Rerun ${labels[stage]}?") },
