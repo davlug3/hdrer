@@ -40,6 +40,14 @@
   <div><span class="resource-label">Device storage used</span><strong id="diskused">—</strong><meter id="diskmeter" min="0" max="100" value="0" aria-label="Used storage on project volume" hidden></meter><p id="diskdetail" class="resource-detail"></p></div>
  </div>
 </details>
+<div id="storageactions" class="storage-actions" hidden><button id="manage-storage" class="secondary" type="button">Manage project storage</button><span id="cleanupstatus" role="status" class="hint"></span></div>
+<dialog id="storage-dialog" aria-labelledby="storage-dialog-title">
+ <h2 id="storage-dialog-title">Manage project storage</h2>
+ <p>Imported photos and saved camera calibration are kept. Download any results you want to keep first.</p>
+ <div class="cleanup-option"><h3>Clear cache and old renders</h3><p>Delete completed angle caches, temporary files and older render attempts. Keep the current result and analysis.</p><button id="cleanup-cache" class="secondary" type="button">Clear cache and old renders</button></div>
+ <div class="cleanup-option"><h3>Start over</h3><p>Delete all renders, exports, checkpoints, analysis and reviewed groups in this project. Return to Import with your existing photos.</p><button id="cleanup-restart" class="secondary" type="button">Start over</button></div>
+ <button id="cleanup-close" class="secondary" type="button">Close</button>
+</dialog>
 <section id="import" class="panel">
 <div class="page-heading"><h2>Import photos</h2><p>Add overlapping views, exposure brackets or repeated shots in any order.</p></div><div class="import-layout"><div class="import-media">
 <label class="drop" for="files"><svg class="uploadicon" width="44" height="44" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="2"/><circle cx="11" cy="12" r="2.5"/><path d="m3 23 8-7 5 5 5-6 8 8"/></svg><strong>Select photos</strong><span>Choose files from your device</span></label>
