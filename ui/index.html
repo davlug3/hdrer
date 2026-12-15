@@ -69,6 +69,14 @@
 <div id="focalcalibration" hidden>
 <p>Place a ruler or flat target perpendicular to the camera, near the image center. Photograph the same measured segment at three or more different depths. Use fixed zoom and focus. Measure distance from the lens consistently.</p>
 <label for="targetsize">Known segment length (mm)</label><input id="targetsize" type="number" min="0.01" step="any">
+<details id="calmotionpanel"><summary>Phone motion assistance</summary>
+<p class="hint">Use the phone's orientation and motion readings to keep the camera steady and perpendicular to the target. Sensors cannot accurately measure Z travel. Align the first view manually.</p>
+<div class="actions"><button id="motionenable" type="button">Enable motion sensors</button><button id="motionreference" type="button" disabled>Set aligned reference</button></div>
+<div class="motion-readings"><div><span>Orientation drift</span><strong id="motiontilt">—</strong></div><div><span>Rotation rate</span><strong id="motionrate">—</strong></div><div><span>Linear acceleration</span><strong id="motionaccel">—</strong></div></div>
+<p id="motionstatus" class="hint" role="status">Sensors are off. Imported photos have no synchronized motion data.</p>
+<div class="actions"><button id="calcamera" type="button">Open rear camera</button><button id="calcapture" type="button" disabled>Capture measurement photo</button></div>
+<video id="calvideo" playsinline muted autoplay hidden aria-label="Calibration camera live view"></video>
+<p class="hint">Browser camera frames may use a different crop, lens or zoom than your camera app. Use the matching capture configuration for calibration and panorama photos. For external photos, use motion readings as live guidance only.</p></details>
 <label for="calphoto">Calibration photo (JPEG or PNG)</label><input id="calphoto" type="file" accept="image/jpeg,image/png">
 <canvas id="calcanvas" hidden aria-label="Tap the two endpoints of the measured target segment"></canvas>
 <p id="calstatus" class="hint">Choose a photo, then tap its two endpoints. Or enter pixel measurements below.</p>
