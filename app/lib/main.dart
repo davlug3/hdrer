@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
+import 'lens_profile.dart';
 
 void main() => runApp(const StudioApp());
 class StudioApp extends StatelessWidget {
@@ -22,6 +23,9 @@ class Studio extends StatefulWidget {
 class _StudioState extends State<Studio> {
   final groups=<List<String>>[];
   final focal=TextEditingController();
+  final lens=TextEditingController();
+  bool calibrated=false, processing=false;
+  int previewRevision=0;
   int projection=-1, stack=-1, method=1, completed=0, tab=0;
   String? root;
   List<String> projects=[];
@@ -36,7 +40,7 @@ class _StudioState extends State<Studio> {
   @override
   void initState(){super.initState(); refresh();}
   @override
-  void dispose(){focal.dispose();super.dispose();}
+  void dispose(){focal.dispose();lens.dispose();super.dispose();}
   Future<void> refresh() async {
     final d=await directory();
     final entries=await d.list(followLinks:false).where((e)=>e is Directory && File('${e.path}/project.txt').existsSync()).toList();
@@ -55,11 +59,51 @@ class _StudioState extends State<Studio> {
     if(paths.length<2||paths.length>16||groups.length>=16||groups.fold<int>(0,(n,g)=>n+g.length)+paths.length>64)throw StateError('Use 2–16 photos per angle, at most 64 total.');
     setState(()=>groups.add(paths));
   });
+  Future<void> analyze()=>task(() async {
+    if(groups.isNotEmpty) throw StateError('Clear draft groups before analyzing unordered photos.');
+    final picked=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['jpg','jpeg','png']);
+    if(picked==null)return;
+    final paths=picked.files.map((f)=>f.path).whereType<String>().toList();
+    if(paths.length!=picked.files.length||paths.length<2||paths.length>24) throw StateError('Select 2–24 readable photos.');
+    final report=await Engine.analyze(paths);
+    if(!mounted)return;
+    setState((){
+      groups.addAll(report['groups'] as List<List<String>>);
+      status='Review suggested groups. Duplicates omitted: ${report['duplicates']}; ambiguous pairs: ${report['ambiguous']}. No original files deleted.';
+    });
+  });
+  Future<void> exportFile(String name)=>task(() async {
+    final path=root!;
+    final source=File('$path/$name');
+    if(!await source.exists())throw StateError('Generate this output first.');
+    final folder=await FilePicker.platform.getDirectoryPath(dialogTitle:'Choose export folder');
+    if(folder==null)return;
+    final target=File('$folder/${name.split('/').last}');
+    if(await target.exists())throw StateError('Destination exists. Choose another folder.');
+    // Exclusive creation avoids silently replacing a file.
+    await target.create(exclusive:true);
+    try { await source.openRead().pipe(target.openWrite()); }
+    catch(_) { await target.delete(); rethrow; }
+    if(mounted)setState(()=>status='Exported to ${target.path}');
+  });
+  Future<void> cleanup(String path) async {
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Delete this project?'),content:const Text('Deletes all project copies and generated outputs. Original imported photos are not modified. Export results first.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Delete project'))]));
+    if(yes!=true)return;
+    await task(()async{
+      final base=await directory();
+      final candidate=Directory(path);
+      if(!projects.contains(path)||candidate.parent.path!=base.path||await FileSystemEntity.type(path,followLinks:false)!=FileSystemEntityType.directory)throw StateError('Not an app-owned project.');
+      await candidate.delete(recursive:true);
+      if(mounted)setState((){if(root==path){root=null;completed=0;}status='Project deleted.';});
+      await refresh();
+    });
+  }
   Future<void> create()=>task(() async {
-    final f=focal.text.trim().isEmpty?0.0:double.tryParse(focal.text);
-    if(groups.isEmpty || (stack>=0&&groups.length!=1) || (stack<0&&projection>=0&&(groups.length<2||f==null||!f.isFinite||(f!=0&&(f<.15||f>10)))))throw StateError('Check groups and focal ratio.');
+    final profile=stack<0&&projection>=0&&calibrated?parseLensProfile(lens.text):null;
+    final f=profile!=null?0.0:focal.text.trim().isEmpty?0.0:double.tryParse(focal.text);
+    if(groups.isEmpty || groups.length>16 || groups.any((g)=>g.length<2||g.length>16) || groups.fold<int>(0,(n,g)=>n+g.length)>64 || (stack>=0&&groups.length!=1) || (stack<0&&projection>=0&&(groups.length<2||f==null||!f.isFinite||(f!=0&&(f<.15||f>10)))))throw StateError('Check groups and focal ratio.');
     final path='${(await directory()).path}/project-${DateTime.now().microsecondsSinceEpoch}';
-    await Engine.create(path,groups.map((g)=>List<String>.of(g)).toList(),method,stack>=0?-1:projection,f??0,stack);
+    await Engine.create(path,groups.map((g)=>List<String>.of(g)).toList(),method,stack>=0?-1:projection,f??0,stack,profile:profile);
     if(mounted)setState((){root=path;completed=0;groups.clear();tab=1;status='Project saved.';});
     await refresh();
   });
@@ -71,10 +115,12 @@ class _StudioState extends State<Studio> {
     final path=root!;
     final flag=File('$path/.flutter-cancel');
     if(await flag.exists())await flag.delete();
+    if(mounted)setState(()=>processing=true);
     try{
       await Engine.run(path,completed,(p){if(mounted)setState(()=>progress=p.clamp(0,1).toDouble());});
       if(mounted)setState(()=>status='Stage complete.');
     }finally{
+      if(mounted)setState((){processing=false;previewRevision++;});
       if(await flag.exists())await flag.delete();
       final n=await Engine.completed(path);
       if(mounted)setState(()=>completed=n);
@@ -94,10 +140,15 @@ class _StudioState extends State<Studio> {
         DropdownButtonFormField<int>(value:stack,decoration:const InputDecoration(labelText:'Workflow'),items:const [DropdownMenuItem(value:-1,child:Text('HDR panorama / brackets')),DropdownMenuItem(value:0,child:Text('SDR average')),DropdownMenuItem(value:1,child:Text('SDR consensus')),DropdownMenuItem(value:2,child:Text('SDR clean plate'))],onChanged:busy?null:(v)=>setState(()=>stack=v!)),
         if(stack<0)...[
           DropdownButtonFormField<int>(value:projection,decoration:const InputDecoration(labelText:'Projection'),items:const [DropdownMenuItem(value:-1,child:Text('Planar')),DropdownMenuItem(value:0,child:Text('Spherical')),DropdownMenuItem(value:1,child:Text('Cylindrical'))],onChanged:busy?null:(v)=>setState(()=>projection=v!)),
-          if(projection>=0)TextField(controller:focal,enabled:!busy,decoration:const InputDecoration(labelText:'Focal ratio (blank = auto)')),
+          if(projection>=0)...[
+            SwitchListTile(title:const Text('Use calibrated lens profile'),value:calibrated,onChanged:busy?null:(v)=>setState(()=>calibrated=v)),
+            if(calibrated)TextField(controller:lens,enabled:!busy,maxLines:3,decoration:const InputDecoration(labelText:'Lens profile',helperText:'width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3',helperMaxLines:2))
+            else TextField(controller:focal,enabled:!busy,decoration:const InputDecoration(labelText:'Focal ratio (blank = auto)')),
+          ],
           SwitchListTile(title:const Text('Standard inverse sRGB'),value:method==1,onChanged:busy?null:(v)=>setState(()=>method=v?1:0)),
         ],
-        for(var i=0;i<groups.length;i++) ListTile(title:Text('Angle ${i+1}'),subtitle:Text('${groups[i].length} photos'),trailing:IconButton(onPressed:busy?null:()=>setState(()=>groups.removeAt(i)),icon:const Icon(Icons.close))),
+        for(var i=0;i<groups.length;i++) ListTile(title:Text('Angle ${i+1}'),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${groups[i].length} photos'),for(final path in groups[i]) Text(path.split('/').last,maxLines:1,overflow:TextOverflow.ellipsis)]),trailing:IconButton(onPressed:busy?null:()=>setState(()=>groups.removeAt(i)),icon:const Icon(Icons.close))),
+        OutlinedButton(onPressed:busy||groups.isNotEmpty?null:analyze,child:const Text('Analyze unordered photos')),
         OutlinedButton(onPressed:busy?null:add,child:const Text('Import angle')),
         FilledButton(onPressed:busy||groups.isEmpty?null:create,child:const Text('Create project')),
       ],
@@ -106,10 +157,14 @@ class _StudioState extends State<Studio> {
         if(root!=null)...[
           for(var i=0;i<stages.length;i++)ListTile(leading:Icon(i<completed?Icons.check_circle:Icons.circle_outlined),title:Text(stages[i]),trailing:i<completed?IconButton(onPressed:busy?null:()=>reset(i),icon:const Icon(Icons.restart_alt)):null),
           FilledButton(onPressed:busy||completed>=5?null:runStage,child:const Text('Run next stage')),
-          if(busy)OutlinedButton(onPressed:()=>File('$root/.flutter-cancel').writeAsString('cancel'),child:const Text('Cancel processing')),
-          if(preview!=null&&preview.existsSync())Image.file(preview),
+          if(processing)OutlinedButton(onPressed:()=>File('$root/.flutter-cancel').writeAsString('cancel'),child:const Text('Cancel processing')),
+          if(completed>=5&&preview!=null&&preview.existsSync())...[
+            InteractiveViewer(child:Image.file(preview,key:ValueKey('$root-$previewRevision'),cacheWidth:1600)),
+            OutlinedButton(onPressed:busy?null:()=>exportFile('preview/preview.png'),child:const Text('Export preview')),
+          ],
+          if(completed>=4)for(final name in ['master/panorama.hdr','master/stack.png'])if(File('$root/$name').existsSync())OutlinedButton(onPressed:busy?null:()=>exportFile(name),child:Text('Export ${name.split('/').last}')),
         ],
       ],
-      if(tab==2)for(final p in projects)ListTile(title:Text(p.split('/').last),onTap:busy?null:()=>open(p)),
+      if(tab==2)for(final p in projects)ListTile(title:Text(p.split('/').last),onTap:busy?null:()=>open(p),trailing:IconButton(tooltip:'Delete project',onPressed:busy?null:()=>cleanup(p),icon:const Icon(Icons.delete_outline))),
     ])))));}
 }

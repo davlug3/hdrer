@@ -18,6 +18,6 @@ Pod::Spec.new do |s|
     'GCC_SYMBOLS_PRIVATE_EXTERN' => 'NO'
   }
   s.user_target_xcconfig = {
-    'OTHER_LDFLAGS' => '$(inherited) -Wl,-u,_hdrer_project_create_grouped -Wl,-u,_hdrer_project_create_rotational -Wl,-u,_hdrer_project_create_calibrated -Wl,-u,_hdrer_project_create_stack -Wl,-u,_hdrer_project_completed -Wl,-u,_hdrer_project_run -Wl,-u,_hdrer_project_reset'
+    'OTHER_LDFLAGS' => '$(inherited) -Wl,-u,_hdrer_project_create_grouped -Wl,-u,_hdrer_project_create_rotational -Wl,-u,_hdrer_project_create_calibrated -Wl,-u,_hdrer_project_create_stack -Wl,-u,_hdrer_project_completed -Wl,-u,_hdrer_project_run -Wl,-u,_hdrer_project_reset -Wl,-u,_hdrer_analyze_paths'
   }
 end
