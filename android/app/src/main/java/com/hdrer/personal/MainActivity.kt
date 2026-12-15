@@ -1,6 +1,10 @@
 package com.hdrer.personal
 
 import android.net.Uri
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -169,6 +173,13 @@ class MainActivity : ComponentActivity() {
                 if (completed >= 4) OutlinedButton(enabled = !busy, onClick = {
                     exportFile = File(project, "master/panorama.hdr"); exporter.launch("panorama.hdr")
                 }) { Text("Export HDR master") }
+                if (completed >= 5) {
+                    val thumbnail = remember(project, completed, busy) {
+                        BitmapFactory.decodeFile(File(project, "preview/thumbnail.png").absolutePath)?.asImageBitmap()
+                    }
+                    thumbnail?.let { Image(it, contentDescription = "Tone-mapped HDR preview",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp), contentScale = ContentScale.Fit) }
+                }
                 if (completed >= 5) OutlinedButton(enabled = !busy, onClick = {
                     exportFile = File(project, "preview/preview.png"); exporter.launch("preview.png")
                 }) { Text("Export PNG preview") }
