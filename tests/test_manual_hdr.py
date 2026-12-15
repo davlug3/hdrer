@@ -8,6 +8,7 @@ import cv2 as cv
 import numpy as np
 
 import manual_hdr
+import manual_state
 import rgbe
 
 
@@ -50,6 +51,33 @@ class ManualHDRTests(unittest.TestCase):
             self.assertEqual(png.dtype,np.uint16)
             self.assertEqual(png.shape,base.shape)
             self.assertEqual(json.loads((out/"report.json").read_text())["status"],"completed")
+            # Rerun the merge with a different response without repeating
+            # registration or calibration. Downstream files must be invalid.
+            reg=out/"manual/register/0/image-0.npy"
+            response=out/"manual/calibrate/response.npy"
+            originals=(reg.read_bytes(),response.read_bytes())
+            manual_state.invalidate(out,"merge")
+            self.assertEqual(manual_state.completed(out),["register","calibrate"])
+            self.assertFalse((out/"panorama.hdr").exists())
+            self.assertFalse((out/"preview.png").exists())
+            self.assertFalse((out/"report.json").exists())
+            config=manual_hdr.read(out/"manual-config.json")
+            config["response_method"]="srgb"
+            manual_hdr.write(out/"manual-config.json",config)
+            for stage in manual_hdr.STAGES[2:]:
+                manual_hdr.run(project,out,stage)
+            self.assertEqual((reg.read_bytes(),response.read_bytes()),originals)
+            self.assertEqual(manual_state.completed(out),list(manual_hdr.STAGES))
+            self.assertEqual(manual_hdr.read(out/"report.json")["response_method"],"srgb")
+            self.assertFalse(np.allclose(rgbe.read(out/"panorama.hdr"),master))
+            # A preview-only rerun must not remove or rewrite the HDR master.
+            master_bytes=(out/"panorama.hdr").read_bytes()
+            manual_state.invalidate(out,"preview")
+            self.assertEqual(manual_state.completed(out),list(manual_hdr.STAGES[:-1]))
+            self.assertEqual((out/"panorama.hdr").read_bytes(),master_bytes)
+            manual_hdr.run(project,out,"preview")
+            self.assertEqual((out/"panorama.hdr").read_bytes(),master_bytes)
+
 
 
 if __name__=="__main__":unittest.main()
