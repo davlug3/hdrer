@@ -19,13 +19,24 @@ class GeometryError(ValueError):
 
 def solve(images, sizes, mode, level=False):
     try:
-        return _solve(images,sizes,mode,level)
-    except cv.error as exc:
-        if getattr(exc,"code",None)==-4:
-            raise
-        raise GeometryError(f"Rotational geometry: OpenCV camera solver failed: {exc}") from exc
-    except (ValueError,np.linalg.LinAlgError) as exc:
-        raise GeometryError(f"Rotational geometry: {exc}") from exc
+        solution=_solve(images,sizes,mode,level)
+        ratios=[f/math.hypot(*size) for f,size in zip(solution[-1]["focal_lengths_px"],sizes)]
+        if max(ratios)/min(ratios)>1.30:
+            raise ValueError("Inconsistent focal lengths for a fixed-lens panorama")
+        return solution
+    except (cv.error,ValueError,np.linalg.LinAlgError) as exc:
+        if isinstance(exc,cv.error) and getattr(exc,"code",None)==-4:raise
+        reason=str(exc)
+        progress.update("Recover rotational geometry",detail=reason)
+        print(f"Rotational solver rejected: {reason}. Trying shared-focal rotation recovery.",flush=True)
+        try:
+            import rotation_recovery
+            solution=rotation_recovery.solve(images,sizes,mode,level)
+            solution[-1]["initial_solver_rejection"]=reason
+            return solution
+        except (ValueError,cv.error,np.linalg.LinAlgError,AttributeError) as retry:
+            if isinstance(retry,cv.error) and getattr(retry,"code",None)==-4:raise
+            raise GeometryError(f"Rotational geometry: {reason}; shared-focal recovery rejected: {retry}") from retry
 
 
 def _solve(images, sizes, mode, level=False):
