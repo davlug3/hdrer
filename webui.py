@@ -79,12 +79,15 @@ def validate_settings(data):
     profile=data.get("performance","adaptive")
     if profile not in performance.MODES:raise ValueError("Invalid performance profile")
     mp=data.get("mp",0)
+    diagnostic_angle=data.get("diagnostic_angle",0)
+    if type(diagnostic_angle) is not int or not 0<=diagnostic_angle<=MAX_FILES:
+        raise ValueError("Diagnostic angle must be 0 (off) or a reviewed angle number")
     if mode not in ("jpeg","raw") or projection not in ("auto","planar","cylindrical","spherical") or workflow not in workflows.WORKFLOWS or quality not in ("best","fast"):
         raise ValueError("Invalid processing settings")
     if type(mp) is not int or not 0<=mp<=200:
         raise ValueError("Output limit must be 0 (automatic) or 1–200 MP")
     return {"mode":mode,"workflow":workflow,"stack_purpose":purpose,"projection":projection,"quality":quality,"mp":mp,
-            "crop":data.get("crop",True) is not False,
+            "crop":data.get("crop",True) is not False,"diagnostic_angle":diagnostic_angle,
             "partial":data.get("partial") is True,
             "fit_output":data.get("fit_output") is True,"performance":profile,
             "focal":focal_calibration.validate(data.get("focal"))}
@@ -244,7 +247,8 @@ def _serve(root,port,lease_fd):
         usage=resource_monitor.sample(path,worker["proc"].pid if worker else None)
         inputs=list((path/"input").iterdir())
         return {**s,"id":path.name,"count":len(inputs),"import_mode":photo_mode(inputs),
-                "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage,"live_preview":visual}
+                "analysis":report,"log":tail,"artifacts":artifacts,"progress":telemetry,"resources":usage,"live_preview":visual,
+                "diagnostics_available":bool(out and not task_active and (out/"diagnostics/manifest.json").is_file())}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -303,6 +307,17 @@ def _serve(root,port,lease_fd):
                         file=p/"thumbs"/(parts[3]+".jpg");attachment=False
                     elif len(parts)==4 and parts[2]=="live-preview" and re.fullmatch(r"live-[0-9a-f]{16}\.jpg",parts[3]):
                         file=p/"live-preview"/parts[3];attachment=False
+                    elif len(parts)==4 and parts[2]=="diagnostics":
+                        name=parts[3]
+                        if name!="manifest.json" and not re.fullmatch(r"(?:reference|source-[0-9]+|aligned-[0-9]+|merged|srgb|panorama-linear|panorama-tone|final-preview)-(?:top-left|top-center|top-right|middle-left|center|middle-right|bottom-left|bottom-center|bottom-right)\.png",name):
+                            raise ValueError("Unknown diagnostic file")
+                        current=state(p)
+                        attempt=current.get("attempt")
+                        if not isinstance(attempt,str) or not re.fullmatch(r"[0-9a-f]{16}",attempt) or current["status"] in ("rendering","analyzing","exporting"):
+                            raise ValueError("Diagnostics are available after processing stops")
+                        directory=p/"renders"/attempt/"diagnostics"
+                        file=directory/name;attachment=False
+                        if directory.is_symlink() or file.is_symlink():raise ValueError("Invalid diagnostic path")
                     elif len(parts)==4 and parts[2] in ("file","download"):
                         info=describe(p)
                         if parts[3] not in info["artifacts"]:raise ValueError("Unknown result file")
@@ -431,6 +446,11 @@ def _serve(root,port,lease_fd):
                         if payload is not None:
                             save_json(p/"review.json",payload)
                             s["review"]=groups
+                        if settings["diagnostic_angle"]:
+                            if settings["mode"]!="jpeg" or chosen not in ("hdr_merge","hdr_stitch"):
+                                raise ValueError("Diagnostic capture currently supports JPEG/PNG HDR only")
+                            if settings["diagnostic_angle"]>len(groups if groups is not None else report["groups"]):
+                                raise ValueError("Select an existing reviewed angle for diagnostics")
                         s["settings"]=settings
                         s["resolved_workflow"]=chosen
                         projection=settings["projection"]
@@ -457,6 +477,7 @@ def _serve(root,port,lease_fd):
                             cmd=[BASE/("studio_hdr.py" if settings["projection"]=="auto" and projection=="spherical" else "auto.py"),*common,"--projection",projection,"--workflow",chosen,
                                  "--report",out/"report.json","--preview",out/"preview.png",
                                  "--checkpoint-dir",p/"checkpoints"]
+                            if settings["diagnostic_angle"]:cmd+=["--diagnostic-angle",settings["diagnostic_angle"]]
                             if settings["quality"]=="best":cmd+=["--blend","multiband","--seam","graphcut"]
                             if projection!="planar":cmd+=["--level"]
                             if s.get("review") is not None:cmd+=["--review",p/"review.json"]
