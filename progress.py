@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import time
+from stage_tracker import Tracker
 
 _ranges=[(0.,1.,"")]
 _last=None
@@ -13,6 +14,7 @@ _stage_started=_started
 _stage_key=None
 _history=[]
 _highwater=0.
+_tracker=Tracker()
 
 
 def update(stage,done=None,total=None,detail="",fraction=None):
@@ -42,6 +44,7 @@ def update(stage,done=None,total=None,detail="",fraction=None):
            "updated_at":time.time(),"history":list(_history)}
     import performance
     event["performance"]=performance.snapshot()
+    event["pipeline"]=_tracker.describe(trail,stage)
     if path:
         target=Path(path)
         tmp=target.with_suffix(".tmp")
@@ -74,6 +77,7 @@ def restart(detail):
     global _highwater,_stage_key
     _highwater=0.
     _stage_key=None
+    _tracker.restart()
     phase("Retry processing",0,1,detail)
 
 
