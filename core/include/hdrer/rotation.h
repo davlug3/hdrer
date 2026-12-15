@@ -20,7 +20,7 @@ typedef struct hdrer_rotational_view {
  * scale is pixels/radian (or pixels per unit cylindrical height).
  * Caller supplies bounds; no automatic camera solve or loop closure.
  * Up to 128 rows, tightly packed output, zero mask for uncovered pixels.
- * Feather composition only. No rescaling of inputs or per-view gains. */
+ * Robust radiance-consensus feather composition. No rescaling of inputs or per-view gains. */
 hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* views,size_t count,
     hdrer_projection projection,double scale,double theta0,double v0,
     uint32_t width,uint32_t height,uint32_t first,uint32_t rows,

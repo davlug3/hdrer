@@ -43,7 +43,7 @@ typedef struct hdrer_panorama_view {
  * float32 and byte coverage (0/1). Inverse bilinear sampling ignores masked
  * pixels; feather weights use view-border distance. Invalid output is zero.
  * Caller owns storage; no full canvas or full-frame auxiliary allocations.
- * On nonzero status discard this strip. Graph-cut/multiband not implemented. */
+ * On nonzero status discard this strip. Conflicting samples use robust weighted radiance consensus; global graph-cut/multiband not implemented. */
 hdrer_status hdrer_panorama_blend_rows(const hdrer_panorama_view* views,size_t count,
     uint32_t width,uint32_t height,uint32_t first_row,uint32_t rows,
     float* output,uint8_t* coverage);

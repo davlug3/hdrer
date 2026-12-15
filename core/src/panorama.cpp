@@ -1,3 +1,4 @@
+#include "blend_policy.h"
 #include "hdrer/panorama.h"
 #include <opencv2/core.hpp>
 #include <opencv2/features2d.hpp>
@@ -179,7 +180,7 @@ extern "C" hdrer_status hdrer_panorama_blend_rows(const hdrer_panorama_view* vie
                !stride_ok(v.mask_stride,v.width,v.height)||!inverse(m,inverses[i]))return HDRER_INVALID_ARGUMENT;
         }
         for(uint32_t y=0;y<rows;++y)for(uint32_t x=0;x<w;++x){
-            double sum[3]={},weight=0;
+            hdrer::BlendSample samples[16];size_t used=0;
             for(size_t i=0;i<count;++i){
                 const auto& v=views[i];P p;
                 if(!project(inverses[i],P(x,first+y),p)||p.x<0||p.y<0||p.x>v.width-1.||p.y>v.height-1.)continue;
@@ -195,11 +196,12 @@ extern "C" hdrer_status hdrer_panorama_blend_rows(const hdrer_panorama_view* vie
                 }
                 if(valid<=1e-8)continue;
                 double feather=std::min({p.x+1,p.y+1,v.width-p.x,v.height-p.y,64.});
-                for(int c=0;c<3;++c)sum[c]+=local[c]*feather;
-                weight+=valid*feather;
+                auto& sample=samples[used++];
+                for(int c=0;c<3;++c)sample.color[c]=local[c]/valid;
+                sample.weight=valid*feather;
             }
-            size_t offset=size_t(y)*w+x;coverage[offset]=weight>0?1:0;
-            for(int c=0;c<3;++c)output[offset*3+c]=weight>0?float(sum[c]/weight):0.f;
+            size_t offset=size_t(y)*w+x;coverage[offset]=used?1:0;
+            hdrer::robust_blend(samples,used,output+offset*3);
         }
         return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}

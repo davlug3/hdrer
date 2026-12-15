@@ -82,6 +82,12 @@ def run(path):
     half=(View*1)(view(a,ma,.5))
     assert blend(half,1,canvas_w,h,0,h,ptr(full,F32),ptr(full_mask,U8))==0
     np.testing.assert_allclose(full[full_mask!=0],np.broadcast_to(image[0,0],full[full_mask!=0].shape),atol=1e-6)
+    # Two conflicting samples must select a source instead of averaging ghosts.
+    bright=np.ascontiguousarray(b*10)
+    conflicting=(View*2)(view(a,ma,0),view(bright,mb,0))
+    assert blend(conflicting,2,canvas_w,h,0,h,ptr(full,F32),ptr(full_mask,U8))==0
+    both=(ma!=0)&(mb!=0)
+    np.testing.assert_allclose(full[:,:w][both],a[both],atol=1e-6)
     print("Native panorama: unordered overlap graph, limits, disconnect rejection, masked feather and strip invariance passed")
 
 if __name__=="__main__":run(sys.argv[1])

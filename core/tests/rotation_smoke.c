@@ -20,6 +20,11 @@ int main(void){
     view.rotation[0]=0;view.rotation[2]=1;view.rotation[6]=-1;view.rotation[8]=0;
     CHECK(hdrer_rotation_blend_rows(&view,1,HDRER_SPHERICAL,10,1.5707963267948966-.05,-.05,1,1,0,1,out,valid)==HDRER_OK);
     CHECK(valid[0]==1&&fabsf(out[0]-4)<1e-5f);
+    // An inconsistent bright observation must not create a ghost average.
+    float other[27];for(int i=0;i<27;++i)other[i]=image[i]*10;
+    hdrer_rotational_view pair[2]={view,view};pair[1].bgr=other;
+    CHECK(hdrer_rotation_blend_rows(pair,2,HDRER_SPHERICAL,10,1.5707963267948966-.05,-.05,1,1,0,1,out,valid)==HDRER_OK);
+    CHECK(valid[0]==1&&fabsf(out[0]-4)<1e-5f);
     view.rotation[0]=2;
     CHECK(hdrer_rotation_blend_rows(&view,1,HDRER_SPHERICAL,10,-.05,-.05,1,1,0,1,out,valid)==HDRER_INVALID_ARGUMENT);
     return 0;

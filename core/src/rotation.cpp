@@ -1,3 +1,4 @@
+#include "blend_policy.h"
 #include "hdrer/rotation.h"
 #include <algorithm>
 #include <cmath>
@@ -41,7 +42,7 @@ extern "C" hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* v
         for(uint32_t x=0;x<width;++x){
             double theta=(double(x)+.5)/scale+theta0;
             double world[3]={radial*std::sin(theta),vertical,radial*std::cos(theta)};
-            double sum[3]={},weight=0;
+            hdrer::BlendSample samples[16];size_t used=0;
             for(size_t i=0;i<count;++i){
                 const auto& a=views[i];double camera[3]={};
                 for(int j=0;j<3;++j)for(int k=0;k<3;++k)camera[j]+=a.rotation[k*3+j]*world[k];
@@ -60,11 +61,12 @@ extern "C" hdrer_status hdrer_rotation_blend_rows(const hdrer_rotational_view* v
                 }
                 if(valid<=1e-8)continue;
                 double feather=std::min({sx+1,sy+1,a.width-sx,a.height-sy,64.});
-                for(int c=0;c<3;++c)sum[c]+=local[c]*feather;
-                weight+=valid*feather;
+                auto& sample=samples[used++];
+                for(int c=0;c<3;++c)sample.color[c]=local[c]/valid;
+                sample.weight=valid*feather;
             }
-            size_t p=size_t(y)*width+x;coverage[p]=weight>0?1:0;
-            for(int c=0;c<3;++c)output[p*3+c]=weight>0?float(sum[c]/weight):0.f;
+            size_t p=size_t(y)*width+x;coverage[p]=used?1:0;
+            hdrer::robust_blend(samples,used,output+p*3);
         }
     }
     return HDRER_OK;
