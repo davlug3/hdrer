@@ -56,9 +56,9 @@ function allowed(step){
  return false;
 }
 function routeFile(name,download=false){return "api/"+project+"/"+(download?"download":"file")+"/"+encodeURIComponent(name);}
-function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked,fit_output:$("fitoutput").checked&&!$("fitoutputrow").hidden,performance:$("performance").value,focal:focalPayload()};}
+function settings(){return {mode:$("mode").value,workflow:$("workflow").value,stack_purpose:$("stackpurpose").value,crop:$("crop").checked,diagnostic_angle:$("diagnostic-options").hidden?0:Number($("diagnostic-angle").value),quality:$("quality").value,projection:$("projection").value,mp:Number($("mp").value),partial:$("partial").checked,fit_output:$("fitoutput").checked&&!$("fitoutputrow").hidden,performance:$("performance").value,focal:focalPayload()};}
 function fillSettings(s){
- $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;$("fitoutput").checked=!!s.fit_output;$("performance").value=s.performance||"adaptive";fillFocal(s.focal);
+ $("mode").value=s.mode;$("workflow").value=s.workflow==="denoise"?"stack_merge":s.workflow||"auto";$("stackpurpose").value=s.stack_purpose||(s.workflow==="denoise"?"noise_reduce":"auto");$("crop").checked=s.crop!==false;$("quality").value=s.quality;$("projection").value=s.projection;$("mp").value=s.mp;$("partial").checked=s.partial;$("fitoutput").checked=!!s.fit_output;$("performance").value=s.performance||"adaptive";fillFocal(s.focal);$("diagnostic-angle").dataset.initial=String(s.diagnostic_angle||0);
  $("quality").disabled=s.mode==="raw";
  $("modehint").textContent=s.mode==="raw"?"RAW rendering uses its own automatic grouping and quality pipeline. Completed-angle resume and editable groups apply to JPEG/PNG projects.":"Strict HDR mode requires compatible EXIF exposure metadata.";
 }
@@ -305,6 +305,11 @@ function workflowUI(){
  $("stackhint").textContent=purposeHints[$("stackpurpose").value]||"";
  $("projectionrow").hidden=resolved==="hdr_merge"||(resolved==="stack_merge"&&!raw&&(info?.review||info?.analysis?.groups||[]).length===1);
  $("croprow").hidden=false;
+ $("diagnostic-options").hidden=raw||!["hdr_merge","hdr_stitch"].includes(resolved);
+ const diag=$("diagnostic-angle"),old=diag.dataset.initial??diag.value;
+ delete diag.dataset.initial;
+ if(diag.options.length!==(groups?.length||0)+1){diag.replaceChildren(new Option("Off (normal rendering)","0"));for(let i=1;i<=(groups?.length||0);i++)diag.append(new Option("Angle "+i+" · "+groups[i-1].length+" photos",String(i)));}
+ diag.value=Array.from(diag.options).some(o=>o.value===old)?old:"0";
  $("fitoutputrow").hidden=raw||resolved!=="hdr_stitch"||$("projection").value!=="planar";
  $("quality").disabled=raw&&resolved!=="stack_merge";
  $("modehint").textContent=raw?(resolved==="stack_merge"?"RAW stacks require compatible camera settings and exposure metadata. Each angle is merged in developed linear 16-bit data.":"RAW uses automatic bracket grouping and the native decoder."):resolved==="photo_stitch"||resolved==="stack_merge"?"SDR output · no HDR reconstruction or required EXIF exposure metadata.":"HDR requires compatible exposure metadata in strict mode.";
@@ -339,6 +344,83 @@ function syncGroups(data){
  if(key===revision)return;revision=key;let groups=data.review||a.groups;groupCount=groups.length;assignments=Array(a.images.length).fill(0);
  groups.forEach((g,i)=>g.forEach(n=>assignments[n]=i));renderGroups();
 }
+let diagnosticData=null,diagnosticBase="",diagnosticSerial=0,diagnosticSync=false;
+function diagnosticPlot(curves){
+ const canvas=$("diagnostic-plot"),ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
+ ctx.clearRect(0,0,w,h);ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);
+ const values=[...curves.calibrated,...curves.srgb].flat().filter(v=>Number.isFinite(v)&&v>0);
+ if(!values.length)return;
+ const norm=Math.exp(curves.calibrated[128].reduce((a,v)=>a+Math.log(v),0)/3);
+ const log=v=>Math.log2(Math.max(v,1e-12)/norm);
+ const lo=Math.floor(Math.min(...values.map(log))),hi=Math.ceil(Math.max(...values.map(log)));
+ const x=i=>48+i/255*(w-66),y=v=>12+(hi-log(v))/Math.max(1,hi-lo)*(h-46);
+ ctx.font="12px sans-serif";ctx.fillStyle="#334155";ctx.strokeStyle="#cbd5e1";
+ for(let i=0;i<=4;i++){let n=lo+(hi-lo)*i/4,yy=12+(4-i)/4*(h-46);ctx.beginPath();ctx.moveTo(48,yy);ctx.lineTo(w-18,yy);ctx.stroke();ctx.fillText(n.toFixed(1),4,yy+4);}
+ for(const n of [0,64,128,192,255])ctx.fillText(String(n),x(n)-8,h-12);
+ for(const [rows,dashed] of [[curves.calibrated,false],[curves.srgb,true]]){
+   for(let c=0;c<(dashed?1:3);c++){
+     ctx.strokeStyle=dashed?"#475569":["#2563eb","#16803c","#dc2626"][c];ctx.lineWidth=2;ctx.setLineDash(dashed?[6,4]:[]);
+     ctx.beginPath();rows.forEach((v,i)=>{if(i===0)ctx.moveTo(x(i),y(v[c]));else ctx.lineTo(x(i),y(v[c]));});ctx.stroke();
+   }
+ }
+ ctx.setLineDash([]);
+}
+function diagnosticZoom(){
+ const z=Number($("diagnostic-zoom").value)/100;
+ $("diagnostic-zoom-value").textContent=Math.round(z*100)+"%";
+ for(const side of ["left","right"]){const im=$("diagnostic-image-"+side);if(im.naturalWidth){im.style.width=im.naturalWidth*z+"px";im.style.height=im.naturalHeight*z+"px";}}
+}
+function diagnosticRender(){
+ if(!diagnosticData)return;
+ const region=$("diagnostic-region").value;
+ const selected=["left","right"].map(side=>diagnosticData.stages.find(s=>s.id===$("diagnostic-"+side).value));
+ for(let i=0;i<2;i++){
+   const side=i?"right":"left",stage=selected[i],im=$("diagnostic-image-"+side),pane=$("diagnostic-pane-"+side),entry=stage?.regions?.[region];
+   im.hidden=!entry;im.removeAttribute("src");
+   $("diagnostic-detail-"+side).textContent=entry?[stage.detail,stage.width+" × "+stage.height+" source","x "+entry.bounds[1]+", y "+entry.bounds[0]].filter(Boolean).join(" · "):"This region was not captured.";
+   pane.scrollLeft=0;pane.scrollTop=0;
+   if(entry){im.onload=diagnosticZoom;im.src=diagnosticBase+encodeURIComponent(entry.file);}
+ }
+ $("diagnostic-space").textContent=selected[0]&&selected[1]&&selected[0].space===selected[1].space&&selected[0].space!=="source"?"Matching coordinate space; zoom and scroll are linked.":"Different coordinate spaces: use visual inspection, not pixelwise matching.";
+}
+for(const side of ["left","right"]){
+ const pane=$("diagnostic-pane-"+side);
+ pane.addEventListener("scroll",()=>{
+   if(diagnosticSync)return;
+   const other=$("diagnostic-pane-"+(side==="left"?"right":"left"));
+   const px=pane.scrollLeft/Math.max(1,pane.scrollWidth-pane.clientWidth),py=pane.scrollTop/Math.max(1,pane.scrollHeight-pane.clientHeight);
+   diagnosticSync=true;other.scrollLeft=px*Math.max(0,other.scrollWidth-other.clientWidth);other.scrollTop=py*Math.max(0,other.scrollHeight-other.clientHeight);
+   requestAnimationFrame(()=>{diagnosticSync=false;});
+ });
+}
+for(const id of ["diagnostic-region","diagnostic-left","diagnostic-right"])$(id).onchange=diagnosticRender;
+$("diagnostic-zoom").oninput=diagnosticZoom;
+$("diagnostic-close").onclick=()=>$("diagnostic-dialog").close();
+$("diagnostic-dialog").addEventListener("close",()=>{diagnosticSerial++;diagnosticData=null;});
+$("diagnostic-open").onclick=async()=>{
+ if(!project||!info?.diagnostics_available)return;
+ const serial=++diagnosticSerial,id=project,base="api/"+id+"/diagnostics/";
+ diagnosticBase=base;diagnosticData=null;
+ $("diagnostic-message").textContent="Loading diagnostic capture…";
+ for(const side of ["left","right"]){$("diagnostic-"+side).replaceChildren();$("diagnostic-image-"+side).removeAttribute("src");$("diagnostic-image-"+side).hidden=true;}
+ $("diagnostic-region").replaceChildren();$("diagnostic-curves").hidden=true;
+ $("diagnostic-dialog").showModal();
+ try{
+   const res=await fetch(base+"manifest.json",{cache:"no-store"});if(!res.ok)throw Error("Diagnostic capture unavailable");
+   const d=await res.json();if(serial!==diagnosticSerial||id!==project)return;
+   diagnosticData=d;
+   const stages=d.stages||[];if(!stages.length){$("diagnostic-message").textContent="No crops captured. "+(d.warnings||[]).join(" ");return;}
+   for(const side of ["left","right"])$( "diagnostic-"+side).replaceChildren(...stages.map(s=>new Option(s.label,s.id)));
+   $("diagnostic-left").value=stages.find(s=>s.id==="reference")?.id||stages[0].id;
+   $("diagnostic-right").value=stages.find(s=>s.id==="merged")?.id||stages.at(-1).id;
+   const regions=[...new Set(stages.flatMap(s=>Object.keys(s.regions)))];
+   $("diagnostic-region").replaceChildren(...regions.map(r=>new Option(r.replaceAll("-"," "),r)));$("diagnostic-region").value=regions.includes("center")?"center":regions[0];
+   $("diagnostic-zoom").value=100;diagnosticZoom();
+   $("diagnostic-message").textContent=bytes(d.bytes)+" of diagnostic crops. "+(d.warnings||[]).join(" ");
+   $("diagnostic-curves").hidden=!d.curves;$("diagnostic-manifest").href=base+"manifest.json";
+   if(d.curves)diagnosticPlot(d.curves);diagnosticRender();
+ }catch(e){if(serial===diagnosticSerial)$("diagnostic-message").textContent=e.message;}
+};
 function renderResult(){
  let files=info.artifacts||[];
  let sdr=files.includes("stitched.png");
@@ -487,6 +569,7 @@ function renderProgress(data,running){
 }
 function renderInfo(data,initial=false){
  let prior=info?.status;info=data;
+ $("diagnostic-actions").hidden=!data.diagnostics_available;
  $("storageactions").hidden=false;$("manage-storage").disabled=active.has(data.status)||uploading;
  // Keep the selected project's menu label in sync with the live status.
  const option=Array.from($("projects").options).find(o=>o.value===data.id);
