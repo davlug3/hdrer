@@ -28,15 +28,28 @@ jobs:
       - run: python core/tests/parity.py build/core/${{ matrix.library }}
   photo-module:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y libopencv-dev
+      - name: Cache OpenCV 5.1.0
+        id: opencv-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/opencv-5.1.0
+          key: opencv-5.1.0-${{ runner.os }}-${{ runner.arch }}-native-v1
+      - name: Build pinned OpenCV 5.1.0
+        if: steps.opencv-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch 5.1.0 https://github.com/opencv/opencv.git "$RUNNER_TEMP/opencv"
+          test "$(git -C "$RUNNER_TEMP/opencv" rev-parse HEAD)" = dd8d9c3833e6fbda076660cfbf2ae45611723481
+          cmake -S "$RUNNER_TEMP/opencv" -B "$RUNNER_TEMP/opencv-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/opencv-5.1.0" -DBUILD_LIST=core,imgcodecs,imgproc,features,calib,photo -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_opencv_apps=OFF -DBUILD_JAVA=OFF -DBUILD_opencv_python3=OFF -DWITH_IPP=OFF -DWITH_OPENCL=OFF -DWITH_FFMPEG=OFF -DWITH_GSTREAMER=OFF
+          cmake --build "$RUNNER_TEMP/opencv-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/opencv-build"
       - run: python -m pip install numpy opencv-python-headless
-      - run: cmake -S core -B build/photo -DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake -S core -B build/photo -DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON -DCMAKE_PREFIX_PATH="$HOME/opencv-5.1.0" -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/photo --parallel
       - run: python core/tests/photo_parity.py build/photo/libhdrer_core.so
       - run: python core/tests/panorama_parity.py build/photo/libhdrer_core.so

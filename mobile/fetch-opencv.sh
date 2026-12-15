@@ -3,11 +3,11 @@
 set -eu
 cd "$(dirname "$0")"
 case "${1:-}" in
- android) suffix=android-sdk; sha=fab645f6b42e4f02ed43e57191cab37b00b861d13191afa34d68fc9f3d8ff763 ;;
- ios) suffix=ios-framework; sha=1e83edcd3e482228f5c2348a7ceafd72efd614b6578e68f610cd0898c6df95d1 ;;
+ android) suffix=android-sdk; sha=24db86c14db3246bff8a8adc2ed97d59c8227a11c7a32bed189f2c2c04e552a4 ;;
+ ios) suffix=ios-framework; sha=6fe1e1deda814e9f7eb6ca3e1b22289037c88738bdc81daf6f705813e8ae7e1c ;;
  *) echo 'Usage: fetch-opencv.sh android|ios' >&2; exit 2 ;;
 esac
-version=4.11.0
+version=5.1.0
 asset="opencv-$version-$suffix.zip"
 mkdir -p vendor
 tmp=$(mktemp -d)

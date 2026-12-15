@@ -24,3 +24,5 @@
 - Consult Google's official Android skills at https://github.com/android/skills before Android changes. Install project skills with `android skills add --all --project=.` on a workstation with Android CLI; inspect with `android skills list --project=.`.
 - Follow edge-to-edge inset ownership, Material 3 theme roles, accessible touch targets and adaptive window sizes. Keep the current pinned Compose dependencies unless a deliberate upgrade is verified.
 - Preserve import/review/stage/export semantics. Test keyboard insets, dark/light themes, large font, landscape and tablet layouts; screenshot/device evidence is required before claiming visual verification.
+
+- Imaging engine targets OpenCV 5.x (mobile and native CI pinned to 5.1.0). Do not downgrade to OpenCV 4 to work around failures.

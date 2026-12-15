@@ -4,7 +4,7 @@ Android and iOS share the C++ engine in core/. These are experimental single-ang
 
 ## Build
 
-The [Personal mobile builds workflow](../.github/workflows/mobile-apps.yml) downloads pinned OpenCV 4.11.0 SDK archives from the official release and checks their published SHA256 hashes, then builds an ARM64 Android debug APK and an unsigned iPhone/iPad IPA. GitHub Actions artifacts require repository access and may expire. Download and retain builds that you want to keep.
+The [Personal mobile builds workflow](../.github/workflows/mobile-apps.yml) downloads pinned OpenCV 5.1.0 SDK archives from the official release and checks their published SHA256 hashes, then builds an ARM64 Android debug APK and an unsigned iPhone/iPad IPA. GitHub Actions artifacts require repository access and may expire. Download and retain builds that you want to keep.
 
 Android (JDK 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1):
 
