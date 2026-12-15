@@ -284,7 +284,7 @@ async function projects(){
  for(let p of list)select.append(new Option(p.name+" · "+p.status,p.id));select.value=project||"";
 }
 async function openProject(id){
- if(!id||uploading||changing)return;clearError();project=id;info=null;revision="";previewKey="";let data=await api(id);if(project!==id)return;
+ if(!id||uploading||changing)return;clearError();$("cleanupstatus").textContent="";project=id;info=null;revision="";previewKey="";let data=await api(id);if(project!==id)return;
  fillSettings(data.settings);renderInfo(data,true);await projects();
 }
 function workflowUI(){
@@ -487,6 +487,7 @@ function renderProgress(data,running){
 }
 function renderInfo(data,initial=false){
  let prior=info?.status;info=data;
+ $("storageactions").hidden=false;$("manage-storage").disabled=active.has(data.status)||uploading;
  // Keep the selected project's menu label in sync with the live status.
  const option=Array.from($("projects").options).find(o=>o.value===data.id);
  if(option&&data.name)option.textContent=data.name+" · "+data.status;
@@ -524,6 +525,29 @@ async function saveGroups(){
  let groups=currentGroups();
  return !!await action("review",{groups});
 }
+$("manage-storage").onclick=()=>{if(!project||!info||uploading||changing||active.has(info.status))return;$("storage-dialog").showModal();};
+$("cleanup-close").onclick=()=>$("storage-dialog").close();
+async function cleanupProject(mode){
+ if(!project||!info||uploading||changing||active.has(info.status))return;
+ const message=mode==="restart"?"Permanently delete all generated results, exports, analysis and caches from this project? Imported photos will be kept.":"Permanently delete old renders and checkpoints? The current result and imported photos will be kept.";
+ if(!confirm(message))return;
+ $("storage-dialog").close();$("manage-storage").disabled=true;
+ $("cleanupstatus").textContent="Cleaning storage…";
+ try{
+   const result=await action("cleanup",{mode,confirmed:true});
+   if(!result){$("cleanupstatus").textContent="Cleanup failed. See the error above.";return;}
+   if(mode==="restart"){
+     revision="";assignments=[];groupCount=0;previewKey="";liveKey="";liveLoaded="";
+     $("groups").replaceChildren();$("downloads").replaceChildren();
+     $("preview").removeAttribute("src");$("liveimage").removeAttribute("src");
+     fillSettings(result.settings);show("import");
+     $("uploadstatus").textContent="Project reset. Your imported photos are ready to analyze again.";
+   }
+   $("cleanupstatus").textContent=(Number.isFinite(result.cleanup?.released_bytes)?bytes(result.cleanup.released_bytes)+" released. ":"Cleanup completed. ")+(mode==="restart"?"Ready to analyze again.":"Current result kept.");
+ }finally{$("manage-storage").disabled=uploading||active.has(info?.status);}
+}
+$("cleanup-cache").onclick=()=>cleanupProject("cache");
+$("cleanup-restart").onclick=()=>cleanupProject("restart");
 $("new").onclick=async()=>{if(uploading||changing)return;let name=prompt("Project name","My panorama");if(name===null)return;try{let p=await api("projects",{name:name.trim()||"My panorama"});await openProject(p.id);}catch(e){error(e);}};
 $("projects").onchange=()=>openProject($("projects").value).catch(error);
 $("files").onchange=async()=>{
