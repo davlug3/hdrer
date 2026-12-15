@@ -16,13 +16,14 @@ final class CancelFlag {
 }
 
 final class Studio: ObservableObject {
-    let labels = ["Register exposures", "Camera response", "Merge HDR", "Write HDR master", "Generate preview"]
+    let labels = ["Register exposures", "Shared camera response", "Merge / stitch HDR", "Write HDR master", "Generate preview"]
     @Published var project: URL?
     @Published var completed = 0
     @Published var busy = false
-    @Published var status = "Import 2–16 compatible exposure-bracketed JPEG or PNG photos."
+    @Published var status = "Add an angle containing 2–16 compatible exposure-bracketed JPEG or PNG photos."
     @Published var fraction = 0.0
     @Published var srgb = false
+    @Published var draftGroups: [[URL]] = []
     let cancelled = CancelFlag()
     struct SavedProject: Identifiable {
         let root: URL
@@ -107,25 +108,75 @@ final class Studio: ObservableObject {
     func importPhotos(_ urls: [URL]) {
         guard !busy else { return }
         guard (2...16).contains(urls.count) else { status = "Select 2–16 photos."; return }
-        busy = true; cancelled.set(false); fraction = 0; status = "Importing original files…"
+        guard draftGroups.count < 16, draftGroups.flatMap({ $0 }).count + urls.count <= 64 else {
+            status = "Maximum 16 angles and 64 photos per project."; return
+        }
+        busy = true; cancelled.set(false); fraction = 0; status = "Copying bracket photos…"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hdrer-import-" + UUID().uuidString)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let manager = FileManager.default
+            do {
+                try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+                var copies: [URL] = []
+                for (i, url) in urls.enumerated() {
+                    if self.cancelled.get() { throw CocoaError(.userCancelled) }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                    guard info.isRegularFile == true, let size = info.fileSize, size <= 256 * 1024 * 1024 else {
+                        throw CocoaError(.fileReadTooLarge)
+                    }
+                    let dest = directory.appendingPathComponent(String(i))
+                    try manager.copyItem(at: url, to: dest)
+                    copies.append(dest)
+                }
+                if self.cancelled.get() { throw CocoaError(.userCancelled) }
+                let group = copies
+                DispatchQueue.main.async {
+                    self.busy = false
+                    self.draftGroups.append(group)
+                    self.status = "Angle \(self.draftGroups.count) added. Add another angle or create the project."
+                }
+            } catch {
+                try? manager.removeItem(at: directory)
+                DispatchQueue.main.async { self.busy = false; self.status = error.localizedDescription }
+            }
+        }
+    }
+
+    func removeDraftGroup(_ index: Int) {
+        guard !busy, draftGroups.indices.contains(index) else { return }
+        let group = draftGroups.remove(at: index)
+        busy = true; status = "Removing draft copies…"
+        DispatchQueue.global(qos: .utility).async {
+            if let directory = group.first?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: directory) }
+            DispatchQueue.main.async { self.busy = false; self.status = "Draft angle removed. Original photos are unchanged." }
+        }
+    }
+
+    func createProject() {
+        guard !busy else { return }
+        guard !draftGroups.isEmpty else { return }
+        let groups = draftGroups
+        busy = true; cancelled.set(false); fraction = 0; status = "Validating and saving project…"
         let root = projectsDirectory.appendingPathComponent("project-" + UUID().uuidString)
         let method = srgb ? 1 : 0
         DispatchQueue.global(qos: .userInitiated).async {
-            var scoped: [URL] = []
-            defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
             do {
                 try FileManager.default.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
-                for url in urls where url.startAccessingSecurityScopedResource() { scoped.append(url) }
                 guard !self.cancelled.get() else {
                     DispatchQueue.main.async { self.busy = false; self.status = "Import cancelled." }; return
                 }
-                let code = HDRerBridge.create(root: root.path, paths: urls.map(\.path), method: method)
+                let code = HDRerBridge.createGrouped(root: root.path, paths: groups.flatMap { $0 }.map(\.path), groupSizes: groups.map { NSNumber(value: $0.count) }, method: method)
+                if code == 0 {
+                    for group in groups { if let directory = group.first?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: directory) } }
+                }
                 DispatchQueue.main.async {
                     self.busy = false
                     if code == 0 {
-                        self.project = root; self.completed = 0
+                        self.project = root; self.completed = 0; self.draftGroups = []
                         UserDefaults.standard.set(root.lastPathComponent, forKey: "currentProject")
-                        self.status = "Project saved. Run registration first."
+                        self.status = "Project saved with \(groups.count) angle(s). Run registration first."
                         self.refreshProjects()
                     } else {
                         self.status = "Import rejected (\(code)). Check JPEG/PNG, compatible EXIF exposure tags and orientation."
@@ -187,8 +238,19 @@ struct StudioView: View {
                 Section("New project") {
                     Toggle("Standard inverse sRGB", isOn: $studio.srgb).disabled(studio.busy)
                     Text(studio.srgb ? "Explicit standard sRGB approximation" : "Estimate calibrated camera response").font(.caption)
-                    Button("Import bracket photos") { importing = true }.disabled(studio.busy)
-                    Text("Each new import creates a separate project. Existing files are retained.").font(.caption)
+                    Text("Select all brackets for one viewing angle at a time. Use overlapping angles for a panorama.").font(.caption)
+                    ForEach(studio.draftGroups.indices, id: \.self) { index in
+                        HStack {
+                            Text("Angle \(index + 1) · \(studio.draftGroups[index].count) photos")
+                            Spacer()
+                            Button("Remove") { studio.removeDraftGroup(index) }.buttonStyle(.borderless).disabled(studio.busy)
+                        }
+                    }
+                    Button("Add angle") { importing = true }
+                        .disabled(studio.busy || studio.draftGroups.count >= 16 || studio.draftGroups.flatMap { $0 }.count >= 64)
+                    Button(studio.draftGroups.count > 1 ? "Create planar panorama" : "Create HDR project") { studio.createProject() }
+                        .disabled(studio.busy || studio.draftGroups.isEmpty)
+                    Text("Draft copies are temporary until the project is created. Saved projects are not overwritten.").font(.caption)
                 }
                 Section("Projects and storage") {
                     Text("\(studio.savedProjects.count) saved projects · \(studio.formatBytes(studio.freeBytes)) free")
@@ -252,7 +314,7 @@ struct StudioView: View {
                     }
                 }
                 Section {
-                    Text("Offline single-angle HDR development build. Keep the app open during processing. Completed stages survive interruptions. Panorama stitching and RAW import are not available yet.").font(.caption)
+                    Text("Offline HDR / planar panorama development build. Keep the app open during processing. Completed stages survive interruptions. Panoramas use experimental planar feather blending. RAW and spherical projection are not available yet.").font(.caption)
                 }
             }
             .navigationTitle("HDRer")
