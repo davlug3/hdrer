@@ -9,7 +9,15 @@ extern "C" {
  * Method 0: calibrated Debevec; 1: explicit standard inverse sRGB.
  * 2..16 JPEG/PNG inputs, compatible EXIF shutter brackets. */
 hdrer_status hdrer_project_create(const char* root,const char* const* paths,size_t count,int method);
-/* Stage order: register, calibrate, merge, master, preview.
+/* Explicit consecutive angle groups, 2..16 brackets per group, <=64
+ * photos total, 1..16 groups. Camera compatibility across all groups
+ * and distinct shutter times within each group required. For multiple
+ * groups, estimate one response from the first group, then perform
+ * planar geometry and feather composition inside the merge stage.
+ * Existing single-angle projects remain compatible. */
+hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,
+    const uint32_t* group_sizes,size_t group_count,int method);
+/* Stage order: register, calibrate, merge/compose, master, preview.
  * Completed count 0..5; output published only after each stage completes.
  * Progress callback may return nonzero to cancel between operations.
  * No callback can interrupt an individual OpenCV operation. */
