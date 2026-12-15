@@ -141,3 +141,8 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;border-
 .angle-progress>progress{margin:4px 0 8px}.angle-progress .hint{margin-bottom:12px}
 @media(max-width:1100px){.pipeline-stages{grid-template-columns:1fr}}
 @media(max-width:600px){.pipeline{margin-bottom:12px;padding-bottom:12px}.pipeline-step{min-height:30px}.persistent-progress-heading{flex-wrap:wrap}.compact-stage-count{font-size:11px}.pipeline-heading h3{font-size:14px}}
+
+#calcanvas{display:block;max-width:100%;height:auto;margin-top:12px;background:var(--field);border:1px solid var(--line);cursor:crosshair;touch-action:manipulation}
+.cal-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cal-samples{padding:0;list-style:none;margin:12px 0}.cal-samples li{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}.cal-samples button{flex:none}
+#calresult{white-space:pre-wrap}#calphoto{max-width:100%;margin:6px 0}#calestimate{width:100%}
