@@ -38,6 +38,12 @@ def clean(root,state,mode):
             if attempt.name!=state.get("attempt"):
                 remove(attempt)
             elif attempt.is_dir() and not attempt.is_symlink():
+                manual=attempt/"manual"
+                if manual.is_dir() and not manual.is_symlink():
+                    for pending in manual.glob("pending-*"):remove(pending)
+                    if (manual/"preview/done.json").is_file():
+                        remove(attempt/"manual-config.json")
+                        remove(manual)
                 for scratch in attempt.iterdir():
                     if scratch.name.startswith("hdrer-") and scratch.is_dir():
                         remove(scratch)
