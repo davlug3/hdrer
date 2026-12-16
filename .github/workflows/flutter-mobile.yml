@@ -2,7 +2,7 @@ name: Flutter mobile migration
 on:
   workflow_dispatch:
   push:
-    branches: [main, flutter-migration]
+    branches: [main, flutter-migration, fix/studio-processing]
     paths: ['app/**', 'core/**', 'mobile/**', 'HDRerCore.podspec', '.github/workflows/flutter-mobile.yml']
 permissions:
   contents: read

@@ -620,7 +620,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
             if(method!=3)check(hdrer_photo_exposure_schedule(info.data(),count,times.data()));
             if(method>=3){
                 if(method==4)require(*std::min_element(times.begin(),times.end())==*std::max_element(times.begin(),times.end()));
-                std::fill(times.begin(),times.end(),1.f);
+                else std::fill(times.begin(),times.end(),1.f);
             }
             size_t start=0;
             for(size_t i=0;i<group_count;++i){

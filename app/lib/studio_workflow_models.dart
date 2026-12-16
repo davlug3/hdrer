@@ -78,7 +78,7 @@ class AngleMergeGroup {
   });
 }
 
-enum StitchSourceMode { mergedAngles, directPhotos }
+enum StitchSourceMode { mergedAngles, directPhotos, singlePhotos }
 
 String inferExposureLabel(String fileName, int index) {
   final lower = fileName.toLowerCase();

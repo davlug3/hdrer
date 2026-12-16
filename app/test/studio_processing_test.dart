@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:hdrer_studio/studio_workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/studio_workflow_models.dart';
 import 'package:hdrer_studio/studio_render.dart';
@@ -11,6 +12,32 @@ ImportedPhotoItem photo(String path, [String label = unassigned]) =>
     );
 
 void main() {
+  test('durable originals and ordered edits survive sandbox relocation', () async {
+    final parent = await Directory.systemTemp.createTemp();
+    addTearDown(() => parent.delete(recursive: true));
+    final source = await File('${parent.path}/a.dng').writeAsString('sensor');
+    final w = StudioWorkspace(await Directory('${parent.path}/old').create());
+    final paths = await w.copySources([source.path]);
+    await source.delete();
+    final p = ImportedPhotoItem(path: paths.single, angleLabel: 'Angle 2',
+      exposureLabel: '-1 EV', adjustments: PhotoAdjustments(warmth: 0.2));
+    await Future.wait([w.save({'photo': null}), w.save({'photo': w.photo(p)})]);
+    final moved = StudioWorkspace(await w.folder.rename('${parent.path}/new'));
+    final restored = moved.decodePhoto((await moved.read())['photo']);
+    expect(restored.angleLabel, 'Angle 2');
+    expect(restored.adjustments.warmth, 0.2);
+    expect(await File(restored.path).readAsString(), 'sensor');
+    expect(() => moved.resolve('../other'), throwsFormatException);
+  });
+
+  test('single photos require explicit direct mode and multiple views', () {
+    final photos = [for (final p in ['a','b']) ImportedPhotoItem(
+      path: p, angleLabel: unassigned, exposureLabel: 'auto')];
+    final groups = [['a'],['b']];
+    expect(RenderPlan(groups,photos,method:3).groups, groups);
+    expect(() => RenderPlan(groups,photos,method:1), throwsFormatException);
+    expect(() => RenderPlan([groups.first],photos,method:4), throwsFormatException);
+  });
   test(
     'unknown files stay unassigned and do not receive invented EV values',
     () {
