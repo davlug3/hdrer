@@ -67,6 +67,7 @@ class AngleMergeGroup {
   bool merged;
   String? mergedOutputPath;
   String? projectPath;
+  String? previousOutputPath;
   String note;
 
   AngleMergeGroup({

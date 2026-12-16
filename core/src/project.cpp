@@ -101,7 +101,7 @@ struct Map{
     void sync(){require(!writable|| (msync(data,length,MS_SYNC)==0&&fsync(fd)==0));}
 };
 using Photo=std::unique_ptr<hdrer_photo,decltype(&hdrer_photo_close)>;
-struct Config{bool direct=false,best=false,balance=false,level=false;std::vector<hdrer::PhotoEdit> edits;size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
+struct Config{bool direct=false,best=false,balance=false,level=false,feather=true; float local_strength=1.f,motion_tolerance=1.f,preview_ev=0.f;std::vector<hdrer::PhotoEdit> edits;size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
@@ -138,10 +138,20 @@ Config config(const fs::path& root){
         require(bool(in>>best>>balance>>level)&&best==1&&balance>=0&&balance<=1&&level>=0&&level<=1);
         c.best=true;c.balance=balance!=0;c.level=level!=0;
     }
+    const auto tuning=root/"bracket.v1";
+    if(fs::exists(tuning)){
+        std::ifstream in(tuning);int feather=0;
+        require(bool(in>>c.local_strength>>c.motion_tolerance>>feather>>c.preview_ev)
+            && c.local_strength>=0 && c.local_strength<=1
+            && c.motion_tolerance>=.5f && c.motion_tolerance<=2.f
+            && (feather==0||feather==1) && std::abs(c.preview_ev)<=3);
+        in>>std::ws;require(in.eof());
+        c.feather=feather!=0;
+    }
     return c;
 }
 Config angle(const Config& c,size_t i){
-    Config a{};a.count=c.groups.at(i);a.method=c.method;a.direct=c.direct;a.best=c.best;
+    Config a{};a.count=c.groups.at(i);a.method=c.method;a.direct=c.direct;a.best=c.best; a.local_strength=c.local_strength;a.motion_tolerance=c.motion_tolerance;a.feather=c.feather;a.preview_ev=c.preview_ev;
     a.offset=std::accumulate(c.groups.begin(),c.groups.begin()+i,size_t(0));
     if(!c.edits.empty())
         a.edits.assign(c.edits.begin()+a.offset,c.edits.begin()+a.offset+a.count);
@@ -208,7 +218,7 @@ void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer
                 save(dir/"alignment.txt",std::to_string(info.inliers)+" inliers, median error "+std::to_string(info.median_error_proxy_px)+" proxy px");
                 BracketWarp residual;
                 cv::Matx33d global(H);
-                if(c.best&&!c.direct&&c.stack_mode<0)residual=estimate_bracket_warp(a,b,global);
+                if(c.best&&!c.direct&&c.stack_mode<0&&c.local_strength>0){residual=estimate_bracket_warp(a,b,global);residual.strength=c.local_strength;}
                 save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
                 size_t valid=0;
                 for(uint32_t first=0;first<h;first+=32){
@@ -277,7 +287,7 @@ void merge(const fs::path& directory,const fs::path& response_path,const fs::pat
                 mask.ptr<uint8_t>()[j]=f.mask[j];
                 covered+=f.mask[j]!=0;
             }
-        }else check(hdrer::merge_edited(a.frames.data(),a.frames.size(),s.w,s.h,first,rows,response.ptr<float>(),s.ref,.4f,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&stats,c.edits.empty()?nullptr:c.edits.data(),c.best));
+        }else check(hdrer::merge_edited(a.frames.data(),a.frames.size(),s.w,s.h,first,rows,response.ptr<float>(),s.ref,.4f*c.motion_tolerance,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&stats,c.edits.empty()?nullptr:c.edits.data(),c.best&&c.feather));
         motion+=stats.motion_pixels;missing+=stats.missing_channels;covered+=stats.covered_pixels;
         tick(cb,ctx,first+rows,s.h);
     }
@@ -665,7 +675,7 @@ void master(const fs::path& root,const fs::path& out,Size s,hdrer_project_progre
     require(std::fclose(f.release())==0);
 }
 #include "quality_export.inc"
-void preview(const fs::path& root,const fs::path& out,Size s,hdrer_project_progress cb,void* ctx){
+void preview(const fs::path& root,const fs::path& out,Size s,float ev,hdrer_project_progress cb,void* ctx){
     Map hdr(root/"merge/hdr.f32"),mask(root/"merge/mask.u8");
     size_t area=size_t(s.w)*s.h;require(hdr.length==area*3*sizeof(float)&&mask.length==area);
     float key;check(hdrer_exposure_key(hdr.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,size_t(s.w)*3,s.w,&key));
@@ -673,7 +683,7 @@ void preview(const fs::path& root,const fs::path& out,Size s,hdrer_project_progr
         Map mapped(out/"scratch.u16",area*3*sizeof(uint16_t));
         for(uint32_t first=0;first<s.h;first+=32){
             uint32_t rows=std::min(32u,s.h-first);size_t offset=size_t(first)*s.w;
-            check(hdrer_tone_u16(hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,size_t(rows)*s.w,key,0,mapped.ptr<uint16_t>()+offset*3));
+            check(hdrer_tone_u16(hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,size_t(rows)*s.w,key,ev,mapped.ptr<uint16_t>()+offset*3));
             tick(cb,ctx,first+rows,s.h);
         }
         cv::Mat im(int(s.h),int(s.w),CV_16UC3,mapped.data);
@@ -815,7 +825,7 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
                 if(c.stack_mode>=0||c.direct)stack_png(r,tmp,s,stage==4,cb,ctx,c.direct);
                 else{
                     if(stage==3)master(r,tmp,s,cb,ctx);
-                    if(stage==4)preview(r,tmp,s,cb,ctx);
+                    if(stage==4)preview(r,tmp,s,c.preview_ev,cb,ctx);
                 }
             }
             tick(cb,ctx,1,1);save(tmp/"done","HDRER1");fs::rename(tmp,dest);
@@ -850,7 +860,7 @@ extern "C" hdrer_status hdrer_project_export_v1(const char* root,const char* pat
         require(fd>=0);created=true;close(fd);
         std::ofstream out(dest,std::ios::binary|std::ios::trunc);require(bool(out));
         if(format==0)write_exr(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,region);
-        else write_tiff(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,region,c.stack_mode<0&&!c.direct);
+        else write_tiff(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,region,c.stack_mode<0&&!c.direct,c.preview_ev);
         out.close();require(bool(out));return HDRER_OK;
     }catch(const std::bad_alloc&){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_OUT_OF_MEMORY;}
     catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
@@ -875,7 +885,7 @@ extern "C" hdrer_status hdrer_project_view_v1(const char* root,const char* path,
             if(hdr)check(hdrer_exposure_key(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,size_t(s.w)*3,s.w,&key));
             for(size_t offset=0;offset<area;){
                 size_t n=std::min(size_t(65536),area-offset);
-                if(hdr)check(hdrer_tone_u16(data.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,n,key,ev,mapped.ptr<uint16_t>()+offset*3));
+                if(hdr)check(hdrer_tone_u16(data.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,n,key,ev+c.preview_ev,mapped.ptr<uint16_t>()+offset*3));
                 else for(size_t i=offset;i<offset+n;++i)for(int ch=0;ch<3;++ch){
                     float v=data.ptr<float>()[i*3+ch];require(std::isfinite(v));
                     v=std::clamp(v*std::exp2(ev),0.f,1.f);

@@ -250,10 +250,10 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       save(dir / "alignment.txt", std::to_string(stats.inliers) +
            " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
       BracketWarp residual;
-      if(c.best&&!c.direct&&c.stack_mode<0){
+      if(c.best&&!c.direct&&c.stack_mode<0&&c.local_strength>0){
         Map reference_flags(out / std::to_string(ref) / "mask.u8");
         cv::Mat reference(h,w,CV_8UC3,target->data), reference_ok(h,w,CV_8U,reference_flags.data);
-        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);
+        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);residual.strength=c.local_strength;
       }
       save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
       size_t covered = 0;
@@ -350,7 +350,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto anchor=sample(best);
       for(size_t i=0;i<c.count;++i)if(i!=best&&masks[i]->ptr<uint8_t>()[j]){
         const double floor=.002/std::min(c.times[i],c.times[best]);
-        if(cv::norm(sample(i)-anchor)>.30*cv::norm(anchor)+floor){motion->ptr<uint8_t>()[j]=255;break;}
+        if(cv::norm(sample(i)-anchor)>.30*c.motion_tolerance*cv::norm(anchor)+floor){motion->ptr<uint8_t>()[j]=255;break;}
       }
     }
     cv::Mat source(s.h,s.w,CV_8U,motion->data),dest(s.h,s.w,CV_8U,expanded->data);
@@ -404,7 +404,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
         for(int xx=std::max(0,x-2);xx<=std::min(int(s.w)-1,x+2);++xx)
           if(motion->ptr<uint8_t>()[size_t(yy)*s.w+xx])
             distance=std::min(distance,std::max(std::abs(xx-x),std::abs(yy-y)));
-      alpha=distance<=1?1.f:float(4-distance)/3.f;
+      alpha=distance<=1||!c.feather?1.f:float(4-distance)/3.f;
     }
     cv::Vec3d sum(0, 0, 0);
     double weight = 0;
@@ -414,7 +414,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto v = sample(i);
       if(alpha>=1&&i!=best){++rejected;continue;}
       double floor = .002 / std::min(c.times[i], c.times[best]);
-      const double tolerance=alpha>0?.12:.4;
+      const double tolerance=(alpha>0?.12:.4)*c.motion_tolerance;
       if (cv::norm(v - anchor) > tolerance * cv::norm(anchor) + floor) {
         ++rejected;
         continue;

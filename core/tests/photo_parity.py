@@ -233,6 +233,25 @@ def project_test(lib):
         assert not (root/"preview").exists()
         assert lib.hdrer_project_run(r,4,progress,None)==0
         assert (root/"master/panorama.hdr").read_bytes()==original
+        # Persisted tone exposure changes display derivatives, not linear master.
+        assert lib.hdrer_project_reset(r,4)==0
+        tuning=root/"bracket.v1"
+        tuning.write_text("1 9 1 0")
+        assert lib.hdrer_project_run(r,4,progress,None)!=0
+        tuning.write_text("1 1 1 1")
+        assert lib.hdrer_project_run(r,4,progress,None)==0
+        brighter=cv.imread(str(root/"preview/preview.png"),cv.IMREAD_UNCHANGED)
+        assert brighter.mean()>preview.mean()
+        assert (root/"master/panorama.hdr").read_bytes()==original
+        lib.hdrer_project_view_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_float]
+        inspection=parent/"inspection.png"
+        assert lib.hdrer_project_view_v1(r,bytes(inspection),-1)==0
+        np.testing.assert_array_equal(cv.imread(str(inspection),cv.IMREAD_UNCHANGED),preview)
+        lib.hdrer_project_export_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int]
+        tiff=parent/"tuned.tiff"
+        assert lib.hdrer_project_export_v1(r,bytes(tiff),1,0)==0
+        np.testing.assert_array_equal(cv.imread(str(tiff),cv.IMREAD_UNCHANGED)[...,:3],brighter)
+        tuning.unlink()
         assert lib.hdrer_project_reset(r,2)==0
         assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
@@ -275,10 +294,12 @@ def local_bracket_project_test(lib, progress):
             data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
             f=parent/f"{i}.png";f.write_bytes(data);paths.append(bytes(f))
         errors=[]
-        for quality in (False,True):
-            root=parent/str(int(quality));r=bytes(root)
+        for quality, strength in ((False,0),(True,1),(True,0)):
+            root=parent/f'{int(quality)}-{strength}';r=bytes(root)
             assert lib.hdrer_project_create(r,(C.c_char_p*2)(*paths),2,1)==0
-            if quality:(root/"quality.v1").write_text("1 0 0")
+            if quality:
+                (root/"quality.v1").write_text("1 0 0")
+                (root/"bracket.v1").write_text(f"{strength} 1 1 0")
             assert lib.hdrer_project_run(r,0,progress,None)==0
             _,_,ref=map(int,(root/"register/size.txt").read_text().split())
             valid=np.ones((h,w),bool)
@@ -294,9 +315,10 @@ def local_bracket_project_test(lib, progress):
             errors.append(float(np.mean(d[valid&roi])))
             if quality:
                 controls=int((root/"register"/str(1-ref)/"bracket-local.txt").read_text().split()[0])
-                assert controls>=3,controls
+                assert (controls>=3 if strength else controls==0),controls
         print("Local bracket radiance disagreement global/local",errors)
         assert errors[1]<=errors[0]*1.02,errors
+        np.testing.assert_allclose(errors[2],errors[0],rtol=1e-6)
 
 
 def stack_project_test(lib,progress,cancel):

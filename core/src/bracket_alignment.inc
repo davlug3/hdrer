@@ -5,13 +5,13 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy&,const ProjectedProxy&,double
 
 struct BracketWarp {
     hdrer::WarpField field;
-    double sx=1,sy=1;
+    double sx=1,sy=1,strength=1;
     size_t controls=0;
     bool active() const {return !field.nodes.empty();}
     std::array<double,2> offset(double x,double y) const {
         if(!active())return {0,0};
         auto d=field.offset((x+.5)*sx-1,(y+.5)*sy-1);
-        return {d[0]/sx,d[1]/sy};
+        return {strength*d[0]/sx,strength*d[1]/sy};
     }
 };
 

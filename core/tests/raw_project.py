@@ -121,6 +121,7 @@ def test(lib, root):
     np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
     assert lib.hdrer_project_reset(bytes(project),2)==0
     (project/'quality.v1').write_text('1 0 0')
+    (project/'bracket.v1').write_text('1 1.5 0 1')
     run(project,2)
     assert (project/'merge/motion.txt').is_file()
     np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))

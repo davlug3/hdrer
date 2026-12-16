@@ -8,6 +8,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
 import 'studio_render.dart';
+import 'merge_settings.dart';
+import 'widgets/merge_settings_dialog.dart';
 import 'studio_workspace.dart';
 import 'raw_formats.dart';
 import 'pro_camera.dart';
@@ -161,6 +163,7 @@ class _StudioState extends State<Studio> {
   final cameraSettings = CameraSettings();
 
   bool balanceOverlap = false, levelHorizon = false;
+  MergeSettings mergeSettings = const MergeSettings();
   bool calibrated = false, processing = false, busy = false;
   int tab = 0, projection = -1, stack = -1, method = 1, completed = 0, previewRevision = 0;
   int _formatFilter = 0;
@@ -271,10 +274,12 @@ class _StudioState extends State<Studio> {
         'groups': [for (final g in _angleGroups) {
           'label': g.angleLabel, 'paths': g.photoPaths.map(w.relative).toList(),
           'project': w.relative(g.projectPath), 'note': g.note,
+          'previous': w.relative(g.previousOutputPath),
         }],
         'method': method, 'stack': stack, 'projection': projection,
         'calibrated': calibrated, 'lens': lens.text, 'focal': focal.text,
         'balance': balanceOverlap, 'level': levelHorizon,
+        'mergeSettings': mergeSettings.toJson(),
         'source': _stitchSource.index, 'active': w.relative(root),
         'panorama': w.relative(stitchedOutputPath),
       });
@@ -292,6 +297,11 @@ class _StudioState extends State<Studio> {
     for (final row in data['groups']) {
       final g = AngleMergeGroup(angleLabel: row['label'],
         photoPaths: (row['paths'] as List).cast<String>().map(w.resolve).toList());
+      final previous = resolve(row['previous']);
+      if (previous != null && File(previous).existsSync()) {
+        g.previousOutputPath = previous;
+        g.note = 'Settings changed. Merge again.';
+      }
       final path = resolve(row['project']);
       if (path != null && await File('$path/project.txt').exists()) {
         g.projectPath = path;
@@ -321,6 +331,7 @@ class _StudioState extends State<Studio> {
         completed = done;
         stitchedOutputPath = panorama != null && File(panorama).existsSync() ? panorama : null;
         method = data['method']; stack = data['stack']; projection = data['projection'];
+        mergeSettings = MergeSettings.fromJson(data['mergeSettings']);
         balanceOverlap = data['balance'] == true; levelHorizon = data['level'] == true;
         calibrated = data['calibrated']; lens.text = data['lens']; focal.text = data['focal'];
         _stitchSource = StitchSourceMode.values[data['source']];
@@ -402,7 +413,7 @@ class _StudioState extends State<Studio> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       workspace=null;
-      projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; lens.clear(); focal.clear();
+      projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; mergeSettings=const MergeSettings(); lens.clear(); focal.clear();
       _stitchSource=StitchSourceMode.mergedAngles;
       method=1; _formatFilter=0; stack=-1; root = null; completed = 0; _importedPhotos.clear(); _angleGroups.clear(); stitchedOutputPath = null; tab = 1;
       status = 'New project draft created. Import or capture photos.';
@@ -551,6 +562,9 @@ class _StudioState extends State<Studio> {
       processing=true;
       completed=0;
       if(group!=null){
+        if (group.mergedOutputPath != null && group.projectPath != path) {
+          group.previousOutputPath = group.mergedOutputPath;
+        }
         group.projectPath=path;
         group.merged=false;
         group.mergedOutputPath=null;
@@ -589,9 +603,44 @@ class _StudioState extends State<Studio> {
     }
   }
 
+  Future<bool> tuneMerge({int? angleIndex}) async {
+    if (busy || stack >= 0) return false;
+    final draft = await showMergeSettings(context, mergeSettings, remerge: angleIndex != null);
+    if (!mounted || draft == null || draft.nativeConfig == mergeSettings.nativeConfig) return false;
+    setState(() {
+      mergeSettings = draft;
+      for (final group in _angleGroups) {
+        if (group.mergedOutputPath != null) group.previousOutputPath = group.mergedOutputPath;
+      }
+      invalidate(regroup: false);
+      status = 'HDR parameters updated. Merge angles again to apply.';
+    });
+    await persist();
+    if (angleIndex != null && mounted) await mergeAngleGroup(angleIndex);
+    return true;
+  }
+
+  Future<void> openAngleViewer(int index, {bool compare = false}) async {
+    while (mounted && index < _angleGroups.length) {
+      final group = _angleGroups[index];
+      final output = group.mergedOutputPath;
+      if (output == null || !File(output).existsSync()) return;
+      final tune = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => ResultViewer(path: output, title: group.angleLabel,
+          originals: List.of(group.photoPaths), previousPath: group.previousOutputPath,
+          canTune: stack < 0 && !busy, initialCompare: compare)));
+      if (tune != true || !mounted) return;
+      compare = true;
+      if (!await tuneMerge(angleIndex: index)) {
+        // Returning from a cancelled/unchanged settings dialog reopens the viewer.
+        if (!mounted) return;
+      }
+    }
+  }
+
   Future<void> mergeAngleGroup(int index) => task(() async {
     final group=_angleGroups[index];
-    final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:stack);
+    final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:stack,settings:mergeSettings);
     final path=await plan.cached((await ensureWorkspace()).folder);
     await render(path,hdr:plan.stack<0,group:group);
   });
@@ -613,7 +662,7 @@ class _StudioState extends State<Studio> {
     final groups=organizedGroups(_importedPhotos);
     if(groups.length<2) throw StateError('Stitch needs at least two organized HDR brackets. Use HDR Merge for one angle.');
     final plan=RenderPlan(groups.map((g)=>g.photoPaths).toList(),_importedPhotos,
-      method:method,projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon);
+      method:method,projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon,settings:mergeSettings);
     await render(await plan.cached((await ensureWorkspace()).folder),hdr:true,panorama:true);
   });
 
@@ -788,6 +837,11 @@ class _StudioState extends State<Studio> {
   Widget _buildMergeWindow(TextStyle monoStyle) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Text(stack<0?'HDR Merge':'SDR stack', style: Theme.of(context).textTheme.titleLarge),
     const SizedBox(height: 12),
+    if (stack < 0) ...[
+      OutlinedButton.icon(onPressed: busy ? null : () => tuneMerge(),
+        icon: const Icon(Icons.tune), label: const Text('HDR processing settings')),
+      const SizedBox(height: 8),
+    ],
     if(processing && root!=null)
       OutlinedButton(onPressed:()=>File('$root/.flutter-cancel').writeAsString('cancel'),child:const Text('Cancel')),
     if(root!=null && completed<5 && _angleGroups.isEmpty)
@@ -810,7 +864,9 @@ class _StudioState extends State<Studio> {
           Text('${_angleGroups[gIdx].photoPaths.length} photo(s) · ${_angleGroups[gIdx].note}'),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton(onPressed: busy ? null : () => mergeAngleGroup(gIdx), child: const Text('merge')),
+            FilledButton(onPressed: busy ? null : () => mergeAngleGroup(gIdx), child: const Text('Merge')),
+            if (_angleGroups[gIdx].merged)
+              OutlinedButton.icon(onPressed: busy ? null : () => openAngleViewer(gIdx, compare: true), icon: const Icon(Icons.compare), label: const Text('Compare')),
             if(_angleGroups[gIdx].merged)
               OutlinedButton(onPressed:busy?null:()=>setState((){
                 root=_angleGroups[gIdx].projectPath;completed=5;tab=4;
@@ -819,7 +875,7 @@ class _StudioState extends State<Studio> {
           if (_angleGroups[gIdx].merged && _angleGroups[gIdx].mergedOutputPath != null) ...[
             const SizedBox(height: 12),
             quality(_angleGroups[gIdx].projectPath!),
-            Container(height: 180, width: double.infinity, decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias, child: !supportedRawName(_angleGroups[gIdx].mergedOutputPath!) && File(_angleGroups[gIdx].mergedOutputPath!).existsSync() ? InkWell(onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResultViewer(path: _angleGroups[gIdx].mergedOutputPath!, title: _angleGroups[gIdx].angleLabel))), child: Image.file(File(_angleGroups[gIdx].mergedOutputPath!), key: ValueKey('merge-$gIdx-$previewRevision'), fit: BoxFit.cover, cacheWidth: 1000)) : Center(child: Text('Merged preview ready: ${_angleGroups[gIdx].angleLabel}'))),
+            Container(height: 180, width: double.infinity, decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias, child: !supportedRawName(_angleGroups[gIdx].mergedOutputPath!) && File(_angleGroups[gIdx].mergedOutputPath!).existsSync() ? InkWell(onTap: () => openAngleViewer(gIdx), child: Image.file(File(_angleGroups[gIdx].mergedOutputPath!), key: ValueKey('merge-$gIdx-$previewRevision'), fit: BoxFit.cover, cacheWidth: 1000)) : Center(child: Text('Merged preview ready: ${_angleGroups[gIdx].angleLabel}'))),
           ],
         ]))),
   ]);
@@ -830,6 +886,10 @@ class _StudioState extends State<Studio> {
       const Text('Use 2–16 overlapping photos, one per view. Use matching exposures for RAW. Exports 16-bit sRGB PNG. Values outside SDR range are clipped and counted.')
     else const Text('Rebuild all brackets from their originals and edits with one shared camera response. Reviewed brackets require completed angle merges.'),
     const SizedBox(height: 12),
+    if (stack < 0 && _stitchSource != StitchSourceMode.singlePhotos)
+      OutlinedButton.icon(onPressed: busy ? null : () => tuneMerge(),
+        icon: const Icon(Icons.tune), label: const Text('HDR processing settings')),
+    const SizedBox(height: 8),
     DropdownButtonFormField<StitchSourceMode>(
       initialValue: _stitchSource,
       decoration: const InputDecoration(labelText: 'Stitch source'),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'diagnostic_log.dart';
+import 'merge_settings.dart';
 import 'native/engine.dart';
 import 'studio_validation.dart';
 import 'studio_workflow_models.dart';
@@ -42,6 +43,7 @@ class RenderPlan {
   final int method, projection, stack;
   final String? edits;
   final bool balance, level;
+  final MergeSettings settings;
   final ValidatedProjectConfig config;
 
   RenderPlan(
@@ -53,6 +55,7 @@ class RenderPlan {
     bool calibrated = false,
     this.balance = false,
     this.level = false,
+    this.settings = const MergeSettings(),
     String lens = '',
     String focal = '',
   }) : config = validateProjectCreation(
@@ -81,12 +84,16 @@ class RenderPlan {
       }
       sources.add(files);
     }
-    final registration = jsonEncode([2, sources, method, stack,
+    final useTuning = stack < 0 && method < 3;
+    String registrationFor(Object sources, int stack) => jsonEncode([2, sources, method, stack,
+      if (stack < 0 && method < 3 && settings.localStrength != 1) settings.registrationKey,
       if (method == 2 && stack >= 0) edits]);
+    final registration = registrationFor(sources, stack);
     final key = jsonEncode([registration, projection, config.focalRatio,
-      config.lensProfile, edits, 2, balance, level]);
+      config.lensProfile, edits, 2, balance, level,
+      if (useTuning && settings.nativeConfig != const MergeSettings().nativeConfig) settings.renderKey]);
     final angles = <String, String>{};
-    final angleKeys = [for (final group in sources) jsonEncode([2,[group],method,-1])];
+    final angleKeys = [for (final group in sources) registrationFor([group], -1)];
     Directory? seed;
     await for (final entry in parent.list(followLinks: false)) {
       if (entry is! Directory) continue;
@@ -177,6 +184,9 @@ class RenderPlan {
         profile: config.lensProfile,
       );
       await File('$path/quality.v1').writeAsString('1 ${balance ? 1 : 0} ${level ? 1 : 0}\n', flush: true);
+      if (stack < 0 && method < 3) {
+        await File('$path/bracket.v1').writeAsString(settings.nativeConfig, flush: true);
+      }
       if (edits != null) {
         await File('$path/edits.v1').writeAsString(edits!, flush: true);
       }

@@ -35,3 +35,11 @@ The new deterministic native geometry fixture establishes a limited baseline for
 - Flutter registration cache keys now use version 2, preventing old global-only cache seeds from being reused by newly rendered projects. Previously completed renders and originals remain intact.
 
 Validation: synthetic local depth shift fixture compares global and quality-mode registered radiance disagreement and coverage; a dependency-free native test checks motion core, compatible outer feather, and strip independence. Full OpenCV/LibRaw CI, full-resolution real bracket comparison, physical device performance, and user image diagnosis remain necessary. This is bounded local residual correction, not dense depth estimation or a guarantee of correcting arbitrary moving subjects.
+
+## Adjustable HDR processing and comparison
+
+Studio exposes project-wide HDR processing settings in HDR Merge and Stitch, and from an angle's full-screen viewer. Local alignment strength scales only the verified residual warp (0% leaves verified global alignment); motion tolerance scales JPEG log-stop and RAW radiometric rejection thresholds (0.5–2×); feathering controls the compatible outer motion transition. These are not generic sharpening or blur controls. Output exposure (-3 to +3 EV) affects the full-resolution tone-mapped PNG and TIFF, not scene-linear HDR/EXR. The viewer's separate exposure slider is a temporary relative offset.
+
+Changing settings invalidates old angle/panorama completion and exports, keeps the previous angle preview for comparison, and requires a new render. The settings apply to all HDR brackets in the workspace, including the panorama rebuild. Geometry settings participate in the registration cache key; merge and tone settings participate in the render key. Legacy projects retain defaults. SDR/direct stitching does not consume HDR tuning.
+
+Angle comparison supports any original bracket (RAW developed offline by LibRaw) or the previous complete merge, with linked relative zoom and pan. Original camera framing can differ: this is a visual comparison, not an aligned pixel-difference measurement. Two full-resolution decodes may increase memory usage; real device responsiveness and artifact diagnosis remain to be verified.
