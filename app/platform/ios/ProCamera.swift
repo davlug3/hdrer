@@ -105,9 +105,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         guard session.canAddOutput(output) else { error(reply, "Photo output unavailable."); return }
         session.addOutput(output)
         let format = device.activeFormat
-        if let largest = format.supportedMaxPhotoDimensions.max(by: {
-            Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height)
-        }) { output.maxPhotoDimensions = largest }
+        if #available(iOS 16.0, *) {
+            if let largest = format.supportedMaxPhotoDimensions.max(by: {
+                Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height)
+            }) { output.maxPhotoDimensions = largest }
+        }
         session.startRunning()
         guard session.isRunning, device.isExposureModeSupported(.custom),
               let pixel = output.availableRawPhotoPixelFormatTypes.first(where: {
@@ -178,7 +180,9 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         }
         let settings = AVCapturePhotoBracketSettings(rawPixelFormatType: pixel,
             processedFormat: nil, bracketedSettings: bracket)
-        settings.maxPhotoDimensions = output.maxPhotoDimensions
+        if #available(iOS 16.0, *) {
+            settings.maxPhotoDimensions = output.maxPhotoDimensions
+        }
         if let conn = output.connection(with: .video), conn.isVideoOrientationSupported {
             conn.videoOrientation = rotation
         }
