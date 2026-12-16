@@ -336,7 +336,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       clipped(out / "clipped.u8", area);
   size_t missing = 0, negative = 0, rejected = 0, protected_pixels=0;
   std::unique_ptr<Map> motion,expanded;
-  if(c.best&&!c.direct){
+  if(c.best&&!c.direct&&c.algorithm!=2){
     motion=std::make_unique<Map>(out/"motion.u8",area);
     expanded=std::make_unique<Map>(out/"motion-halo.u8",area);
     for(size_t j=0;j<area;++j){
@@ -393,6 +393,14 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto p = colors[i]->ptr<float>() + 3 * j;
       return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
     };
+    if(c.algorithm==1){
+      auto usable=[&](size_t i){return masks[i]->ptr<uint8_t>()[j]!=0;};
+      auto agree=[&](size_t i,size_t k){
+        auto a=sample(i),b=sample(k);
+        return cv::norm(a-b)<=.30*c.motion_tolerance*std::min(cv::norm(a),cv::norm(b))+.002/std::min(c.times[i],c.times[k]);
+      };
+      best=hdrer::majority_anchor(c.count,best,usable,agree,[&](size_t i){return c.times[i];});
+    }
     auto anchor = sample(best);
     // Keep the motion core sharp. Feather the two outer rings only among
     // radiometrically consistent observations; incompatible frames cannot
@@ -415,7 +423,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       if(alpha>=1&&i!=best){++rejected;continue;}
       double floor = .002 / std::min(c.times[i], c.times[best]);
       const double tolerance=(alpha>0?.12:.4)*c.motion_tolerance;
-      if (cv::norm(v - anchor) > tolerance * cv::norm(anchor) + floor) {
+      if (c.algorithm!=2 && cv::norm(v - anchor) > tolerance * cv::norm(anchor) + floor) {
         ++rejected;
         continue;
       }

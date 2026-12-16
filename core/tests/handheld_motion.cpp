@@ -29,5 +29,23 @@ int main(){
     if(!(quality[idx(cx+3,cy)]>quality[idx(cx+2,cy)]&&
          quality[idx(cx+2,cy)]>baseline[idx(cx+2,cy)]&&
          quality[idx(cx+3,cy)]<quality[idx(cx+5,cy)]))return 5;
+    // A reference-only moving object must not defeat two consistent exposures.
+    std::vector<uint8_t> c(w*h*3,180);
+    std::fill(b.begin(),b.end(),120);
+    for(int k=0;k<3;++k)a[idx(cx,cy)+k]=210;
+    hdrer_frame bracket[3]={{a.data(),mask.data(),w*3,w,1},
+        {b.data(),mask.data(),w*3,w,2},{c.data(),mask.data(),w*3,w,3}};
+    auto merge=[&](int algorithm,std::vector<float>& out,std::vector<uint8_t>& valid){
+        return hdrer::merge_edited(bracket,3,w,h,0,h,lut.data(),0,.4f,
+            out.data(),valid.data(),nullptr,nullptr,true,algorithm)==HDRER_OK;
+    };
+    if(!merge(0,baseline,m0)||!merge(1,quality,m1)||!merge(2,strip,m2))return 6;
+    const auto center=idx(cx,cy);
+    if(std::abs(quality[center]-60.f/255.f)>1e-5f||
+        !(baseline[center]>strip[center]&&strip[center]>quality[center])||m0!=m1||m1!=m2)return 7;
+    // Tied two-frame evidence keeps the preferred observation.
+    if(hdrer::merge_edited(bracket,2,w,h,0,h,lut.data(),0,.4f,
+        strip.data(),m2.data(),nullptr,nullptr,true,1)!=HDRER_OK||
+        std::abs(strip[center]-baseline[center])>1e-6f)return 8;
     std::cout<<"Handheld motion: core preserved, compatible outer transition feathered, strip parity\n";
 }

@@ -46,5 +46,5 @@ struct PhotoEdit {
 };
 
 hdrer_status merge_edited(const hdrer_frame*,size_t,uint32_t,uint32_t,uint32_t,
-    uint32_t,const float*,size_t,float,float*,uint8_t*,hdrer_merge_stats*,const PhotoEdit*,bool feather_motion=false);
+    uint32_t,const float*,size_t,float,float*,uint8_t*,hdrer_merge_stats*,const PhotoEdit*,bool feather_motion=false,int algorithm=0);
 }

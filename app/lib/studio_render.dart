@@ -44,6 +44,8 @@ class RenderPlan {
   final String? edits;
   final bool balance, level;
   final MergeSettings settings;
+  final List<MergeSettings>? angleSettings;
+  List<MergeSettings> get bracketSettings => angleSettings ?? List.filled(groups.length, settings);
   final ValidatedProjectConfig config;
 
   RenderPlan(
@@ -56,6 +58,7 @@ class RenderPlan {
     this.balance = false,
     this.level = false,
     this.settings = const MergeSettings(),
+    this.angleSettings,
     String lens = '',
     String focal = '',
   }) : config = validateProjectCreation(
@@ -67,7 +70,11 @@ class RenderPlan {
          lensText: lens,
          focalText: focal,
        ),
-       edits = encodeEdits(groups, photos);
+       edits = encodeEdits(groups, photos) {
+    if (angleSettings != null && angleSettings!.length != groups.length) {
+      throw ArgumentError('One settings row per angle is required.');
+    }
+  }
 
   // Source paths point at immutable, uniquely named workspace copies.
   Future<String> cached(Directory parent) async {
@@ -85,15 +92,17 @@ class RenderPlan {
       sources.add(files);
     }
     final useTuning = stack < 0 && method < 3;
-    String registrationFor(Object sources, int stack) => jsonEncode([2, sources, method, stack,
-      if (stack < 0 && method < 3 && settings.localStrength != 1) settings.registrationKey,
+    String registrationFor(Object sources, int stack, List<MergeSettings> angles) => jsonEncode([2, sources, method, stack,
+      if (stack < 0 && method < 3 && angles.any((a) => a.localStrength != 1))
+        angles.every((a) => a.localStrength == angles.first.localStrength)
+          ? angles.first.registrationKey : angles.map((a) => a.registrationKey).toList(),
       if (method == 2 && stack >= 0) edits]);
-    final registration = registrationFor(sources, stack);
+    final registration = registrationFor(sources, stack, bracketSettings);
     final key = jsonEncode([registration, projection, config.focalRatio,
       config.lensProfile, edits, 2, balance, level,
-      if (useTuning && settings.nativeConfig != const MergeSettings().nativeConfig) settings.renderKey]);
+      if (useTuning) encodeBracketSettings(bracketSettings, settings.outputEv)]);
     final angles = <String, String>{};
-    final angleKeys = [for (final group in sources) registrationFor([group], -1)];
+    final angleKeys = [for (var i = 0; i < sources.length; i++) registrationFor([sources[i]], -1, [bracketSettings[i]])];
     Directory? seed;
     await for (final entry in parent.list(followLinks: false)) {
       if (entry is! Directory) continue;
@@ -185,7 +194,7 @@ class RenderPlan {
       );
       await File('$path/quality.v1').writeAsString('1 ${balance ? 1 : 0} ${level ? 1 : 0}\n', flush: true);
       if (stack < 0 && method < 3) {
-        await File('$path/bracket.v1').writeAsString(settings.nativeConfig, flush: true);
+        await File('$path/brackets.v2').writeAsString(encodeBracketSettings(bracketSettings, settings.outputEv), flush: true);
       }
       if (edits != null) {
         await File('$path/edits.v1').writeAsString(edits!, flush: true);

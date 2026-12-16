@@ -1,3 +1,4 @@
+#include "consensus_anchor.h"
 #include "hdrer/project.h"
 #include "photo_edits.h"
 #include "hdrer/photo.h"
@@ -101,7 +102,8 @@ struct Map{
     void sync(){require(!writable|| (msync(data,length,MS_SYNC)==0&&fsync(fd)==0));}
 };
 using Photo=std::unique_ptr<hdrer_photo,decltype(&hdrer_photo_close)>;
-struct Config{bool direct=false,best=false,balance=false,level=false,feather=true; float local_strength=1.f,motion_tolerance=1.f,preview_ev=0.f;std::vector<hdrer::PhotoEdit> edits;size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
+struct BracketTuning{float local=1.f,tolerance=1.f; bool feather=true; int algorithm=0;};
+struct Config{bool direct=false,best=false,balance=false,level=false,feather=true; float local_strength=1.f,motion_tolerance=1.f,preview_ev=0.f; int algorithm=0;std::vector<BracketTuning> tuning;std::vector<hdrer::PhotoEdit> edits;size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
@@ -148,10 +150,27 @@ Config config(const fs::path& root){
         in>>std::ws;require(in.eof());
         c.feather=feather!=0;
     }
+    const auto per_angle=root/"brackets.v2";
+    if(fs::exists(per_angle)){
+        std::ifstream in(per_angle);size_t count=0;
+        require(!fs::exists(tuning)&&!c.direct&&c.stack_mode<0&&bool(in>>count>>c.preview_ev)
+            &&count==c.groups.size()&&std::abs(c.preview_ev)<=3);
+        for(size_t i=0;i<count;++i){
+            BracketTuning t;int feather=0;
+            require(bool(in>>t.local>>t.tolerance>>feather>>t.algorithm)
+                &&t.local>=0&&t.local<=1&&t.tolerance>=.5f&&t.tolerance<=2
+                &&(feather==0||feather==1)&&t.algorithm>=0&&t.algorithm<=2);
+            t.feather=feather!=0;c.tuning.push_back(t);
+        }
+        in>>std::ws;require(in.eof());
+        if(count==1){const auto& t=c.tuning.front();c.local_strength=t.local;
+            c.motion_tolerance=t.tolerance;c.feather=t.feather;c.algorithm=t.algorithm;}
+    }
     return c;
 }
 Config angle(const Config& c,size_t i){
-    Config a{};a.count=c.groups.at(i);a.method=c.method;a.direct=c.direct;a.best=c.best; a.local_strength=c.local_strength;a.motion_tolerance=c.motion_tolerance;a.feather=c.feather;a.preview_ev=c.preview_ev;
+    Config a{};a.count=c.groups.at(i);a.method=c.method;a.direct=c.direct;a.best=c.best; a.local_strength=c.local_strength;a.motion_tolerance=c.motion_tolerance;a.feather=c.feather;a.preview_ev=c.preview_ev;a.algorithm=c.algorithm;
+    if(!c.tuning.empty()){const auto& t=c.tuning.at(i);a.local_strength=t.local;a.motion_tolerance=t.tolerance;a.feather=t.feather;a.algorithm=t.algorithm;}
     a.offset=std::accumulate(c.groups.begin(),c.groups.begin()+i,size_t(0));
     if(!c.edits.empty())
         a.edits.assign(c.edits.begin()+a.offset,c.edits.begin()+a.offset+a.count);
@@ -287,7 +306,7 @@ void merge(const fs::path& directory,const fs::path& response_path,const fs::pat
                 mask.ptr<uint8_t>()[j]=f.mask[j];
                 covered+=f.mask[j]!=0;
             }
-        }else check(hdrer::merge_edited(a.frames.data(),a.frames.size(),s.w,s.h,first,rows,response.ptr<float>(),s.ref,.4f*c.motion_tolerance,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&stats,c.edits.empty()?nullptr:c.edits.data(),c.best&&c.feather));
+        }else check(hdrer::merge_edited(a.frames.data(),a.frames.size(),s.w,s.h,first,rows,response.ptr<float>(),s.ref,.4f*c.motion_tolerance,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&stats,c.edits.empty()?nullptr:c.edits.data(),c.best&&c.feather,c.algorithm));
         motion+=stats.motion_pixels;missing+=stats.missing_channels;covered+=stats.covered_pixels;
         tick(cb,ctx,first+rows,s.h);
     }

@@ -18,6 +18,18 @@ void main() {
     expect(tuned.copyWith(outputEv: 2).renderKey, isNot(tuned.renderKey));
   });
 
+  test('each angle has independent algorithm and geometry; panorama EV is shared', () {
+    const first = MergeSettings(algorithm: MergeAlgorithm.consensus, localStrength: .5, outputEv: 2);
+    const second = MergeSettings(algorithm: MergeAlgorithm.staticHdr, outputEv: -2);
+    expect(MergeSettings.fromJson(first.toJson()).algorithm, MergeAlgorithm.consensus);
+    expect(MergeSettings.fromJson(second.toJson()).algorithm, MergeAlgorithm.staticHdr);
+    expect(encodeBracketSettings([first, second], .5), '2 0.5\n0.5 1.0 1 1\n1.0 1.0 1 2\n');
+    expect(first.copyWith(algorithm: MergeAlgorithm.reference).registrationKey, first.registrationKey);
+    expect(first.copyWith(algorithm: MergeAlgorithm.reference).renderKey, isNot(first.renderKey));
+    expect(encodeBracketSettings([first.copyWith(outputEv: -3), second], .5),
+      encodeBracketSettings([first, second], .5));
+  });
+
   testWidgets('settings reset and apply only on confirmation', (tester) async {
     MergeSettings? result;
     final initial = const MergeSettings(outputEv: 2, feather: false);

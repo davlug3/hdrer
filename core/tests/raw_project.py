@@ -121,9 +121,13 @@ def test(lib, root):
     np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
     assert lib.hdrer_project_reset(bytes(project),2)==0
     (project/'quality.v1').write_text('1 0 0')
-    (project/'bracket.v1').write_text('1 1.5 0 1')
+    (project/'brackets.v2').write_text('1 1\n1 1.5 0 1\n')
     run(project,2)
     assert (project/'merge/motion.txt').is_file()
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    (project/'brackets.v2').write_text('1 0\n1 1 1 2\n')
+    run(project,2)
+    assert not (project/'merge/motion.txt').exists()
     np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
     other = [root/'b1.dng', root/'b2.dng']
     for f, ev in zip(other, [1,2]):

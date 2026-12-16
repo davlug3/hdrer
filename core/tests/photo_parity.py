@@ -417,6 +417,10 @@ def grouped_project_test(lib,callback,progress,cancel):
         bad=(C.c_uint32*2)(3,2)
         assert lib.hdrer_project_create_grouped(r,array,4,bad,2,1)!=0 and not root.exists()
         assert lib.hdrer_project_create_grouped(r,array,4,groups,2,1)==0
+        settings=root/"brackets.v2"
+        settings.write_text("1 0\n0 1 1 1\n")
+        assert lib.hdrer_project_run(r,0,progress,None)!=0
+        settings.write_text("2 0\n0 1 1 1\n0 1 1 2\n")
         for stage in range(5):
             assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
             assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==stage+1

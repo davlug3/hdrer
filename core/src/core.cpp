@@ -1,4 +1,5 @@
 #include "photo_edits.h"
+#include "consensus_anchor.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -37,11 +38,12 @@ Observation observe(const hdrer_frame& f,const float* lut,uint32_t x,uint32_t y)
 }
 
 Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
-                  size_t reference,uint32_t x,uint32_t y,float stops,const hdrer::PhotoEdit* edits) {
+                  size_t reference,uint32_t x,uint32_t y,float stops,const hdrer::PhotoEdit* edits,int algorithm) {
     Pixel p{};
     Color fallback{},numerator{},originalAnchor{};
     std::array<bool,3> recoverable{};
     float fallback_score=-1,denominator=0;
+    size_t anchor_index=reference;
     bool coherent=false;
     // Stable reference-first ordering, exactly like radiance.py.
     auto index=[&](size_t k){return k==0?reference:k<=reference?k-1:k;};
@@ -54,7 +56,7 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         float quality=float(o.well)+(i==reference&&o.well>12?128.f:0.f);
         const Color original=o.value;
         if(edits) edits[i].apply(o.value.data(),frames[i].seconds);
-        if(o.good&&quality>p.anchor_score){originalAnchor=original;p.anchor=o.value;p.anchor_score=quality;}
+        if(o.good&&quality>p.anchor_score){originalAnchor=original;p.anchor=o.value;p.anchor_score=quality;anchor_index=i;}
         float score=float(o.count*128+o.well)+(i==reference?.01f:0.f);
         if(o.valid&&score>fallback_score){fallback=o.value;fallback_score=score;}
     }
@@ -74,6 +76,29 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         }
         denominator+=weight;
     }
+    // Only contested pixels need the extra consensus search. Keep the
+    // original reference when it belongs to the majority or evidence ties.
+    if(algorithm==1&&p.motion){
+        std::array<Observation,250> samples{};
+        for(size_t i=0;i<count;++i)samples[i]=observe(frames[i],lut,x,y);
+        auto usable=[&](size_t i){return samples[i].good&&samples[i].well>12;};
+        auto agree=[&](size_t i,size_t j){
+            for(size_t k=0;k<3;++k)
+                if(std::abs(std::log2(std::max(samples[i].value[k],epsilon))-
+                            std::log2(std::max(samples[j].value[k],epsilon)))>stops)return false;
+            return true;
+        };
+        if(usable(anchor_index)){
+            size_t best=hdrer::majority_anchor(count,anchor_index,usable,agree,
+                [&](size_t i){return samples[i].well;});
+            if(best!=anchor_index){
+                p.anchor=samples[best].value;
+                if(edits)edits[best].apply(p.anchor.data(),frames[best].seconds);
+                p.anchor_score=float(samples[best].well);
+            }
+        }
+    }
+    if(algorithm==2)p.motion=0; // static exposure-weighted HDR, not SDR
     p.covered=fallback_score>=0;
     p.no_coherent=p.covered&&!coherent;
     for(size_t c=0;c<3;++c){
@@ -99,11 +124,11 @@ extern "C" uint32_t hdrer_core_abi_version(void){return HDRER_CORE_ABI_VERSION;}
 
 hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
     uint32_t width,uint32_t height,uint32_t first,uint32_t rows,const float* lut,
-    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats,const PhotoEdit* edits,bool feather_motion){
+    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats,const PhotoEdit* edits,bool feather_motion,int algorithm){
     if(!frames||!lut||!output||!coverage||count<1||count>250||reference>=count||
        !width||!height||width>max_side||height>max_side||uint64_t(width)*height>max_pixels||
        first>=height||!rows||rows>128||rows>height-first||
-       !std::isfinite(stops)||stops<0)return HDRER_INVALID_ARGUMENT;
+       !std::isfinite(stops)||stops<0||algorithm<0||algorithm>2)return HDRER_INVALID_ARGUMENT;
     for(size_t k=0;k<768;++k)if(!std::isfinite(lut[k])||lut[k]<=0)return HDRER_INVALID_ARGUMENT;
     const float max_lut=*std::max_element(lut,lut+768);
     for(size_t i=0;i<count;++i){
@@ -118,7 +143,7 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
         std::vector<Pixel> pixels(size_t(bottom-top)*width);
         for(uint32_t y=top;y<bottom;++y)
             for(uint32_t x=0;x<width;++x)
-                pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,stops,edits);
+                pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,stops,edits,algorithm);
         // Separable 7x7 dilation; use only the strip plus halo, not a full-frame mask.
         std::vector<uint8_t> horizontal(pixels.size());
         for(uint32_t y=top;y<bottom;++y)
