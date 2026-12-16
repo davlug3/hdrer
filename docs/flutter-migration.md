@@ -11,3 +11,8 @@ Acceptance gates:
 6. Only then consider retiring the native UIs.
 
 Keep local uncommitted Android calibration work intact. The Flutter branch is independent.
+
+Current status notes:
+- Android ARM64 debug APK build and native library/LibRaw license packaging are configured and verified.
+- Pro Camera RAW capture, Saved captures export/deletion, lens profile presets, and Process tab diagnostics are wired in `app/lib/`.
+- iOS 16.0+ availability guards for photo dimension APIs are added in `app/platform/ios/ProCamera.swift`; full iOS CI/device validation and Android device stage/export checks remain in progress.

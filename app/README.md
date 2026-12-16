@@ -2,9 +2,9 @@
 
 Shared Flutter UI and Dart FFI client for the existing HDRer C ABI. This branch is experimental: no replacement of the existing native apps yet.
 
-The first slice includes explicit angle imports, grouped HDR / rotational projects, SDR stacks, project reopening, stage progress, cancellation and confirmed generated-stage resets.
+The studio includes explicit angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS) with live bracket/stack EV readouts, Saved captures management (add angle, export originals, and delete saved capture sets), calibrated lens profile presets, project diagnostics in the Process tab, project reopening, stage progress, cancellation and confirmed generated-stage resets.
 
-Remaining: Android/iOS native library packaging, calibrated lens profiles, automatic photo grouping, previews/export parity, cleanup, tests and signed device builds. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
+Remaining: physical Android/iOS device validation (including real-camera RAW brackets, moving subjects, memory limits, and timing), iOS CI runner symbol verification, automatic photo grouping polish, additional tests, and signed release builds. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
 
 Do not ship until device validation and feature parity. Flutter and package versions are provisional until the SDK resolves the dependencies and the lockfile is committed.
 
@@ -40,4 +40,4 @@ For desktop testing use CMake options `-DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON 
 
 For the additional camera checks, substitute the matching original from [raw.pixls.us](https://raw.pixls.us/) using the sample ID above. Sony ILCE-7S sample 1582 lacks aperture data and tests rejection. The test verifies the file SHA-256 before decoding. It checks dimensions, decoder selection and the 95th percentile of absolute channel error on sampled midtones after daylight gain normalization. The threshold is 0.002 on a 0–1 scale. Samples remain outside the repository.
 
-Real-camera DNG brackets, moving subjects, memory limits, Flutter runner builds and iPhone validation remain pending.
+Real-camera DNG brackets, moving subjects, memory limits, iOS CI runner symbol checks and iPhone validation remain pending.
