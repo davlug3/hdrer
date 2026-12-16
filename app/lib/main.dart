@@ -263,7 +263,7 @@ class _StudioState extends State<Studio> {
       _ => ['jpg', 'jpeg', 'png', 'dng', 'nef', 'arw', 'cr2', 'cr3', 'raf'],
     };
     final picked = useMediaPicker
-        ? await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.image)
+        ? await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png'])
         : await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: allowedExts);
     if (picked == null) { return; }
 
