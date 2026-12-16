@@ -41,7 +41,7 @@ These commands produce display-referred SDR, not reconstructed HDR. For people r
 
 ## HDRer Studio
 
-Run `python webui.py` and open `http://127.0.0.1:8765/`. Create a project, select photos from the Android browser file picker, and analyze. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
+Run `python webui.py` and open `http://127.0.0.1:8765/` for the web studio, or use the Flutter studio in `app/` organized into five windows (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) with an **Organize** modal, per-photo pre-process editing, and **Pro Camera** RAW capture. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
 
 Choose a processing mode and quality preset. Automatic projection selects planar for ordinary stitching and spherical for HDR stitching. Single-angle jobs need no projection. You can choose projection and crop settings manually.
 
