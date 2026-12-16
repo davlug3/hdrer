@@ -113,9 +113,56 @@ def run(path):
     curve=np.zeros((256,3),np.float32)
     assert lib.hdrer_calibrate_response(frames,len(frames),64,64,ptr(curve,F32))==0
     assert np.isfinite(curve).all() and np.all(curve>0) and np.all(np.diff(curve,axis=0)>=0)
+    handheld_registration_test(lib)
     analysis_test(lib)
     project_test(lib)
     print("Native photo module: EXIF endian parity, metadata gate, decode, translation, strip mask and calibrated LUT passed")
+
+
+def handheld_registration_test(lib):
+    """Geometry baseline: imperfect brackets, not a tripod-only image pair."""
+    rng = np.random.default_rng(1701)
+    h, w = 420, 640
+    # Smooth textured scene with local high-contrast structure at several scales.
+    scene = cv.GaussianBlur(rng.uniform(.025, .70, (h, w)).astype(np.float32), (5, 5), .9)
+    for _ in range(120):
+        x, y = rng.integers([12, 12], [w-12, h-12])
+        cv.circle(scene, (int(x), int(y)), int(rng.integers(3, 12)), float(rng.uniform(.025, .85)), -1)
+    scene = cv.GaussianBlur(scene, (3, 3), .5)
+
+    def encode(linear, exposure):
+        v = np.clip(linear * exposure, 0, 1)
+        srgb = np.where(v <= .0031308, 12.92*v, 1.055*v**(1/2.4)-.055)
+        return np.ascontiguousarray(np.repeat(np.round(srgb*255).astype(np.uint8)[..., None], 3, axis=2))
+
+    target = encode(scene, 1.)
+    points = np.float32([(x, y) for x in range(80, w-60, 80) for y in range(60, h-40, 60)]).reshape(-1, 1, 2)
+    for ev_scale, angle, dx, dy, px, py in (
+        (.47, 1.7, 12., -8., .000025, -.000020),
+        (1.82, -1.3, -14., 9., -.000018, .000025),
+    ):
+        known = np.vstack([cv.getRotationMatrix2D((w/2, h/2), angle, 1.), [px, py, 1.]])
+        known[:2, 2] += [dx, dy]
+        observed = cv.warpPerspective(scene, known, (w, h), flags=cv.INTER_LINEAR)
+        # Moving foreground: do not let it determine the global alignment.
+        observed[135:193, 325:395] = .92 if ev_scale < 1 else .015
+        source = encode(observed, ev_scale)
+        result = np.zeros((3, 3), np.float64)
+        info = Registration()
+        assert lib.hdrer_register_pair(ptr(source,U8),w,h,w*3,ptr(target,U8),w,h,w*3,ptr(result,C.POINTER(C.c_double)),C.byref(info)) == 0
+        expected = cv.perspectiveTransform(points, known)
+        recovered = cv.perspectiveTransform(expected, result)
+        errors = np.linalg.norm((recovered-points).reshape(-1,2), axis=1)
+        median, p95 = np.percentile(errors, [50, 95])
+        assert median < 1.5 and p95 < 3.0, (ev_scale, median, p95, info.model)
+        color = np.empty_like(source)
+        mask = np.empty((h,w), np.uint8)
+        for first in range(0,h,37):
+            rows = min(37,h-first)
+            assert lib.hdrer_warp_rows(ptr(source,U8),w,h,w*3,w,h,ptr(result,C.POINTER(C.c_double)),first,rows,ptr(color[first:],U8),ptr(mask[first:],U8)) == 0
+        coverage = np.count_nonzero(mask)/mask.size
+        assert .85 < coverage < 1., coverage
+        print(f"Handheld registration: exposure {ev_scale:.2f}, median {median:.3f}px, p95 {p95:.3f}px, coverage {coverage:.1%}")
 
 
 def analysis_test(lib):

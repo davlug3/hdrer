@@ -3,6 +3,8 @@
 Offline, full-resolution, shared native core, with Python/Termux retained as reference.
 Status labels: implemented primitive, integrated, validated on device. Never conflate them.
 
+**First-class quality requirement:** [imperfect handheld exposure brackets](handheld-brackets.md). Global alignment alone is not sufficient for local parallax or independently moving subjects.
+
 | Wave | Deliverables | Acceptance gate |
 | --- | --- | --- |
 | 1 | Native stack averaging, majority/clean plate; automatic grouping, RAW, registration parity | numerical parity, invalid masks, motion, real brackets |

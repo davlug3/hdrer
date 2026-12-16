@@ -3,6 +3,7 @@
 - Native Termux ARM64 without root or a display is the primary runtime. Desktop Linux is secondary.
 - Prefer official Termux packages; never assume Linux manylinux wheels work on Android.
 - Preserve originals. No silent resampling, clipping, output overwrite or fallback from true HDR to SDR.
+- Treat imperfect handheld exposure brackets as a first-class HDR workflow, for both JPEG/PNG and supported RAW. Do not assume tripod alignment, equal EV spacing, or a static scene. Test camera shake, rotation, mild perspective/parallax, subject movement and partial coverage. Maintain sharp static detail, coherent local deghosting, explicit masks, and correct scene-linear exposure normalization. Report unverifiable alignment rather than silently accepting it. See docs/handheld-brackets.md.
 - Maintain explicit masks, scene-linear float32 radiance, common camera response and exposure scale.
 - Separate registration proxies from full-resolution rendering. No independent per-view tone mapping before a true HDR stitch.
 - Distinguish planar prototype, spherical geometry, exposure fusion and true HDR in docs and CLI.

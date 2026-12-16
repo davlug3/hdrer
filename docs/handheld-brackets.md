@@ -1,0 +1,28 @@
+# Imperfect handheld brackets — core quality requirement
+
+HDRer must support real handheld exposure brackets, not merely tripod-perfect inputs. This is a product requirement for individual-angle HDR merge and grouped HDR panorama workflows, covering JPEG/PNG with trustworthy exposure metadata and supported camera RAW. Output quality takes precedence over processing speed. OpenCV stays at 5.1; LibRaw and processing remain offline.
+
+## Expected behavior
+
+- Handle small-to-moderate camera translation in the image plane, roll, mild perspective differences and subpixel shifts. Different focal lengths, extreme perspective and insufficient overlap must produce an explicit warning or rejection, not invented alignment.
+- Use measured shutter times, including irregular EV intervals and unordered captures. Keep one sensor/lens/photometric calibration; changing ISO/aperture, inconsistent camera processing, or unknown metadata must be rejected or explicitly modeled before acceptance. Never guess exposure values.
+- Preserve sharp signage, foliage and structural edges. Use geometrically verified global registration and confidence-gated local residual alignment, not unrestricted motion warps or artificial sharpening.
+- Separate camera geometry from subject movement and depth/parallax. Protect moving people, vehicles, foliage and water with spatially coherent source selection, occlusion-aware confidence and explicit valid coverage.
+- Preserve highlight/shadow detail, common scene-linear radiance, source resolution and originals. Raise a warning for unsupported or unobservable regions. Do not fall back silently to SDR.
+- Keep cancellation, resource bounds and stage recovery. Provide per-frame alignment, reference selection, overlap, residual error, motion, saturation and coverage diagnostics.
+
+## Current implementation and gaps
+
+The native bracket path estimates similarity/affine/homography from mutual RootSIFT features with geometric checks, or a verified phase-translation fallback. It ranks reference frames, retries candidates and warps with validity masks. JPEG/PNG and RAW have separate radiance merge/deghosting implementations. Panorama local seam/mesh refinement is distinct from within-bracket registration. Full-resolution scene-linear samples remain the master.
+
+A single global transform cannot explain depth-dependent parallax, independently moving subjects, or rolling-shutter distortion. The current hard spatial motion/anchor decisions can produce transitions around fine edges. The displayed screenshot suggests halos/tonal patches but does not establish which stage caused them. Do not claim these defects are fixed without comparing the original bracket, aligned frames, coverage/motion masks, linear master and display preview.
+
+## Acceptance and development sequence
+
+1. Establish repeatable synthetic and real handheld datasets. Include uneven exposure spacing, rotation, mild perspective/translation, local moving foreground, low texture, deep shadows, saturated highlights and incomplete overlap. Start with moderate global motion; expand to depth-dependent parallax and rolling shutter separately.
+2. Measure full-resolution static-landmark reprojection error (median and 95th percentile) and overlap. Add multi-scale alignment refinement and local confidence/occlusion checks; compare against global-only baseline. Reject unverifiable local corrections.
+3. Evaluate static-region radiance error and edge preservation against known ground truth. Test exposure-normalized deghosting with moving subjects and no single fully usable exposure. Record motion-mask consistency, ghosting, clipped/missing observations and any coverage sacrifice; don't count inpainted or invented pixels as coverage.
+4. Compare linear-master and exposure-adjusted preview crops to distinguish merge artifacts from display/tone-mapping artifacts. Review fine texture and local color transitions at 100% zoom; verify no destructive preview changes. Add real RAW and JPEG samples with permission and keep private originals outside the repository.
+5. Run Python regressions, native OpenCV 5.1/LibRaw tests and Android/iOS CI. Verify actual handset output, memory/elapsed time, preview responsiveness and failure messages before labeling the workflow device-validated.
+
+The new deterministic native geometry fixture establishes a limited baseline for translation/rotation/perspective, irregular exposure and a moving occluder; it is not a passing criterion for local parallax or full deghosting quality. Device quality validation is pending.
