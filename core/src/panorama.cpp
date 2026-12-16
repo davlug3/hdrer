@@ -185,7 +185,13 @@ hdrer_status hdrer::planar_seamed_rows(const hdrer_panorama_view* views,size_t c
             for(size_t i=0;i<count;++i){
                 const auto& v=views[i];P p;
                 auto d=sampling?sampling->offset(i,x,first+y):std::array<double,2>{0,0};
-                if(!project(inverses[i],P(x+d[0],first+y+d[1]),p)||p.x<0||p.y<0||p.x>v.width-1.||p.y>v.height-1.)continue;
+                auto inside=[&](P point){return point.x>=0&&point.y>=0&&point.x<=v.width-1.&&point.y<=v.height-1.;};
+                if(!project(inverses[i],P(x+d[0],first+y+d[1]),p)||!inside(p)){
+                    if(!(d[0]||d[1])||!project(inverses[i],P(x,first+y),p)||!inside(p))continue;
+                }
+                if((d[0]||d[1])&&!v.mask[size_t(std::lround(p.y))*v.mask_stride+size_t(std::lround(p.x))]){
+                    if(!project(inverses[i],P(x,first+y),p)||!inside(p))continue;
+                }
                 int x0=int(std::floor(p.x)),y0=int(std::floor(p.y));double dx=p.x-x0,dy=p.y-y0;
                 double local[3]={},valid=0;
                 for(int j=0;j<2;++j)for(int k=0;k<2;++k){

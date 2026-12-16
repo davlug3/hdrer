@@ -457,6 +457,7 @@ size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
             for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){int global=x0+int(x);if(periodic)global=(global%int(w)+int(w))%int(w);auto label=seam.at(uint32_t(global),y+top);selection.at<uint8_t>(y,x)=valid.at<uint8_t>(y,x)&&(!label||label==i+1);}
             bands.add(color,valid,selection);
         }
+        bands.prepare();
         for(uint32_t y=0;y<rows;++y)for(uint32_t x=left;x<right;++x){if(bands.reconstruct(int(x)-x0,first+y-top,output+(size_t(y)*w+x)*3))++changed;}
         tick(cb,ctx,first,h);
     }
@@ -594,7 +595,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
                 int count=cv::countNonZero(overlap);if(count>largest){largest=count;anchor=j;}
             }
             if(anchor<n)fields[i]=overlap_mesh(proxies[anchor],proxies[i],scale);
-            report<<i<<" controls "<<std::count_if(fields[i].nodes.begin(),fields[i].nodes.end(),[](auto v){return v[0]!=0||v[1]!=0;})<<"\n";
+            report<<i<<" controls "<<std::count_if(fields[i].nodes.begin(),fields[i].nodes.end(),[](auto v){return v[0]!=0||v[1]!=0;})<<" row model "<<fields[i].row_model<<"\n";
         }
         if(periodic)report<<"Mesh skipped for closed 360-degree canvas\n";
         save(out/"mesh.txt",report.str());

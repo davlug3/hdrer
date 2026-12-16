@@ -880,7 +880,7 @@ class _StudioState extends State<Studio> {
           subtitle: const Text('Linear RGB with coverage alpha'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(0), child: const Text('Export')))),
         Card(child: ListTile(title: const Text('TIFF · 16-bit'),
-          subtitle: const Text('Display RGB with coverage alpha'),
+          subtitle: const Text('Display RGB with coverage alpha. HDR is tone mapped; SDR is clamped.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(1), child: const Text('Export')))),
       ],
       if (File('$root/preview/preview.png').existsSync())

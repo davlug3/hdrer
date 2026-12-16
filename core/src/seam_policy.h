@@ -13,12 +13,42 @@ struct WarpField {
     uint32_t cols=0,rows=0;
     double scale=1,step=24;
     std::vector<std::array<float,2>> nodes;
+    bool row_model=false;
     std::array<double,2> offset(double x,double y)const{
         if(nodes.empty())return {0,0};
         x=std::clamp((x+.5)*scale/step,0.,double(cols-1));
         y=std::clamp((y+.5)*scale/step,0.,double(rows-1));
         unsigned a=unsigned(x),b=unsigned(y),c=std::min(a+1,cols-1),d=std::min(b+1,rows-1);
         double dx=x-a,dy=y-b;
+        // Do not interpolate across distinct local motion layers (a likely
+        // foreground/background discontinuity). Taper to global geometry
+        // when two incompatible displacement hypotheses have similar support.
+        const size_t indices[4]={size_t(b)*cols+a,size_t(b)*cols+c,size_t(d)*cols+a,size_t(d)*cols+c};
+        const double weights[4]={(1-dy)*(1-dx),(1-dy)*dx,dy*(1-dx),dy*dx};
+        int anchor=-1;double largest=0;
+        for(int i=0;i<4;++i)if((nodes[indices[i]][0]||nodes[indices[i]][1])&&weights[i]>largest){
+            largest=weights[i];anchor=i;
+        }
+        if(anchor>=0){
+            double agree=0,disagree=0;
+            for(int i=0;i<4;++i){
+                const auto& n=nodes[indices[i]];const auto& ref=nodes[indices[anchor]];
+                if(n[0]||n[1]){
+                    if(std::hypot(n[0]-ref[0],n[1]-ref[1])>1.5)disagree+=weights[i];
+                    else agree+=weights[i];
+                }
+            }
+            if(disagree>.15){
+                if(agree<2*disagree)return {0,0};
+                std::array<double,2> v{};
+                for(int i=0;i<4;++i){
+                    const auto& n=nodes[indices[i]];const auto& ref=nodes[indices[anchor]];
+                    if(std::hypot(n[0]-ref[0],n[1]-ref[1])<=1.5)
+                        for(int k=0;k<2;++k)v[k]+=n[k]*weights[i]/scale;
+                }
+                return v;
+            }
+        }
         std::array<double,2> result{};
         for(int k=0;k<2;++k)
             result[k]=((1-dy)*((1-dx)*nodes[size_t(b)*cols+a][k]+dx*nodes[size_t(b)*cols+c][k])+

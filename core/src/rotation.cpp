@@ -46,29 +46,36 @@ hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,si
             double world[3]={radial*std::sin(theta),vertical,radial*std::cos(theta)};
             hdrer::BlendSample samples[16];size_t used=0;
             for(size_t i=0;i<count;++i){
-                const auto& a=views[i];double camera[3]={};
-                double corrected[3]={world[0],world[1],world[2]};
+                const auto& a=views[i];
+                auto project=[&](const double* ray,double& sx,double& sy){
+                    double camera[3]={};
+                    for(int j=0;j<3;++j)for(int k=0;k<3;++k)camera[j]+=a.rotation[k*3+j]*ray[k];
+                    if(camera[2]<=1e-10)return false;
+                    double nx=camera[0]/camera[2],ny=camera[1]/camera[2];
+                    if(distortion){
+                        const auto& d=distortion[i];double r2=nx*nx+ny*ny;
+                        double radial=1+r2*(d.k1+r2*(d.k2+r2*d.k3));
+                        if(!std::isfinite(radial)||radial<=0)return false;
+                        double dx=nx*radial+2*d.p1*nx*ny+d.p2*(r2+2*nx*nx);
+                        double dy=ny*radial+d.p1*(r2+2*ny*ny)+2*d.p2*nx*ny;
+                        nx=dx;ny=dy;
+                    }
+                    sx=a.fx*nx+a.cx;sy=a.fy*ny+a.cy;
+                    return std::isfinite(sx)&&std::isfinite(sy)&&sx>=0&&sy>=0&&sx<=a.width-1.&&sy<=a.height-1.;
+                };
+                double sx=0,sy=0;bool used_warp=false;
                 if(sampling){
                     auto d=sampling->offset(i,x,first+y);
-                    double t=theta+d[0]/scale,z=v+d[1]/scale;
-                    if(projection==HDRER_SPHERICAL&&(z< -pi/2||z>pi/2))continue;
-                    double r=projection==HDRER_SPHERICAL?std::cos(z):1.;
-                    corrected[0]=r*std::sin(t);corrected[1]=projection==HDRER_SPHERICAL?std::sin(z):z;
-                    corrected[2]=r*std::cos(t);
+                    if(d[0]||d[1]){
+                        double t=theta+d[0]/scale,z=v+d[1]/scale;
+                        if(projection!=HDRER_SPHERICAL||(z>=-pi/2&&z<=pi/2)){
+                            double r=projection==HDRER_SPHERICAL?std::cos(z):1.;
+                            double corrected[3]={r*std::sin(t),projection==HDRER_SPHERICAL?std::sin(z):z,r*std::cos(t)};
+                            used_warp=project(corrected,sx,sy)&&a.mask[size_t(std::lround(sy))*a.mask_stride+size_t(std::lround(sx))];
+                        }
+                    }
                 }
-                for(int j=0;j<3;++j)for(int k=0;k<3;++k)camera[j]+=a.rotation[k*3+j]*corrected[k];
-                if(camera[2]<=1e-10)continue;
-                double nx=camera[0]/camera[2],ny=camera[1]/camera[2];
-                if(distortion){
-                    const auto& d=distortion[i];double r2=nx*nx+ny*ny;
-                    double radial=1+r2*(d.k1+r2*(d.k2+r2*d.k3));
-                    if(!std::isfinite(radial)||radial<=0)continue;
-                    double dx=nx*radial+2*d.p1*nx*ny+d.p2*(r2+2*nx*nx);
-                    double dy=ny*radial+d.p1*(r2+2*ny*ny)+2*d.p2*nx*ny;
-                    nx=dx;ny=dy;
-                }
-                double sx=a.fx*nx+a.cx,sy=a.fy*ny+a.cy;
-                if(!std::isfinite(sx)||!std::isfinite(sy)||sx<0||sy<0||sx>a.width-1.||sy>a.height-1.)continue;
+                if(!used_warp&&!project(world,sx,sy))continue;
                 uint32_t x0=uint32_t(std::floor(sx)),y0=uint32_t(std::floor(sy));
                 double dx=sx-x0,dy=sy-y0,local[3]={},valid=0;
                 for(uint32_t j=0;j<2;++j)for(uint32_t k=0;k<2;++k){

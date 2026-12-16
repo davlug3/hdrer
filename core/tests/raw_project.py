@@ -119,6 +119,11 @@ def test(lib, root):
     np.testing.assert_allclose(edited,data*2,rtol=1e-5)
     assert (project/'master/panorama.hdr').read_bytes()!=original
     np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    (project/'quality.v1').write_text('1 0 0')
+    run(project,2)
+    assert (project/'merge/motion.txt').is_file()
+    np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
     other = [root/'b1.dng', root/'b2.dng']
     for f, ev in zip(other, [1,2]):
         dng(f, ev, shift=-192)

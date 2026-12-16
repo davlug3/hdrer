@@ -12,6 +12,7 @@ class MultibandTile {
     std::array<cv::Mat,4> sums,weights;
     cv::Mat count,low,high;
     bool guard;
+    cv::Mat conflict;
     static cv::Mat smooth(const cv::Mat& m,int k){
         if(k==1)return m;
         cv::Mat result;cv::GaussianBlur(m,result,cv::Size(k,k),0,0,cv::BORDER_REPLICATE);return result;
@@ -48,18 +49,20 @@ public:
             if(b<3)prev=next;
         }
     }
+    void prepare(){
+        if(!guard)return;
+        conflict=cv::Mat::zeros(size,CV_8U);
+        for(int y=0;y<size.height;++y)for(int x=0;x<size.width;++x)if(count.at<uint8_t>(y,x)>=2){
+            auto a=low.at<cv::Vec3f>(y,x),b=high.at<cv::Vec3f>(y,x);
+            for(int k=0;k<3;++k)if(b[k]-a[k]>.25f*std::max(b[k],1e-6f))conflict.at<uint8_t>(y,x)=255;
+        }
+        cv::dilate(conflict,conflict,cv::Mat::ones(5,5,CV_8U));
+    }
     // Preserve baseline at sole-source pixels or if any band is unsupported.
     // No clipping: reject invalid reconstruction and keep verified radiance.
     bool reconstruct(int x,int y,float* result)const{
         if(count.at<uint8_t>(y,x)<2)return false;
-        if(guard){
-            // Keep the robust selected observation around disagreement.
-            for(int yy=std::max(0,y-2);yy<=std::min(size.height-1,y+2);++yy)
-                for(int xx=std::max(0,x-2);xx<=std::min(size.width-1,x+2);++xx)if(count.at<uint8_t>(yy,xx)>=2){
-                    auto a=low.at<cv::Vec3f>(yy,xx),b=high.at<cv::Vec3f>(yy,xx);
-                    for(int k=0;k<3;++k)if(b[k]-a[k]>.25f*std::max(b[k],1e-6f))return false;
-                }
-        }
+        if(guard&&!conflict.empty()&&conflict.at<uint8_t>(y,x))return false;
         cv::Vec3d v(0,0,0);
         for(int b=0;b<4;++b){double w=weights[b].at<double>(y,x);if(w<=1e-12)return false;v+=sums[b].at<cv::Vec3d>(y,x)/w;}
         for(int c=0;c<3;++c)if(!std::isfinite(v[c])||v[c]<0||v[c]>std::numeric_limits<float>::max())return false;

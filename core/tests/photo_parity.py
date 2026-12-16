@@ -284,6 +284,19 @@ def grouped_project_test(lib,callback,progress,cancel):
         np.testing.assert_allclose(row[1:].T,linear[0]*(mask[0,:,None]!=0),atol=1e-7)
         assert lib.hdrer_project_export_v1(bytes(direct),bytes(exr),0,0)!=0
         assert exr.read_bytes()==data
+        # Ordinary JPEG inputs, with a known small display exposure offset.
+        jp=parent/"view-a.jpg";jq=parent/"view-b.jpg"
+        assert cv.imwrite(str(jp),scene[:,200:200+w])
+        assert cv.imwrite(str(jq),np.round(scene[:,:w]*1.10).astype(np.uint8))
+        balanced=parent/"balanced"
+        assert lib.hdrer_project_create_grouped(bytes(balanced),(C.c_char_p*2)(bytes(jp),bytes(jq)),2,sizes,2,3)==0
+        (balanced/"quality.v1").write_text("1 1 0")
+        for stage in range(3):
+            assert lib.hdrer_project_run(bytes(balanced),stage,progress,None)==0,stage
+        gains=(balanced/"merge/balance.txt").read_text().splitlines()
+        correction=list(map(float,gains[1].split()[-3:]))
+        assert all(.70<g<.95 for g in correction),correction
+        assert (balanced/"merge/mesh.txt").is_file()
         bad=(C.c_uint32*2)(3,2)
         assert lib.hdrer_project_create_grouped(r,array,4,bad,2,1)!=0 and not root.exists()
         assert lib.hdrer_project_create_grouped(r,array,4,groups,2,1)==0

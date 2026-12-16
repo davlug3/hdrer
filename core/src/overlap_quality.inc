@@ -86,8 +86,22 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
         for(int yy=0;yy<corr.rows;++yy)for(int xx=0;xx<corr.cols;++xx)
             if(std::abs(xx-peak.x)>1||std::abs(yy-peak.y)>1)runner=std::max(runner,double(corr.at<float>(yy,xx)));
         if(score-runner<.045)continue;
+        // Reject one-way matches and fit the NCC maximum to subpixel accuracy.
+        cv::Rect shifted=patch+cv::Point(peak.x-search,peak.y-search);
+        if(shifted.x-r+radius<0||shifted.y-r+radius<0||
+           shifted.x+shifted.width+search>a.gray.cols||shifted.y+shifted.height+search>a.gray.rows)continue;
+        cv::Rect reverse_window(shifted.x-search,shifted.y-search,2*r+1,2*r+1);
+        if(cv::countNonZero(a.mask(reverse_window))!=reverse_window.area())continue;
+        cv::Mat reverse;cv::matchTemplate(a.gray(reverse_window),b.gray(shifted),reverse,cv::TM_CCOEFF_NORMED);
+        cv::Point back;double reverse_score;cv::minMaxLoc(reverse,nullptr,&reverse_score,nullptr,&back);
+        if(reverse_score<.82||std::hypot(back.x+peak.x-2*search,back.y+peak.y-2*search)>1.)continue;
+        auto fit=[](double l,double m,double r){
+            double denom=l-2*m+r;return denom< -1e-6?std::clamp(.5*(l-r)/denom,-.5,.5):0.;
+        };
+        double dx=peak.x-search+fit(corr.at<float>(peak.y,peak.x-1),score,corr.at<float>(peak.y,peak.x+1));
+        double dy=peak.y-search+fit(corr.at<float>(peak.y-1,peak.x),score,corr.at<float>(peak.y+1,peak.x));
         size_t j=size_t(y)*f.cols+x;
-        f.nodes[j]={float(peak.x-search),float(peak.y-search)};good[j]=1;
+        f.nodes[j]={float(dx),float(dy)};good[j]=1;
     }
     auto accepted=good;size_t count=0;
     for(unsigned y=1;y+1<f.rows;++y)for(unsigned x=1;x+1<f.cols;++x){
@@ -98,6 +112,40 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
         if(support<1)accepted[j]=0;else ++count;
     }
     if(count<3){f.nodes.clear();return f;}
+    // Estimate a row-dependent affine residual when support spans a broad
+    // portion of the image. This can regularize small rolling-shutter-like
+    // distortions, but is not a physical sensor-readout model.
+    if(count>=12){
+        double sy=0,syy=0,weight=0;std::array<double,2> sv{},syv{};
+        unsigned ymin=f.rows,ymax=0;
+        for(unsigned y=0;y<f.rows;++y)for(unsigned x=0;x<f.cols;++x){
+            size_t j=size_t(y)*f.cols+x;if(!accepted[j]||j%4==0)continue;
+            double t=double(y)/std::max(1u,f.rows-1)-.5;
+            sy+=t;syy+=t*t;++weight;ymin=std::min(ymin,y);ymax=std::max(ymax,y);
+            for(int k=0;k<2;++k){sv[k]+=f.nodes[j][k];syv[k]+=t*f.nodes[j][k];}
+        }
+        double det=weight*syy-sy*sy;
+        if(weight>=8&&det>1e-8&&ymax-ymin>=f.rows/3){
+            std::array<double,2> intercept{},slope{};
+            for(int k=0;k<2;++k){slope[k]=(weight*syv[k]-sy*sv[k])/det;intercept[k]=(sv[k]-slope[k]*sy)/weight;}
+            double error=0,baseline=0;unsigned validation=0;
+            for(size_t j=0;j<f.nodes.size();j+=4)if(accepted[j]){
+                double t=double(j/f.cols)/std::max(1u,f.rows-1)-.5;
+                for(int k=0;k<2;++k){
+                    error+=std::pow(f.nodes[j][k]-intercept[k]-slope[k]*t,2);
+                    baseline+=std::pow(f.nodes[j][k]-sv[k]/weight,2);
+                }
+                ++validation;
+            }
+            if(validation>=3&&error<baseline*.65&&std::hypot(slope[0],slope[1])>=.5&&std::hypot(slope[0],slope[1])<=6){
+                f.row_model=true;
+                for(size_t j=0;j<f.nodes.size();++j)if(accepted[j]){
+                    double t=double(j/f.cols)/std::max(1u,f.rows-1)-.5;
+                    for(int k=0;k<2;++k)f.nodes[j][k]=float(.5*f.nodes[j][k]+.5*(intercept[k]+slope[k]*t));
+                }
+            }
+        }
+    }
     for(size_t j=0;j<f.nodes.size();++j)if(!accepted[j])f.nodes[j]={0,0};
     return f;
 }
