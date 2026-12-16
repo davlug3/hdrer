@@ -44,6 +44,7 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
         const SizedBox(height: 20),
         if (!widget.panoramaOnly) ...[
         DropdownButtonFormField<MergeAlgorithm>(
+          key: ValueKey(draft.algorithm),
           initialValue: draft.algorithm,
           isExpanded: true, decoration: const InputDecoration(labelText: 'HDR algorithm'),
           items: [for (final a in MergeAlgorithm.values)

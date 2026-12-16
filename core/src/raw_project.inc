@@ -393,7 +393,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto p = colors[i]->ptr<float>() + 3 * j;
       return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
     };
-    if(c.algorithm==1){
+    if(c.algorithm==1&&(!expanded||expanded->ptr<uint8_t>()[j])){
       auto usable=[&](size_t i){return masks[i]->ptr<uint8_t>()[j]!=0;};
       auto agree=[&](size_t i,size_t k){
         auto a=sample(i),b=sample(k);
