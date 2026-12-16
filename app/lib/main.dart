@@ -256,12 +256,15 @@ class _StudioState extends State<Studio> {
   Future<void> importPhotos() => task(() async {
     final rawMode = _formatFilter == 1 || method == 2;
     if (rawMode && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
+    final useMediaPicker = _formatFilter == 2 || (_formatFilter == 0 && method != 2);
     final allowedExts = switch (_formatFilter) {
       1 => ['dng', 'nef', 'arw', 'cr2', 'cr3', 'raf'],
       2 => ['jpg', 'jpeg', 'png'],
       _ => ['jpg', 'jpeg', 'png', 'dng', 'nef', 'arw', 'cr2', 'cr3', 'raf'],
     };
-    final picked = await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: allowedExts);
+    final picked = useMediaPicker
+        ? await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.image)
+        : await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: allowedExts);
     if (picked == null) { return; }
 
     final paths = picked.files.map((f) => f.path).whereType<String>().toList();
