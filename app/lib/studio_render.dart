@@ -4,6 +4,38 @@ import 'native/engine.dart';
 import 'studio_validation.dart';
 import 'studio_workflow_models.dart';
 
+Future<void> _copyStage(String from, String to, {bool skipDone = false}) async {
+  await Directory(to).create(recursive: true);
+  await for (final item in Directory(from).list(recursive: true, followLinks: false)) {
+    if (skipDone && item.path == '$from/done') continue;
+    final target = to + item.path.substring(from.length);
+    if (item is Directory) await Directory(target).create(recursive: true);
+    if (item is File) await item.copy(target);
+  }
+}
+
+// Validate the native stage layout before seeding a new render. Only the
+// reference proxy survives RAW registration. Non-reference proxies are scratch.
+Future<bool> registrationReady(String dir, int count, {required bool raw}) async {
+  try {
+    final size = (await File('$dir/size.txt').readAsString()).trim()
+        .split(RegExp(r'\s+')).map(int.parse).toList();
+    final pixels = size[0] * size[1];
+    if (pixels <= 0 || size[2] < 0 || size[2] >= count) return false;
+    for (var i = 0; i < count; i++) {
+      final frame = '$dir/$i';
+      if (await File('$frame/mask.u8').length() != pixels) return false;
+      if ((!raw || i == size[2]) &&
+          await File('$frame/bgr.u8').length() != pixels * 3) return false;
+      if (raw && (await File('$frame/linear.f32').length() != pixels * 12 ||
+          await File('$frame/coverage.u8').length() != pixels)) return false;
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 class RenderPlan {
   final List<List<String>> groups;
   final int method, projection, stack;
@@ -49,6 +81,8 @@ class RenderPlan {
       if (method == 2 && stack >= 0) edits]);
     final key = jsonEncode([registration, projection, config.focalRatio,
       config.lensProfile, edits]);
+    final angles = <String, String>{};
+    final angleKeys = [for (final group in sources) jsonEncode([1,[group],method,-1])];
     Directory? seed;
     await for (final entry in parent.list(followLinks: false)) {
       if (entry is! Directory) continue;
@@ -56,8 +90,25 @@ class RenderPlan {
       if (!await marker.exists()) continue;
       try {
         final data = jsonDecode(await marker.readAsString());
-        if (data['registration'] != registration) continue;
+        if (data['registration'] != registration) {
+          if (groups.length > 1 && method < 3) {
+            final index = angleKeys.indexOf(data['registration'] as String);
+            if (index >= 0 && await Engine.completed(entry.path) >= 2 &&
+                await registrationReady('${entry.path}/register', groups[index].length, raw: method == 2)) {
+              angles[angleKeys[index]] = entry.path;
+            }
+          }
+          continue;
+        }
         final done = await Engine.completed(entry.path);
+        if (data['key'] == key && done < 5 && done > 0) {
+          for (var i = 0; i < groups.length; i++) {
+            final dir = '${entry.path}/register${groups.length > 1 ? '/angle-$i' : ''}';
+            if (!await registrationReady(dir, groups[i].length, raw: method == 2 || method == 4)) {
+              throw const FormatException('Incomplete registration');
+            }
+          }
+        }
         if (data['key'] == key) {
           final output = method >= 3 ? 'panorama.png' : stack >= 0 ? 'stack.png' : 'panorama.hdr';
           if ((done < 4 || await File('${entry.path}/master/$output').length() > 0) &&
@@ -65,7 +116,17 @@ class RenderPlan {
             return entry.path;
           }
         }
-        if (done >= 2) seed = entry;
+        if (done >= 2) {
+          var valid = true;
+          for (var i = 0; i < groups.length; i++) {
+            final dir = '${entry.path}/register${groups.length > 1 ? '/angle-$i' : ''}';
+            if (!await registrationReady(dir, groups[i].length, raw: method == 2 || method == 4)) {
+              valid = false;
+              break;
+            }
+          }
+          if (valid) seed = entry;
+        }
       } catch (_) {
         // A damaged cache entry must not prevent processing the originals.
       }
@@ -74,14 +135,17 @@ class RenderPlan {
     try {
       if (seed != null) {
         for (final stage in ['register', 'calibrate']) {
-          final from = Directory('${seed.path}/$stage');
-          await Directory('$path/$stage').create();
-          await for (final item in from.list(recursive: true, followLinks: false)) {
-            final target = path + item.path.substring(seed.path.length);
-            if (item is Directory) await Directory(target).create(recursive: true);
-            if (item is File) await item.copy(target);
-          }
+          await _copyStage('${seed.path}/$stage', '$path/$stage');
         }
+      } else if (angleKeys.every(angles.containsKey)) {
+        // Group registration is independent per view. Reuse only the first
+        // response since the native grouped pipeline calibrates from view 0.
+        for (var i = 0; i < groups.length; i++) {
+          await _copyStage('${angles[angleKeys[i]]!}/register',
+              '$path/register/angle-$i', skipDone: true);
+        }
+        await _copyStage('${angles[angleKeys.first]!}/calibrate', '$path/calibrate');
+        await File('$path/register/done').writeAsString('HDRER1', flush: true);
       }
       await File('$path/cache.json').writeAsString(
         jsonEncode({'registration': registration, 'key': key}), flush: true);

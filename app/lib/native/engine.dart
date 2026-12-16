@@ -97,7 +97,7 @@ class Engine {
           } else {
             code = lib.lookupFunction<_Create, int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf8>>, int, ffi.Pointer<ffi.Uint32>, int,int)>('hdrer_project_create_grouped')(r,p,paths.length,sizes,groups.length,method);
           }
-          if (code != 0 && method==2) {
+          if (code != 0 && (method==2 || method==4)) {
             throw StateError('RAW import failed. Check camera model, compression and sensor type. Use one RAW format with matching camera, ISO and aperture. Check shutter times for the selected workflow.');
           }
           if (code != 0) throw StateError('Project rejected (native status $code). Check photo metadata and grouping.');
@@ -131,7 +131,17 @@ class Engine {
         try {
           using((arena) {
             final code = open().lookupFunction<_Run,int Function(ffi.Pointer<Utf8>,int,ffi.Pointer<ffi.NativeFunction<_Progress>>,ffi.Pointer<ffi.Void>)>('hdrer_project_run')(root.toNativeUtf8(allocator:arena),stage,callback.nativeFunction,ffi.nullptr);
-            if (code != 0) throw StateError('Stage stopped (native status $code)');
+            if (code != 0) {
+              if (File('$root/.flutter-cancel').existsSync()) throw StateError('Cancelled.');
+              final hint = switch (stage) {
+                0 => 'Registration failed. Check image dimensions, sharpness and overlap.',
+                1 => 'Calibration failed. Check exposure metadata and camera response.',
+                2 => 'Merge or stitch failed. Check overlap, moving subjects and lens settings.',
+                3 => 'Master write failed. Check available storage.',
+                _ => 'Preview generation failed. Check storage and output dimensions.',
+              };
+              throw StateError('$hint (native status $code)');
+            }
           });
         } finally {
           callback.close();

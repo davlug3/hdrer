@@ -69,6 +69,12 @@ def test(lib, root):
     for f,ev in zip(files, [1, 2, 4]):
         dng(f, ev)
     paths = (C.c_char_p*3)(*(bytes(f) for f in files))
+    # Group from sensor proxies even without an embedded JPEG or filename hints.
+    ids = (C.c_uint32*3)()
+    duplicates = (C.c_uint32*3)()
+    report = (C.c_uint32*4)()
+    assert lib.hdrer_analyze_paths(paths,3,ids,duplicates,report,None,None)==0
+    assert report[0] == 1 and report[1] == 0 and list(ids)==[0,0,0], (list(report),list(ids))
     project = root/'hdr'
     def run(p, stage):
         result = lib.hdrer_project_run(bytes(p), stage, None, None)

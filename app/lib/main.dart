@@ -232,7 +232,13 @@ class _StudioState extends State<Studio> {
 
   void _geometryChanged() {
     if (!mounted || restoring || busy) return;
-    setState(() => stitchedOutputPath = null);
+    setState(() {
+      if (stitchedOutputPath != null && File(stitchedOutputPath!).parent.parent.path == root) {
+        root = null;
+        completed = 0;
+      }
+      stitchedOutputPath = null;
+    });
     persist();
   }
 
@@ -538,6 +544,10 @@ class _StudioState extends State<Studio> {
         }
         status=group==null?'Render completed.':'Merged ${group.angleLabel}.';
       });
+    } catch (_) {
+      final done = await Engine.completed(path).catchError((Object _) => 0);
+      if(mounted) setState(() => completed = done);
+      rethrow;
     } finally {
       if(mounted) { setState((){
         processing=false;

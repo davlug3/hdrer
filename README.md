@@ -39,6 +39,15 @@ python stack_auto.py /path/to/raw-stacks --input-type raw -o clean-raw.png --pre
 
 These commands produce display-referred SDR, not reconstructed HDR. For people removal, take at least three shots (preferably five or more) from the same position, with the background visible in a majority of frames at each location. The algorithm merges actual agreeing observations, not generated content; if evidence is insufficient, the reference remains. Persistent foreground may remain or be mistaken for background, and strong parallax may prevent reliable registration. In the Studio choose Stack Merge explicitly for RAW (RAW Automatic retains its HDR path). RAW requires compatible exposure metadata and LibRaw. For multiple angles choose planar, cylindrical or spherical projection. Existing denoise API/CLI defaults remain noise reduction for compatibility. Exposure bracketing within an angle requires HDR. RAW group editing, real-camera tests, calibrated sensor noise models and cross-angle exposure compensation remain pending. The projection selector is independent of image dimensions.
 
+## Flutter Studio workspaces
+
+Import copies originals into an app-owned workspace. Open it from Projects after a restart to continue editing. A legacy native render can still be opened for export or resume. It has no editable import manifest. Delete removes the selected workspace, including its local copies and render history. Export the files you want to keep first.
+
+- Analyze compares up to 24 originals using aligned image proxies and exposure metadata. Supported RAW files require LibRaw and recorded shutter, aperture and ISO. Review ambiguous matches and duplicates in Organize.
+- In Stitch, **Single photos** accepts 2–16 overlapping JPEG/PNG or matching-exposure RAW views. Excluded photos are skipped. Use normal orientation for JPEG/PNG. This mode writes a 16-bit sRGB PNG and reports gamut clipping. Use brackets for a scene-linear Radiance HDR master.
+- Completed renders can be reused. Retries resume from the last committed stage. Lens and edit changes can reuse compatible registration and calibration. RAW SDR stack edits require new registration. Each variant may consume substantial disk space. Cache storage lives until the workspace is deleted.
+- Expand processing diagnostics to inspect available alignment inliers, motion rejection, saturation, coverage and loop error. Rejection counts measure disagreement and cannot certify a ghost-free frame. Real-camera and physical-device validation remain pending.
+
 ## HDRer Studio
 
 Run `python webui.py` and open `http://127.0.0.1:8765/` for the web studio, or use the Flutter studio in `app/` organized into five windows (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) with an **Organize** modal, per-photo pre-process editing, and **Pro Camera** RAW capture. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.

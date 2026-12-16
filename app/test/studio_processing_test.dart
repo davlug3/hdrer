@@ -12,6 +12,18 @@ ImportedPhotoItem photo(String path, [String label = unassigned]) =>
     );
 
 void main() {
+  test('cache rejects truncated RAW registration and accepts a valid reference', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    await File('${dir.path}/size.txt').writeAsString('2 1 0');
+    await Directory('${dir.path}/0').create();
+    for (final entry in {'mask.u8':2, 'bgr.u8':6, 'linear.f32':24, 'coverage.u8':2}.entries) {
+      await File('${dir.path}/0/${entry.key}').writeAsBytes(List.filled(entry.value, 0));
+    }
+    expect(await registrationReady(dir.path, 1, raw: true), isTrue);
+    await File('${dir.path}/0/linear.f32').writeAsBytes([0]);
+    expect(await registrationReady(dir.path, 1, raw: true), isFalse);
+  });
   test('durable originals and ordered edits survive sandbox relocation', () async {
     final parent = await Directory.systemTemp.createTemp();
     addTearDown(() => parent.delete(recursive: true));
