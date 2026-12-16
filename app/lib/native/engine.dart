@@ -140,7 +140,17 @@ class Engine {
     });
     final send = port.sendPort;
     try {
-      await Isolate.run(() {
+      await _runStage(root, stage, send);
+    } finally {
+      await sub.cancel();
+      port.close();
+    }
+  }
+
+  // Keep the worker closure in a separate scope: the UI callback and
+  // ReceivePort must never be captured by the isolate.
+  static Future<void> _runStage(String root, int stage, SendPort send) =>
+      Isolate.run(() {
         final callback = ffi.NativeCallable<_Progress>.isolateLocal((ffi.Pointer<ffi.Void> context, int done, int total) {
           send.send(total == 0 ? 0.0 : done / total);
           return File('$root/.flutter-cancel').existsSync() ? 1 : 0;
@@ -163,10 +173,6 @@ class Engine {
         } finally {
           callback.close();
         }
-      });
-    } finally {
-      await sub.cancel();
-      port.close();
-    }
-  }
+      });;
+
 }
