@@ -3,25 +3,34 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'pro_camera.dart';
 
-class SavedCaptures extends StatelessWidget {
+class SavedCaptures extends StatefulWidget {
   const SavedCaptures({super.key, required this.capacity});
   final int capacity;
 
-  Future<List<List<File>>> read() async {
+  @override
+  State<SavedCaptures> createState() => _SavedCapturesState();
+}
+
+class _SavedCapturesState extends State<SavedCaptures> {
+  late Future<List<List<File>>> _future = _read();
+
+  Future<List<List<File>>> _read() async {
     final captures = <List<File>>[];
     await for (final dir in (await captureRoot()).list(followLinks: false)) {
       if (dir is! Directory) continue;
-      final files = await dir.list(followLinks: false)
+      final files = await dir
+          .list(followLinks: false)
           .where((f) => f is File && f.path.endsWith('.dng'))
-          .cast<File>().toList();
-      files.sort((a,b) => a.path.compareTo(b.path));
+          .cast<File>()
+          .toList();
+      files.sort((a, b) => a.path.compareTo(b.path));
       if (files.isNotEmpty) captures.add(files);
     }
-    captures.sort((a,b) => b.first.lastModifiedSync().compareTo(a.first.lastModifiedSync()));
+    captures.sort((a, b) => b.first.lastModifiedSync().compareTo(a.first.lastModifiedSync()));
     return captures;
   }
 
-  Future<void> export(BuildContext context, List<File> files) async {
+  Future<void> _export(BuildContext context, List<File> files) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final destination = await FilePicker.platform.getDirectoryPath();
@@ -32,42 +41,108 @@ class SavedCaptures extends StatelessWidget {
         await out.create(exclusive: true);
         await file.openRead().pipe(out.openWrite());
       }
-      if (messenger.mounted) messenger.showSnackBar(SnackBar(content: Text('Saved to ${folder.path}')));
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text('Saved to ${folder.path}')));
+      }
     } catch (e) {
-      if (messenger.mounted) messenger.showSnackBar(SnackBar(content: Text('Export stopped. $e')));
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text('Export stopped. \$e')));
+      }
+    }
+  }
+
+  Future<void> _deleteCapture(BuildContext context, List<File> files) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final dir = files.first.parent;
+    final root = await captureRoot();
+    if (!context.mounted) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete saved capture?'),
+        content: Text('Removes ${files.length} DNG file(s) in ${dir.uri.pathSegments.where((s) => s.isNotEmpty).last}.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      if (dir.parent.path != root.path ||
+          await FileSystemEntity.type(dir.path, followLinks: false) != FileSystemEntityType.directory) {
+        throw StateError('Not an app-owned capture folder.');
+      }
+      await dir.delete(recursive: true);
+      if (!mounted) return;
+      setState(() => _future = _read());
+      if (messenger.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Deleted capture set.')));
+      }
+    } catch (e) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text('Could not delete capture. \$e')));
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Saved captures')),
-    body: SafeArea(child: FutureBuilder<List<List<File>>>(
-      future: read(),
-      builder: (context,snapshot) {
-        if (snapshot.hasError) return Center(child: Text(snapshot.error.toString()));
-        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-        final sets = snapshot.data!;
-        if (sets.isEmpty) return const Center(child: Text('No RAW captures yet.'));
-        return ListView(padding: const EdgeInsets.all(16),children: [
-          const Text('Original DNG files stay on this device after you delete a project.'),
-          for (final files in sets) entry(context,files),
-        ]);
-      },
-    )));
+        appBar: AppBar(title: const Text('Saved captures')),
+        body: SafeArea(
+          child: FutureBuilder<List<List<File>>>(
+            future: _future,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return Center(child: Text(snapshot.error.toString()));
+              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+              final sets = snapshot.data!;
+              if (sets.isEmpty) return const Center(child: Text('No RAW captures yet.'));
+              return ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  const Text('Original DNG files stay on this device after you delete a project.'),
+                  const SizedBox(height: 8),
+                  for (final files in sets) _entry(context, files),
+                ],
+              );
+            },
+          ),
+        ),
+      );
 
-  Widget entry(BuildContext context,List<File> files) {
+  Widget _entry(BuildContext context, List<File> files) {
     final marker = File('${files.first.parent.path}/complete');
     final complete = marker.existsSync() && marker.readAsStringSync() == '${files.length}';
-    return Card(child: Padding(padding: const EdgeInsets.all(12),child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${files.first.lastModifiedSync().toLocal().toString().split(".").first} · ${files.length} DNG'),
-        if (!complete) const Text('Interrupted capture • Export only'),
-        Wrap(children: [
-          TextButton(onPressed: complete && files.length <= capacity
-              ? () => Navigator.pop(context,files.map((f)=>f.path).toList()) : null,
-              child: const Text('Add angle')),
-          TextButton(onPressed: () => export(context,files),child: const Text('Export originals')),
-        ]),
-      ])));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${files.first.lastModifiedSync().toLocal().toString().split(".").first} · ${files.length} DNG'),
+            if (!complete) const Text('Interrupted capture • Export only'),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: complete && files.length <= widget.capacity
+                      ? () => Navigator.pop(context, files.map((f) => f.path).toList())
+                      : null,
+                  child: const Text('Add angle'),
+                ),
+                TextButton(
+                  onPressed: () => _export(context, files),
+                  child: const Text('Export originals'),
+                ),
+                TextButton(
+                  onPressed: () => _deleteCapture(context, files),
+                  child: const Text('Delete'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

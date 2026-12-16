@@ -230,6 +230,10 @@ class _StudioState extends State<Studio> {
       status='Added ${paths.length} RAW exposures. Review this angle before creating the project.';
     });
   });
+  void _applyLensPreset(String preset) {
+    lens.text = preset;
+    setState(() {});
+  }
   Future<void> add() => task(() async {
     if(method==2 && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
     final picked=await FilePicker.platform.pickFiles(
@@ -475,8 +479,13 @@ class _StudioState extends State<Studio> {
           DropdownButtonFormField<int>(initialValue:projection,decoration:const InputDecoration(labelText:'Projection'),items:const [DropdownMenuItem(value:-1,child:Text('Planar')),DropdownMenuItem(value:0,child:Text('Spherical')),DropdownMenuItem(value:1,child:Text('Cylindrical'))],onChanged:busy?null:(v)=>setState(()=>projection=v!)),
           if(projection>=0)...[
             SwitchListTile(title:const Text('Use calibrated lens profile'),value:calibrated,onChanged:busy?null:(v){HapticsHelper.light();setState(()=>calibrated=v);}),
-            if(calibrated)TextField(controller:lens,enabled:!busy,maxLines:3,decoration:const InputDecoration(labelText:'Lens profile',helperText:'width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3',helperMaxLines:2))
-            else TextField(controller:focal,enabled:!busy,decoration:const InputDecoration(labelText:'Focal ratio (blank = auto)')),
+            if(calibrated)...[
+              TextField(controller:lens,enabled:!busy,maxLines:3,decoration:const InputDecoration(labelText:'Lens profile',helperText:'width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3',helperMaxLines:2)),
+              Wrap(spacing:8,children:[
+                ActionChip(label:const Text('4000×3000 preset'),onPressed:busy?null:()=>_applyLensPreset('4000, 3000, 2800.0, 2800.0, 2000.0, 1500.0, 0.0, 0.0, 0.0, 0.0, 0.0')),
+                ActionChip(label:const Text('Clear'),onPressed:busy?null:()=>_applyLensPreset('')),
+              ]),
+            ] else TextField(controller:focal,enabled:!busy,decoration:const InputDecoration(labelText:'Focal ratio (blank = auto)')),
           ],
           if(method!=2)SwitchListTile(title:const Text('Standard inverse sRGB'),value:method==1,onChanged:busy?null:(v){HapticsHelper.light();setState(()=>method=v?1:0);}),
         ],
@@ -502,6 +511,15 @@ class _StudioState extends State<Studio> {
             OutlinedButton(onPressed:busy?null:()=>exportFile('preview/preview.png'),child:const Text('Export preview')),
           ],
           if(completed>=4)for(final name in ['master/panorama.hdr','master/stack.png'])if(File('$root/$name').existsSync())OutlinedButton(onPressed:busy?null:()=>exportFile(name),child:Text('Export ${name.split('/').last}')),
+          const SizedBox(height:12),
+          Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('Project diagnostics',style:Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height:4),
+            Text('Completed stages: $completed / ${stages.length}'),
+            if(File('$root/raw-profile.txt').existsSync())const Text('RAW profile: active (LibRaw)'),
+            if(File('$root/merge/sdr-gamut.txt').existsSync())const Text('SDR gamut log: merge/sdr-gamut.txt'),
+            if(File('$root/.flutter-cancel').existsSync())const Text('Cancellation marker present'),
+          ]))),
         ],
       ],
       if(tab==2)for(final p in projects)ListTile(title:Text(p.split('/').last),onTap:busy?null:()=>open(p),trailing:IconButton(tooltip:'Delete project',onPressed:busy?null:()=>cleanup(p),icon:const Icon(Icons.delete_outline))),

@@ -140,7 +140,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           files.any((p) => File(p).parent.path != dir.path ||
               !p.endsWith('.dng') || File(p).lengthSync() == 0)) {
         final got = files?.length ?? 0;
-        throw StateError('Incomplete sequence ($got/\${times.length}). Check saved captures.');
+        throw StateError('Incomplete sequence ($got/${times.length}). Check saved captures.');
       }
       await File('${dir.path}/complete').writeAsString('${files.length}',flush:true);
       if (mounted && !closed) {
@@ -195,8 +195,16 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (!widget.stack) choices('Spacing', [1,2,3], s.stops, (v) => '$v EV', (v) => s.stops = v),
       choices('Timer', [0,2,5], s.delay, (v) => v == 0 ? 'Off' : '$v s', (v) => s.delay = v),
       const SizedBox(height: 12),
-      Text(times == null ? 'Outside sensor range. Adjust shutter, spacing or frame count.'
-          : times.map(shutterLabel).join('  ·  ')),
+      Text(
+        times == null
+            ? 'Outside sensor range. Adjust shutter, spacing or frame count.'
+            : widget.stack
+                ? 'Stack (${times.length}× ${shutterLabel(times.first)} at ISO ${s.iso})'
+                : List.generate(times.length, (idx) {
+                    final ev = (idx - times!.length ~/ 2) * s.stops;
+                    return '${shutterLabel(times[idx])} (${ev == 0 ? '0 EV' : (ev > 0 ? '+$ev EV' : '$ev EV')})';
+                  }).join('  ·  '),
+      ),
       const SizedBox(height: 12),
       FilledButton.icon(icon: const Icon(Icons.camera_alt),
         label: Text(busy ? 'Capturing…' : widget.stack ? 'Capture stack' : 'Capture bracket'),
