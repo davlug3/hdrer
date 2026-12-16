@@ -309,7 +309,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 }
                 require(tmp.renameTo(output))
             }
-            saved.add(output.path)
+            require(output.exists() && output.length() > 0L) { "Empty DNG output." }
+            saved.add(output.canonicalPath)
             if (saved.size == sequence.size) {
                 pending?.success(saved.toList())
                 pending = null

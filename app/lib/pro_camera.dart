@@ -135,14 +135,35 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         ...settings, 'times': times, 'directory': dir.path,
       }).timeout(Duration(seconds: 45 + times.fold<int>(0, (a,b) => a+b) ~/ 1000000000));
       if (closed) return;
-      if (files == null || files.length != times.length ||
-          files.toSet().length != times.length ||
-          files.any((p) => File(p).parent.path != dir.path ||
-              !p.endsWith('.dng') || File(p).lengthSync() == 0)) {
-        final got = files?.length ?? 0;
-        throw StateError('Incomplete sequence ($got/${times.length}). Check saved captures.');
+      final got = files?.length ?? 0;
+      final expectedDir = dir.resolveSymbolicLinksSync();
+      String? reason;
+      if (files == null || got != times.length) {
+        reason = 'count mismatch ($got/${times.length})';
+      } else if (files.toSet().length != times.length) {
+        reason = 'duplicate paths';
+      } else {
+        for (final p in files) {
+          final f = File(p);
+          if (!p.endsWith('.dng')) {
+            reason = 'non-dng path ($p)';
+            break;
+          }
+          if (!f.existsSync() || f.lengthSync() == 0) {
+            reason = 'empty or missing file (${f.path})';
+            break;
+          }
+          final actualParent = f.parent.resolveSymbolicLinksSync();
+          if (actualParent != expectedDir) {
+            reason = 'parent mismatch ($actualParent != $expectedDir)';
+            break;
+          }
+        }
       }
-      await File('${dir.path}/complete').writeAsString('${files.length}',flush:true);
+      if (reason != null) {
+        throw StateError('Incomplete sequence ($got/${times.length}): $reason. Check saved captures.');
+      }
+      await File('${dir.path}/complete').writeAsString('${files!.length}',flush:true);
       if (mounted && !closed) {
         closeCamera();
         Navigator.pop(context, files);
