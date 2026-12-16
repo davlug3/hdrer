@@ -249,6 +249,13 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
                                 h, a.step, H.val, &stats));
       save(dir / "alignment.txt", std::to_string(stats.inliers) +
            " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
+      BracketWarp residual;
+      if(c.best&&!c.direct&&c.stack_mode<0){
+        Map reference_flags(out / std::to_string(ref) / "mask.u8");
+        cv::Mat reference(h,w,CV_8UC3,target->data), reference_ok(h,w,CV_8U,reference_flags.data);
+        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);
+      }
+      save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
       size_t covered = 0;
       for (int y = 0; y < h; y += 32) {
         int rows = std::min(32, h - y);
@@ -257,6 +264,18 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
             valid(rows, w, CV_8U, mask.ptr<uint8_t>() + off);
         cv::Mat cov(rows, w, CV_8U, coverage.ptr<uint8_t>() + off);
         auto T = cv::Matx33d(1, 0, 0, 0, 1, -y, 0, 0, 1) * H;
+        if(residual.active()){
+          cv::Mat mx,my;
+          bracket_coordinates(residual,H.inv(),w,y,rows,mx,my);
+          cv::remap(src,dst,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+          cv::remap(ok,valid,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+          cv::compare(valid,255,valid,cv::CMP_EQ);
+          bracket_geometry(mx,my,src.size(),cov);
+          cv::bitwise_and(valid,cov,valid);
+          covered+=cv::countNonZero(cov);
+          tick(cb,ctx,n,c.count);
+          continue;
+        }
         cv::warpPerspective(src, dst, T, dst.size(), cv::INTER_LINEAR);
         // Distinguish sensor clipping from missing geometric coverage.
         cv::warpPerspective(ok, valid, T, dst.size(), cv::INTER_LINEAR,
@@ -375,15 +394,28 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
     };
     auto anchor = sample(best);
+    // Keep the motion core sharp. Feather the two outer rings only among
+    // radiometrically consistent observations; incompatible frames cannot
+    // contribute to the transition.
+    float alpha=0;
+    if(expanded&&expanded->ptr<uint8_t>()[j]){
+      int x=int(j%s.w),y=int(j/s.w),distance=3;
+      for(int yy=std::max(0,y-2);yy<=std::min(int(s.h)-1,y+2);++yy)
+        for(int xx=std::max(0,x-2);xx<=std::min(int(s.w)-1,x+2);++xx)
+          if(motion->ptr<uint8_t>()[size_t(yy)*s.w+xx])
+            distance=std::min(distance,std::max(std::abs(xx-x),std::abs(yy-y)));
+      alpha=distance<=1?1.f:float(4-distance)/3.f;
+    }
     cv::Vec3d sum(0, 0, 0);
     double weight = 0;
     for (size_t i = 0; i < c.count; i++) {
       if (!masks[i]->ptr<uint8_t>()[j])
         continue;
       auto v = sample(i);
-      if(expanded&&expanded->ptr<uint8_t>()[j]&&i!=best){++rejected;continue;}
+      if(alpha>=1&&i!=best){++rejected;continue;}
       double floor = .002 / std::min(c.times[i], c.times[best]);
-      if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor) {
+      const double tolerance=alpha>0?.12:.4;
+      if (cv::norm(v - anchor) > tolerance * cv::norm(anchor) + floor) {
         ++rejected;
         continue;
       }
@@ -392,9 +424,11 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       weight += c.times[i];
     }
     require(weight > 0);
-    if(expanded&&expanded->ptr<uint8_t>()[j])++protected_pixels;
+    if(alpha>0)++protected_pixels;
+    auto edited_anchor=anchor;
+    if(!c.edits.empty())c.edits[best].apply(edited_anchor.val,c.times[best]);
     for (int k = 0; k < 3; k++) {
-      double x = sum[k] / weight;
+      double x = (1-alpha)*sum[k] / weight + alpha*edited_anchor[k];
       negative += x < 0;
       require(std::isfinite(x) && x <= std::numeric_limits<float>::max());
       hdr.ptr<float>()[3 * j + k] = float(std::max(0., x));

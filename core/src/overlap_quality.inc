@@ -1,6 +1,5 @@
 // Bounded overlap proxies: estimates relative gains and small local residuals.
 // Never modifies the original frames or the shared response calibration.
-struct ProjectedProxy { cv::Mat color,mask,gray; };
 ProjectedProxy project_proxy(const std::vector<hdrer_panorama_view>& views,
     const std::vector<hdrer_rotational_view>& rv,const hdrer_rotation_canvas& canvas,
     int projection,uint32_t w,uint32_t h,double scale,size_t i,

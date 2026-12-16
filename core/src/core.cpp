@@ -99,7 +99,7 @@ extern "C" uint32_t hdrer_core_abi_version(void){return HDRER_CORE_ABI_VERSION;}
 
 hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
     uint32_t width,uint32_t height,uint32_t first,uint32_t rows,const float* lut,
-    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats,const PhotoEdit* edits){
+    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats,const PhotoEdit* edits,bool feather_motion){
     if(!frames||!lut||!output||!coverage||count<1||count>250||reference>=count||
        !width||!height||width>max_side||height>max_side||uint64_t(width)*height>max_pixels||
        first>=height||!rows||rows>128||rows>height-first||
@@ -124,17 +124,35 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
         for(uint32_t y=top;y<bottom;++y)
             for(uint32_t x=0;x<width;++x){
                 for(uint32_t xx=x>3?x-3:0;xx<std::min(width,x+4);++xx)
-                    if(pixels[size_t(y-top)*width+xx].motion){horizontal[size_t(y-top)*width+x]=1;break;}
+                    if(pixels[size_t(y-top)*width+xx].motion){
+                        auto strength=uint8_t(4-std::abs(int(x)-int(xx)));
+                        auto& h=horizontal[size_t(y-top)*width+x];
+                        h=std::max(h,strength);
+                    }
             }
         hdrer_merge_stats total{};
         for(uint32_t y=first;y<first+rows;++y)
             for(uint32_t x=0;x<width;++x){
                 const auto& p=pixels[size_t(y-top)*width+x];
-                bool moving=false;
-                for(uint32_t yy=y>3?y-3:0;yy<std::min(height,y+4);++yy)
-                    moving|=horizontal[size_t(yy-top)*width+x]!=0;
-                bool use=moving&&p.anchor_score>0;
-                const Color& v=use?p.anchor:p.result;
+                uint8_t strength=0;
+                for(uint32_t yy=y>3?y-3:0;yy<std::min(height,y+4);++yy){
+                    auto h=horizontal[size_t(yy-top)*width+x];
+                    if(h)strength=std::max(strength,std::min(h,uint8_t(4-std::abs(int(y)-int(yy)))));
+                }
+                bool use=strength>0&&p.anchor_score>0;
+                Color v=use?p.anchor:p.result;
+                // Preserve the motion core and immediate neighbors. Only fade
+                // the outer ring where the radiances are already consistent;
+                // never average incompatible object/background observations.
+                if(feather_motion&&use&&strength<=2){
+                    bool consistent=true;
+                    for(size_t k=0;k<3;++k)
+                        consistent&=std::abs(p.anchor[k]-p.result[k])<=.12f*std::max(p.anchor[k],p.result[k])+epsilon;
+                    if(consistent){
+                        float alpha=float(strength)/3.f;
+                        for(size_t k=0;k<3;++k)v[k]=alpha*p.anchor[k]+(1-alpha)*p.result[k];
+                    }
+                }
                 if(!valid_color(v))return HDRER_NUMERIC_ERROR;
                 size_t dst=size_t(y-first)*width+x;
                 std::copy(v.begin(),v.end(),output+dst*3);

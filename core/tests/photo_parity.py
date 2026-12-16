@@ -246,9 +246,57 @@ def project_test(lib):
         adjusted = rgbe.read(root/"master/panorama.hdr")
         np.testing.assert_allclose(adjusted,hdr*2,rtol=.01,atol=.01)
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+    local_bracket_project_test(lib,progress)
     stack_project_test(lib,progress,cancel)
     grouped_project_test(lib,callback,progress,cancel)
     print("Native project: frozen inputs, stage order, cancellation, export and rerun verified")
+
+
+def local_bracket_project_test(lib, progress):
+    """Exercise quality-mode registration with a controlled local depth shift."""
+    h,w=420,640
+    rng=np.random.default_rng(3491)
+    scene=cv.GaussianBlur(rng.uniform(.025,.65,(h,w)).astype(np.float32),(3,3),.65)
+    for _ in range(180):
+        x,y=rng.integers([10,10],[w-10,h-10])
+        cv.circle(scene,(int(x),int(y)),int(rng.integers(3,11)),float(rng.uniform(.025,.70)),-1)
+    Y,X=np.indices((h,w),dtype=np.float32)
+    transition=np.clip((X-350)/30,0,1)*np.clip((Y-160)/30,0,1)
+    observed=cv.remap(scene,X+3.2*transition,Y-1.6*transition,cv.INTER_LINEAR)
+    def encode(v, t):
+        v=np.clip(v*t,0,1)
+        srgb=np.where(v<=.0031308,12.92*v,1.055*v**(1/2.4)-.055)
+        return np.repeat(np.round(srgb*255).astype(np.uint8)[...,None],3,axis=2)
+    with tempfile.TemporaryDirectory() as folder:
+        parent=Path(folder);paths=[]
+        for i,(image,den) in enumerate(((encode(scene,1.),125),(encode(observed,1.5625),80))):
+            ok,png=cv.imencode(".png",image);assert ok
+            tiff=exif("<",den);chunk=b"eXIf"+tiff
+            data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
+            f=parent/f"{i}.png";f.write_bytes(data);paths.append(bytes(f))
+        errors=[]
+        for quality in (False,True):
+            root=parent/str(int(quality));r=bytes(root)
+            assert lib.hdrer_project_create(r,(C.c_char_p*2)(*paths),2,1)==0
+            if quality:(root/"quality.v1").write_text("1 0 0")
+            assert lib.hdrer_project_run(r,0,progress,None)==0
+            _,_,ref=map(int,(root/"register/size.txt").read_text().split())
+            valid=np.ones((h,w),bool)
+            linear=[]
+            for i,exposure in enumerate((1.,1.5625)):
+                directory=root/"register"/str(i)
+                raw=np.fromfile(directory/"bgr.u8",np.uint8).reshape(h,w,3)/255.
+                valid&=np.fromfile(directory/"mask.u8",np.uint8).reshape(h,w)!=0
+                linear.append(np.where(raw<=.04045,raw/12.92,((raw+.055)/1.055)**2.4)/exposure)
+            assert valid.mean()>.90
+            d=np.abs(linear[0]-linear[1]).mean(axis=2)
+            roi=np.zeros((h,w),bool);roi[35:-35,35:-35]=True
+            errors.append(float(np.mean(d[valid&roi])))
+            if quality:
+                controls=int((root/"register"/str(1-ref)/"bracket-local.txt").read_text().split()[0])
+                assert controls>=3,controls
+        print("Local bracket radiance disagreement global/local",errors)
+        assert errors[1]<=errors[0]*1.02,errors
 
 
 def stack_project_test(lib,progress,cancel):

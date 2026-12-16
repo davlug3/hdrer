@@ -26,3 +26,12 @@ A single global transform cannot explain depth-dependent parallax, independently
 5. Run Python regressions, native OpenCV 5.1/LibRaw tests and Android/iOS CI. Verify actual handset output, memory/elapsed time, preview responsiveness and failure messages before labeling the workflow device-validated.
 
 The new deterministic native geometry fixture establishes a limited baseline for translation/rotation/perspective, irregular exposure and a moving occluder; it is not a passing criterion for local parallax or full deghosting quality. Device quality validation is pending.
+
+## Quality-mode implementation increment
+
+- For new high-quality HDR renders, estimate a bounded local residual field on masked 1400-pixel registration proxies after global alignment. The existing unique, bidirectional textured patch matches and neighboring-control agreement gate any corrections. Unsupported/ambiguous regions retain the global transform. Record supported controls next to each non-reference frame in `register/<frame>/bracket-local.txt`.
+- Apply the inverse combined global/local mapping directly to original JPEG/PNG pixels or developed RAW linear samples, with strip-bounded remapping. RAW geometric coverage and interpolation-safe sensor validity remain separate. Legacy jobs and explicit SDR stacks preserve global-only registration.
+- Protect the detected motion core and immediate neighbors. Feather the outer two rings only when normalized radiances agree; inconsistent observations still use conservatively selected anchors. Legacy C ABI merge semantics are unchanged. In RAW, the feather uses only radiometrically compatible observations.
+- Flutter registration cache keys now use version 2, preventing old global-only cache seeds from being reused by newly rendered projects. Previously completed renders and originals remain intact.
+
+Validation: synthetic local depth shift fixture compares global and quality-mode registered radiance disagreement and coverage; a dependency-free native test checks motion core, compatible outer feather, and strip independence. Full OpenCV/LibRaw CI, full-resolution real bracket comparison, physical device performance, and user image diagnosis remain necessary. This is bounded local residual correction, not dense depth estimation or a guarantee of correcting arbitrary moving subjects.
