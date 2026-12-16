@@ -37,6 +37,15 @@ typedef _Cal = ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf
 typedef _Analyze = ffi.Int32 Function(ffi.Pointer<ffi.Pointer<Utf8>>, ffi.Size, ffi.Pointer<ffi.Uint32>, ffi.Pointer<ffi.Uint32>, ffi.Pointer<Analysis>, ffi.Pointer<ffi.NativeFunction<_Progress>>, ffi.Pointer<ffi.Void>);
 
 class Engine {
+  static Future<void> viewExposure(String root, String dest, double ev) =>
+    Isolate.run(() => using((arena) {
+      final result = open().lookupFunction<
+        ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Float),
+        int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, double)>('hdrer_project_view_v1')(
+          root.toNativeUtf8(allocator: arena), dest.toNativeUtf8(allocator: arena), ev);
+      if (result != 0) throw StateError('Exposure preview failed ($result).');
+    }));
+
   static Future<void> rawPreview(String path, String dest) => Isolate.run(() => using((arena) {
     final result = open().lookupFunction<
       ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>),

@@ -91,7 +91,7 @@ elif platform == "ios":
     # no Swift/Objective-C source references them.
     symbols = ["create_grouped", "create_rotational", "create_calibrated",
                "create_stack", "completed", "run", "reset"]
-    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths", "hdrer_raw_version_v1", "hdrer_raw_preview_v1", "hdrer_project_export_v1"]
+    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths", "hdrer_raw_version_v1", "hdrer_raw_preview_v1", "hdrer_project_export_v1", "hdrer_project_view_v1"]
     flags = " ".join("-Wl,-u,_" + x + " -Wl,-exported_symbol,_" + x for x in symbols)
     for xcconfig in (runner / "Flutter").glob("*.xcconfig"):
         if xcconfig.name == "Generated.xcconfig":

@@ -850,6 +850,40 @@ extern "C" hdrer_status hdrer_project_export_v1(const char* root,const char* pat
     catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
 }
 
+extern "C" hdrer_status hdrer_project_view_v1(const char* root,const char* path,float ev){
+    if(!root||!path||!std::isfinite(ev)||std::abs(ev)>8)return HDRER_INVALID_ARGUMENT;
+    bool created=false;
+    try{
+        fs::path r(root),dest(path);Lock lock(r);auto c=config(r);
+        require(completed(r)==5);
+        auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
+        Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
+        size_t area=size_t(s.w)*s.h;require(data.length==area*12&&mask.length==area);
+        int fd=open(dest.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        require(fd>=0);created=true;close(fd);
+        auto scratch=dest; scratch += ".scratch";
+        try {
+            Map mapped(scratch,area*6);
+            float key=1;
+            bool hdr=c.stack_mode<0&&!c.direct;
+            if(hdr)check(hdrer_exposure_key(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,size_t(s.w)*3,s.w,&key));
+            for(size_t offset=0;offset<area;){
+                size_t n=std::min(size_t(65536),area-offset);
+                if(hdr)check(hdrer_tone_u16(data.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,n,key,ev,mapped.ptr<uint16_t>()+offset*3));
+                else for(size_t i=offset;i<offset+n;++i)for(int ch=0;ch<3;++ch){
+                    float v=data.ptr<float>()[i*3+ch];require(std::isfinite(v));
+                    v=std::clamp(v*std::exp2(ev),0.f,1.f);
+                    float enc=v<=.0031308f?12.92f*v:1.055f*std::pow(v,1.f/2.4f)-.055f;
+                    mapped.ptr<uint16_t>()[i*3+ch]=mask.ptr<uint8_t>()[i]?uint16_t(std::lround(std::clamp(enc,0.f,1.f)*65535)):0;
+                }
+                offset+=n;
+            }
+            require(cv::imwrite(dest.string(),cv::Mat(int(s.h),int(s.w),CV_16UC3,mapped.data)));
+        }catch(...){std::error_code ec;fs::remove(scratch,ec);throw;}
+        fs::remove(scratch);return HDRER_OK;
+    }catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
+}
+
 extern "C" hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest){
     if(!path||!dest)return HDRER_INVALID_ARGUMENT;
 #ifdef HDRER_WITH_LIBRAW

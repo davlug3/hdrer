@@ -21,6 +21,7 @@ import 'studio_workflow_models.dart';
 import 'widgets/organize_modal.dart';
 import 'widgets/photo_edit_view.dart';
 import 'widgets/photo_view_screen.dart';
+import 'widgets/result_viewer.dart';
 import 'widgets/friendly_error_view.dart';
 
 Future<void> main() async {
@@ -818,7 +819,7 @@ class _StudioState extends State<Studio> {
           if (_angleGroups[gIdx].merged && _angleGroups[gIdx].mergedOutputPath != null) ...[
             const SizedBox(height: 12),
             quality(_angleGroups[gIdx].projectPath!),
-            Container(height: 180, width: double.infinity, decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias, child: !supportedRawName(_angleGroups[gIdx].mergedOutputPath!) && File(_angleGroups[gIdx].mergedOutputPath!).existsSync() ? Image.file(File(_angleGroups[gIdx].mergedOutputPath!), key: ValueKey('merge-$gIdx-$previewRevision'), fit: BoxFit.cover) : Center(child: Text('Merged preview ready: ${_angleGroups[gIdx].angleLabel}'))),
+            Container(height: 180, width: double.infinity, decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias, child: !supportedRawName(_angleGroups[gIdx].mergedOutputPath!) && File(_angleGroups[gIdx].mergedOutputPath!).existsSync() ? InkWell(onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResultViewer(path: _angleGroups[gIdx].mergedOutputPath!, title: _angleGroups[gIdx].angleLabel))), child: Image.file(File(_angleGroups[gIdx].mergedOutputPath!), key: ValueKey('merge-$gIdx-$previewRevision'), fit: BoxFit.cover, cacheWidth: 1000)) : Center(child: Text('Merged preview ready: ${_angleGroups[gIdx].angleLabel}'))),
           ],
         ]))),
   ]);
@@ -889,7 +890,7 @@ class _StudioState extends State<Studio> {
       }), child: const Text('Export panorama')),
     ],
     if (preview != null && preview.existsSync())
-      InteractiveViewer(child: Image.file(preview, key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
+      InkWell(onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResultViewer(path: preview.path, title: 'Panorama'))), child: Image.file(preview, key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
     else if (stitchedOutputPath != null && File(stitchedOutputPath!).existsSync())
       Text('Stitched output ready: $stitchedOutputPath')
     else
