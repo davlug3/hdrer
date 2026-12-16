@@ -127,6 +127,8 @@ class _StudioState extends State<Studio> {
   final groups=<List<String>>[];
   final focal=TextEditingController();
   final lens=TextEditingController();
+  final _lensFocus=FocusNode();
+  bool _lensOptionsVisible=false;
   final listScroll=ScrollController();
   bool calibrated=false, processing=false;
   int previewRevision=0;
@@ -141,9 +143,17 @@ class _StudioState extends State<Studio> {
     final d=Directory('${(await getApplicationDocumentsDirectory()).path}/projects');
     return d.create(recursive:true);
   }
+  void _onLensFocus() {
+    if (!mounted) return;
+    if (_lensFocus.hasFocus != _lensOptionsVisible) {
+      setState(() => _lensOptionsVisible = _lensFocus.hasFocus);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _lensFocus.addListener(_onLensFocus);
     refresh();
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkChangelogAfterInit());
   }
@@ -184,7 +194,7 @@ class _StudioState extends State<Studio> {
     await prefs.setString('last_seen_version', current);
   }
   @override
-  void dispose(){listScroll.dispose();focal.dispose();lens.dispose();super.dispose();}
+  void dispose(){_lensFocus.removeListener(_onLensFocus);_lensFocus.dispose();listScroll.dispose();focal.dispose();lens.dispose();super.dispose();}
   Future<void> refresh() async {
     final d=await directory();
     final entries=await d.list(followLinks:false).where((e)=>e is Directory && File('${e.path}/project.txt').existsSync()).toList();
@@ -480,8 +490,15 @@ class _StudioState extends State<Studio> {
           if(projection>=0)...[
             SwitchListTile(title:const Text('Use calibrated lens profile'),value:calibrated,onChanged:busy?null:(v){HapticsHelper.light();setState(()=>calibrated=v);}),
             if(calibrated)...[
-              TextField(controller:lens,enabled:!busy,maxLines:3,decoration:const InputDecoration(labelText:'Lens profile',helperText:'width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3',helperMaxLines:2)),
-              Wrap(spacing:8,children:[
+              TextField(
+                controller:lens,
+                focusNode:_lensFocus,
+                enabled:!busy,
+                maxLines:3,
+                onTap:(){if(!_lensOptionsVisible)setState(()=>_lensOptionsVisible=true);},
+                decoration:const InputDecoration(labelText:'Lens profile',helperText:'width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3',helperMaxLines:2),
+              ),
+              if(_lensOptionsVisible||lens.text.isNotEmpty)Wrap(spacing:8,children:[
                 ActionChip(label:const Text('4000×3000 preset'),onPressed:busy?null:()=>_applyLensPreset('4000, 3000, 2800.0, 2800.0, 2000.0, 1500.0, 0.0, 0.0, 0.0, 0.0, 0.0')),
                 ActionChip(label:const Text('Clear'),onPressed:busy?null:()=>_applyLensPreset('')),
               ]),

@@ -34,11 +34,19 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   String? error;
   String status = 'Opening rear camera…';
   Timer? debounce;
+  final FocusNode _focusNode = FocusNode();
+  bool _focusOptionsOpen = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _focusNode.addListener(() {
+      if (!mounted || closed) return;
+      if (_focusNode.hasFocus != _focusOptionsOpen) {
+        setState(() => _focusOptionsOpen = _focusNode.hasFocus);
+      }
+    });
   }
 
   void closeCamera() {
@@ -60,6 +68,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _focusNode.dispose();
     closeCamera();
     super.dispose();
   }
@@ -204,12 +213,49 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       dial('ISO ${s.iso}', s.iso, limits.minIso, limits.maxIso, (v) => s.iso = v),
       dial('Base shutter  ${shutterLabel(s.ns)}', s.ns, limits.minNs, limits.maxNs, (v) => s.ns = v),
       if (limits.focus) ...[
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Manual focus'),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Manual focus'),
           value: s.focus != null,
-          onChanged: busy ? null : (v) => update(() => s.focus = v ? .5 : null)),
-        if (s.focus != null)
-          Slider(value: s.focus!, label: 'Near to far',
-            onChanged: busy ? null : (v) => update(() => s.focus = v)),
+          onChanged: busy ? null : (v) {
+            update(() {
+              s.focus = v ? 0.5 : null;
+              _focusOptionsOpen = v;
+            });
+            if (v) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !closed) _focusNode.requestFocus();
+              });
+            } else {
+              _focusNode.unfocus();
+            }
+          },
+        ),
+        if (s.focus != null) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Focus position (Near -> Far)'),
+              Text('${(s.focus! * 100).round()}%'),
+            ],
+          ),
+          Slider(
+            focusNode: _focusNode,
+            value: s.focus!,
+            label: 'Near to far',
+            onChanged: busy ? null : (v) => update(() => s.focus = v),
+          ),
+          if (_focusOptionsOpen)
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ActionChip(label: const Text('Near'), onPressed: busy ? null : () => update(() => s.focus = 0.0)),
+                ActionChip(label: const Text('Mid (50%)'), onPressed: busy ? null : () => update(() => s.focus = 0.5)),
+                ActionChip(label: const Text('Far'), onPressed: busy ? null : () => update(() => s.focus = 1.0)),
+              ],
+            ),
+        ],
       ],
       choices('Frames', [for (int i = widget.stack ? 2 : 3; i <= allowed && i <= 7;
         i += widget.stack ? 1 : 2) i], s.count, (v) => '$v', (v) => s.count = v),
