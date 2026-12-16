@@ -49,6 +49,12 @@ hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_project_pro
 /* Invalidate stage and later generated artifacts. Caller MUST confirm.
  * Does not delete inputs. Export previous results before resetting. */
 hdrer_status hdrer_project_reset(const char* root,uint32_t stage);
+/* Export from the completed linear merge buffers. format 0: float EXR,
+ * 1: display-referred 16-bit TIFF. crop=1 selects largest covered rectangle.
+ * Both have coverage alpha; destination must not exist. */
+hdrer_status hdrer_project_export_v1(const char* root,const char* path,int format,int crop);
+/* Full-size demosaiced RAW inspection PNG (camera WB, display approximation). */
+hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest);
 #ifdef __cplusplus
 }
 #endif

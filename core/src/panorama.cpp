@@ -171,7 +171,7 @@ extern "C" hdrer_status hdrer_panorama_solve(const hdrer_panorama_reference* ref
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}catch(...){return HDRER_NUMERIC_ERROR;}
 }
 hdrer_status hdrer::planar_seamed_rows(const hdrer_panorama_view* views,size_t count,
-    uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam){
+    uint32_t w,uint32_t h,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam,const hdrer::Sampling* sampling){
     if(!views||!output||!coverage||count<1||count>16||!dims(w,h)||!rows||rows>128||first>=h||rows>h-first)return HDRER_INVALID_ARGUMENT;
     try{
         std::vector<H> inverses(count);
@@ -184,7 +184,8 @@ hdrer_status hdrer::planar_seamed_rows(const hdrer_panorama_view* views,size_t c
             hdrer::BlendSample samples[16];size_t used=0;
             for(size_t i=0;i<count;++i){
                 const auto& v=views[i];P p;
-                if(!project(inverses[i],P(x,first+y),p)||p.x<0||p.y<0||p.x>v.width-1.||p.y>v.height-1.)continue;
+                auto d=sampling?sampling->offset(i,x,first+y):std::array<double,2>{0,0};
+                if(!project(inverses[i],P(x+d[0],first+y+d[1]),p)||p.x<0||p.y<0||p.x>v.width-1.||p.y>v.height-1.)continue;
                 int x0=int(std::floor(p.x)),y0=int(std::floor(p.y));double dx=p.x-x0,dy=p.y-y0;
                 double local[3]={},valid=0;
                 for(int j=0;j<2;++j)for(int k=0;k<2;++k){

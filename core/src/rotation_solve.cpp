@@ -386,3 +386,64 @@ static hdrer_status rotation_bounds(const hdrer_rotation_camera* cameras,size_t 
 
 extern "C" hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* c,size_t n,hdrer_projection p,double scale,uint64_t max,hdrer_rotation_canvas* out){return rotation_bounds(c,n,p,scale,max,out,nullptr);}
 extern "C" hdrer_status hdrer_rotation_bounds_distorted(const hdrer_rotation_camera* c,const hdrer_lens_distortion* d,size_t n,hdrer_projection p,double scale,uint64_t max,hdrer_rotation_canvas* out){if(!d)return HDRER_INVALID_ARGUMENT;return rotation_bounds(c,n,p,scale,max,out,d);}
+
+extern "C" hdrer_status hdrer_rotation_estimate_radial(const hdrer_panorama_reference* refs,
+    const hdrer_rotation_camera* cameras,size_t count,double* k1){
+    if(!refs||!cameras||!k1||count<2||count>16)return HDRER_INVALID_ARGUMENT;
+    *k1=0;
+    try{
+        struct Pair{std::vector<cv::Point2d> a,b;};
+        std::vector<Feature> f;
+        for(size_t i=0;i<count;++i){
+            if(!valid(cameras[i])||!refs[i].bgr||refs[i].width!=cameras[i].width||
+               refs[i].height!=cameras[i].height||refs[i].stride<size_t(refs[i].width)*3)return HDRER_INVALID_ARGUMENT;
+            f.push_back(extract(refs[i]));
+        }
+        std::vector<Pair> pairs;
+        for(size_t a=0;a<count;++a)for(size_t b=a+1;b<count;++b){
+            if(f[a].desc.rows<2||f[b].desc.rows<2)continue;
+            auto ab=matches(f[a].desc,f[b].desc),ba=matches(f[b].desc,f[a].desc);
+            Pair pair;double minr=10,maxr=0;
+            auto norm=[&](size_t i,cv::Point2f p){return cv::Point2d((p.x/f[i].sx-cameras[i].cx)/cameras[i].fx,(p.y/f[i].sy-cameras[i].cy)/cameras[i].fy);};
+            M A(cameras[a].rotation),B(cameras[b].rotation);
+            for(size_t j=0;j<ab.size();++j)if(ab[j]>=0&&ba[ab[j]]==int(j)){
+                auto u=norm(a,f[a].points[j].pt),v=norm(b,f[b].points[ab[j]].pt);
+                if(angle(A*unit(V(u.x,u.y,1)),B*unit(V(v.x,v.y,1)))>.06)continue;
+                double r=cv::norm(u);minr=std::min(minr,r);maxr=std::max(maxr,r);
+                pair.a.push_back(u);pair.b.push_back(v);
+            }
+            if(pair.a.size()>=40&&maxr-minr>.20)pairs.push_back(std::move(pair));
+        }
+        if(pairs.empty())return HDRER_OK;
+        auto undistort=[](cv::Point2d p,double k){
+            double r2=p.dot(p),s=1;
+            for(int i=0;i<8;++i){double factor=1+k*r2*s*s;if(factor<.5)return V(0,0,1);s=1/factor;}
+            return unit(V(p.x*s,p.y*s,1));
+        };
+        auto score=[&](double k,bool heldout){
+            std::vector<double> errors;
+            for(const auto& p:pairs){
+                M covariance=M::zeros();
+                for(size_t i=0;i<p.a.size();++i)if(i%4!=0){
+                    auto u=undistort(p.a[i],k),v=undistort(p.b[i],k);
+                    for(int y=0;y<3;++y)for(int x=0;x<3;++x)covariance(y,x)+=u[y]*v[x];
+                }
+                M R=nearest_rotation(covariance);
+                for(size_t i=0;i<p.a.size();++i)if((i%4==0)==heldout)
+                    errors.push_back(angle(undistort(p.a[i],k),R*undistort(p.b[i],k)));
+            }
+            if(errors.size()<10)return 1.;
+            std::sort(errors.begin(),errors.end());return errors[errors.size()/2]+.5*errors[errors.size()*3/4];
+        };
+        double baseline=score(0,false),best=baseline,coefficient=0;
+        for(int i=-12;i<=12;++i){
+            double k=i*.01,cost=score(k,false);
+            if(cost<best){best=cost;coefficient=k;}
+        }
+        double val=score(0,true),trial=score(coefficient,true);
+        if(std::abs(coefficient)>=.02&&std::abs(coefficient)<.12&&
+           best<baseline*.8&&trial<val*.8&&val-trial>.0008)*k1=coefficient;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}

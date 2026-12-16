@@ -59,7 +59,7 @@ jobs:
           fi
           python platform/configure.py ios
           flutter build ios --release --no-codesign
-          for symbol in hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_analyze_paths hdrer_raw_version_v1; do
+          for symbol in hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_analyze_paths hdrer_raw_version_v1 hdrer_raw_preview_v1 hdrer_project_export_v1; do
             nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_${symbol}$"
           done
           mkdir -p Payload

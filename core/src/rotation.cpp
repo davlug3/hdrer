@@ -20,7 +20,7 @@ bool rotation_ok(const double* r){
 }
 hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,size_t count,
     hdrer_projection projection,double scale,double theta0,double v0,
-    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam,const hdrer_lens_distortion* distortion){
+    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,float* output,uint8_t* coverage,const hdrer::SeamMap* seam,const hdrer_lens_distortion* distortion,const hdrer::Sampling* sampling){
     if(!views||!output||!coverage||count<1||count>16||!dims(width,height)||
        !rows||rows>128||first>=height||rows>height-first||
        (projection!=HDRER_SPHERICAL&&projection!=HDRER_CYLINDRICAL)||
@@ -47,7 +47,16 @@ hdrer_status hdrer::rotational_seamed_rows(const hdrer_rotational_view* views,si
             hdrer::BlendSample samples[16];size_t used=0;
             for(size_t i=0;i<count;++i){
                 const auto& a=views[i];double camera[3]={};
-                for(int j=0;j<3;++j)for(int k=0;k<3;++k)camera[j]+=a.rotation[k*3+j]*world[k];
+                double corrected[3]={world[0],world[1],world[2]};
+                if(sampling){
+                    auto d=sampling->offset(i,x,first+y);
+                    double t=theta+d[0]/scale,z=v+d[1]/scale;
+                    if(projection==HDRER_SPHERICAL&&(z< -pi/2||z>pi/2))continue;
+                    double r=projection==HDRER_SPHERICAL?std::cos(z):1.;
+                    corrected[0]=r*std::sin(t);corrected[1]=projection==HDRER_SPHERICAL?std::sin(z):z;
+                    corrected[2]=r*std::cos(t);
+                }
+                for(int j=0;j<3;++j)for(int k=0;k<3;++k)camera[j]+=a.rotation[k*3+j]*corrected[k];
                 if(camera[2]<=1e-10)continue;
                 double nx=camera[0]/camera[2],ny=camera[1]/camera[2];
                 if(distortion){

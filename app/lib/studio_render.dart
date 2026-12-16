@@ -40,6 +40,7 @@ class RenderPlan {
   final List<List<String>> groups;
   final int method, projection, stack;
   final String? edits;
+  final bool balance, level;
   final ValidatedProjectConfig config;
 
   RenderPlan(
@@ -49,6 +50,8 @@ class RenderPlan {
     this.stack = -1,
     this.projection = -1,
     bool calibrated = false,
+    this.balance = false,
+    this.level = false,
     String lens = '',
     String focal = '',
   }) : config = validateProjectCreation(
@@ -80,7 +83,7 @@ class RenderPlan {
     final registration = jsonEncode([1, sources, method, stack,
       if (method == 2 && stack >= 0) edits]);
     final key = jsonEncode([registration, projection, config.focalRatio,
-      config.lensProfile, edits]);
+      config.lensProfile, edits, 2, balance, level]);
     final angles = <String, String>{};
     final angleKeys = [for (final group in sources) jsonEncode([1,[group],method,-1])];
     Directory? seed;
@@ -172,6 +175,7 @@ class RenderPlan {
         stack,
         profile: config.lensProfile,
       );
+      await File('$path/quality.v1').writeAsString('1 ${balance ? 1 : 0} ${level ? 1 : 0}\n', flush: true);
       if (edits != null) {
         await File('$path/edits.v1').writeAsString(edits!, flush: true);
       }

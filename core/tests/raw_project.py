@@ -75,6 +75,12 @@ def test(lib, root):
     report = (C.c_uint32*4)()
     assert lib.hdrer_analyze_paths(paths,3,ids,duplicates,report,None,None)==0
     assert report[0] == 1 and report[1] == 0 and list(ids)==[0,0,0], (list(report),list(ids))
+    lib.hdrer_raw_preview_v1.argtypes=[C.c_char_p,C.c_char_p]
+    preview=root/'raw-preview.png'
+    assert lib.hdrer_raw_preview_v1(bytes(files[0]),bytes(preview))==0
+    assert preview.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+    import struct
+    assert struct.unpack(">II",preview.read_bytes()[16:24])==(640,480)
     project = root/'hdr'
     def run(p, stage):
         result = lib.hdrer_project_run(bytes(p), stage, None, None)

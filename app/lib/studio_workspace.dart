@@ -82,7 +82,7 @@ Future<String> diagnostics(String path) async {
         final percent = double.parse(fields.last) * 100;
         lines.add('Coverage ${percent.toStringAsFixed(1)}% · loop error ${fields[fields.length-2]}${rotational ? '' : ' px'}');
         if (!rotational) lines.add('${fields[3]} verified connections');
-      } else if (name == 'alignment.txt' || name.startsWith('raw-stats') || name.startsWith('quality')) {
+      } else if (name == 'alignment.txt' || name.startsWith('raw-stats') || name.startsWith('quality') || name.startsWith('motion-') || ['balance.txt','mesh.txt','level.txt','radial.txt','motion.txt','multiband.txt'].contains(name)) {
         final label = file.path.substring(path.length+1).replaceAll('.txt','');
         lines.add('$label · ${(await file.readAsString()).trim().replaceAll('_',' ')}');
       }

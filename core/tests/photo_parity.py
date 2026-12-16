@@ -257,6 +257,33 @@ def grouped_project_test(lib,callback,progress,cancel):
         image=cv.imread(str(direct/"master/panorama.png"),cv.IMREAD_UNCHANGED)
         assert image.dtype==np.uint16 and 670<=image.shape[1]<=690
         assert (direct/"merge/quality-0.txt").exists()
+        lib.hdrer_project_export_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int]
+        tiff=parent/"quality.tiff";exr=parent/"quality.exr"
+        assert lib.hdrer_project_export_v1(bytes(direct),bytes(tiff),1,1)==0
+        assert lib.hdrer_project_export_v1(bytes(direct),bytes(exr),0,0)==0
+        rgba=cv.imread(str(tiff),cv.IMREAD_UNCHANGED)
+        assert rgba is not None and rgba.dtype==np.uint16 and rgba.shape[2]==4
+        assert np.all(rgba[:,:,3]==65535)
+        data=exr.read_bytes()
+        assert struct.unpack_from("<II",data)==(20000630,2)
+        pos=8;attrs={}
+        while data[pos]:
+            end=data.index(0,pos);name=data[pos:end].decode();pos=end+1
+            end=data.index(0,pos);pos=end+1
+            size=struct.unpack_from("<I",data,pos)[0];pos+=4
+            attrs[name]=data[pos:pos+size];pos+=size
+        _,_,x,y=struct.unpack("<iiii",attrs['dataWindow'])
+        width,height=x+1,y+1
+        assert width==image.shape[1] and height==image.shape[0]
+        offset=struct.unpack_from("<Q",data,pos+1)[0]
+        assert struct.unpack_from("<II",data,offset)==(0,width*16)
+        row=np.frombuffer(data,dtype="<f4",count=width*4,offset=offset+8).reshape(4,width)
+        mask=np.fromfile(direct/"merge/mask.u8",np.uint8).reshape(height,width)
+        linear=np.fromfile(direct/"merge/hdr.f32",np.float32).reshape(height,width,3)
+        np.testing.assert_array_equal(row[0],mask[0]!=0)
+        np.testing.assert_allclose(row[1:].T,linear[0]*(mask[0,:,None]!=0),atol=1e-7)
+        assert lib.hdrer_project_export_v1(bytes(direct),bytes(exr),0,0)!=0
+        assert exr.read_bytes()==data
         bad=(C.c_uint32*2)(3,2)
         assert lib.hdrer_project_create_grouped(r,array,4,bad,2,1)!=0 and not root.exists()
         assert lib.hdrer_project_create_grouped(r,array,4,groups,2,1)==0
@@ -275,7 +302,11 @@ def grouped_project_test(lib,callback,progress,cancel):
         assert lib.hdrer_project_run(r,2,cancel,None)!=0
         assert not (root/"pending-merge").exists()
         assert (root/"input/3").read_bytes()==Path(paths[3].decode()).read_bytes()
+        (root/"quality.v1").write_text("1 1 0")
         assert lib.hdrer_project_run(r,2,progress,None)==0
+        assert (root/"merge/balance.txt").is_file()
+        assert (root/"merge/mesh.txt").is_file()
+        assert float((root/"merge/geometry.txt").read_text().splitlines()[0].split()[-1])>.9
         print("Grouped panorama: common response, full canvas, cancellation and rerun passed")
 
 

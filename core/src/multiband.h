@@ -10,18 +10,25 @@ namespace hdrer {
 class MultibandTile {
     cv::Size size;
     std::array<cv::Mat,4> sums,weights;
-    cv::Mat count;
+    cv::Mat count,low,high;
+    bool guard;
     static cv::Mat smooth(const cv::Mat& m,int k){
         if(k==1)return m;
         cv::Mat result;cv::GaussianBlur(m,result,cv::Size(k,k),0,0,cv::BORDER_REPLICATE);return result;
     }
 public:
     static constexpr int halo=16;
-    explicit MultibandTile(cv::Size s):size(s),count(cv::Mat::zeros(s,CV_8U)){
+    explicit MultibandTile(cv::Size s,bool protect=false):size(s),count(cv::Mat::zeros(s,CV_8U)),guard(protect){
+        if(guard){low=cv::Mat(s,CV_32FC3,cv::Scalar::all(std::numeric_limits<float>::max()));high=cv::Mat::zeros(s,CV_32FC3);}
         for(int b=0;b<4;++b){sums[b]=cv::Mat::zeros(s,CV_64FC3);weights[b]=cv::Mat::zeros(s,CV_64F);}
     }
     void add(const cv::Mat& image,const cv::Mat& valid,const cv::Mat& select){
         cv::Mat signal,mask,selection;image.convertTo(signal,CV_64FC3);valid.convertTo(mask,CV_64F);select.convertTo(selection,CV_64F);
+        if(guard)for(int y=0;y<size.height;++y)for(int x=0;x<size.width;++x)if(valid.at<uint8_t>(y,x)){
+            const auto v=image.at<cv::Vec3f>(y,x);
+            auto& a=low.at<cv::Vec3f>(y,x);auto& b=high.at<cv::Vec3f>(y,x);
+            for(int k=0;k<3;++k){a[k]=std::min(a[k],v[k]);b[k]=std::max(b[k],v[k]);}
+        }
         cv::Mat prev=signal;
         const int kernels[4]={1,5,13,33};
         for(int b=0;b<4;++b){
@@ -45,6 +52,14 @@ public:
     // No clipping: reject invalid reconstruction and keep verified radiance.
     bool reconstruct(int x,int y,float* result)const{
         if(count.at<uint8_t>(y,x)<2)return false;
+        if(guard){
+            // Keep the robust selected observation around disagreement.
+            for(int yy=std::max(0,y-2);yy<=std::min(size.height-1,y+2);++yy)
+                for(int xx=std::max(0,x-2);xx<=std::min(size.width-1,x+2);++xx)if(count.at<uint8_t>(yy,xx)>=2){
+                    auto a=low.at<cv::Vec3f>(yy,xx),b=high.at<cv::Vec3f>(yy,xx);
+                    for(int k=0;k<3;++k)if(b[k]-a[k]>.25f*std::max(b[k],1e-6f))return false;
+                }
+        }
         cv::Vec3d v(0,0,0);
         for(int b=0;b<4;++b){double w=weights[b].at<double>(y,x);if(w<=1e-12)return false;v+=sums[b].at<cv::Vec3d>(y,x)/w;}
         for(int c=0;c<3;++c)if(!std::isfinite(v[c])||v[c]<0||v[c]>std::numeric_limits<float>::max())return false;

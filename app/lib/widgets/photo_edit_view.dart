@@ -1,7 +1,6 @@
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import '../raw_formats.dart';
+import 'full_photo_preview.dart';
 import '../studio_workflow_models.dart';
 
 class PhotoEditView extends StatefulWidget {
@@ -85,9 +84,6 @@ class _PhotoEditViewState extends State<PhotoEditView> {
 
   @override
   Widget build(BuildContext context) {
-    final file = File(widget.photo.path);
-    final canRenderBitmap =
-        !supportedRawName(widget.photo.path) && file.existsSync();
     return Scaffold(
       appBar: AppBar(
         title: Text('Edit · ${widget.photo.fileName}'),
@@ -113,22 +109,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               borderRadius: BorderRadius.circular(12),
             ),
             clipBehavior: Clip.antiAlias,
-            child: canRenderBitmap
-                ? ColorFiltered(
-                    colorFilter: ColorFilter.matrix(_colorMatrix()),
-                    child: InteractiveViewer(
-                      child: Image.file(
-                        file,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => const Center(
-                          child: Icon(Icons.broken_image_outlined),
-                        ),
-                      ),
-                    ),
-                  )
-                : Center(
-                    child: Text('Pre-process ready (${widget.photo.fileName})'),
-                  ),
+            child: FullPhotoPreview(path: widget.photo.path, colorMatrix: _colorMatrix()),
           ),
           const SizedBox(height: 16),
           const Text(

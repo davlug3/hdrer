@@ -37,6 +37,23 @@ typedef _Cal = ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf
 typedef _Analyze = ffi.Int32 Function(ffi.Pointer<ffi.Pointer<Utf8>>, ffi.Size, ffi.Pointer<ffi.Uint32>, ffi.Pointer<ffi.Uint32>, ffi.Pointer<Analysis>, ffi.Pointer<ffi.NativeFunction<_Progress>>, ffi.Pointer<ffi.Void>);
 
 class Engine {
+  static Future<void> rawPreview(String path, String dest) => Isolate.run(() => using((arena) {
+    final result = open().lookupFunction<
+      ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>),
+      int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>)>('hdrer_raw_preview_v1')(
+      path.toNativeUtf8(allocator: arena), dest.toNativeUtf8(allocator: arena));
+    if (result != 0) throw StateError('Full-resolution RAW preview unavailable ($result).');
+  }));
+
+  static Future<void> exportQuality(String root, String dest, int format, bool crop) =>
+    Isolate.run(() => using((arena) {
+      final result = open().lookupFunction<
+        ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Int32, ffi.Int32),
+        int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, int, int)>('hdrer_project_export_v1')(
+        root.toNativeUtf8(allocator: arena), dest.toNativeUtf8(allocator: arena), format, crop ? 1 : 0);
+      if (result != 0) throw StateError('High-bit-depth export failed ($result). Check storage and coverage.');
+    }));
+
   static bool hasRaw() {
     final lib = open();
     return lib.providesSymbol('hdrer_raw_version_v1') &&

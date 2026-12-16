@@ -141,6 +141,7 @@ class _StudioState extends State<Studio> {
   final listScroll = ScrollController();
   final cameraSettings = CameraSettings();
 
+  bool balanceOverlap = false, levelHorizon = false;
   bool calibrated = false, processing = false, busy = false;
   int tab = 0, projection = -1, stack = -1, method = 1, completed = 0, previewRevision = 0;
   int _formatFilter = 0;
@@ -254,6 +255,7 @@ class _StudioState extends State<Studio> {
         }],
         'method': method, 'stack': stack, 'projection': projection,
         'calibrated': calibrated, 'lens': lens.text, 'focal': focal.text,
+        'balance': balanceOverlap, 'level': levelHorizon,
         'source': _stitchSource.index, 'active': w.relative(root),
         'panorama': w.relative(stitchedOutputPath),
       });
@@ -300,6 +302,7 @@ class _StudioState extends State<Studio> {
         completed = done;
         stitchedOutputPath = panorama != null && File(panorama).existsSync() ? panorama : null;
         method = data['method']; stack = data['stack']; projection = data['projection'];
+        balanceOverlap = data['balance'] == true; levelHorizon = data['level'] == true;
         calibrated = data['calibrated']; lens.text = data['lens']; focal.text = data['focal'];
         _stitchSource = StitchSourceMode.values[data['source']];
         tab = groups.isEmpty ? 1 : 2;
@@ -371,7 +374,7 @@ class _StudioState extends State<Studio> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       workspace=null;
-      projection=-1; calibrated=false; lens.clear(); focal.clear();
+      projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; lens.clear(); focal.clear();
       _stitchSource=StitchSourceMode.mergedAngles;
       method=1; _formatFilter=0; stack=-1; root = null; completed = 0; _importedPhotos.clear(); _angleGroups.clear(); stitchedOutputPath = null; tab = 1;
       status = 'New project draft created. Import or capture photos.';
@@ -570,7 +573,7 @@ class _StudioState extends State<Studio> {
       final singles=[for(final p in _importedPhotos) if(p.angleLabel!=excluded) [p.path]];
       if(singles.length<2 || singles.length>16) throw StateError('Select 2–16 views. Excluded photos are skipped.');
       final plan=RenderPlan(singles,_importedPhotos,method:method==2?4:3,
-        projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text);
+        projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon);
       await render(await plan.cached((await ensureWorkspace()).folder),hdr:false,direct:true,panorama:true);
       return;
     }
@@ -582,7 +585,7 @@ class _StudioState extends State<Studio> {
     final groups=organizedGroups(_importedPhotos);
     if(groups.length<2) throw StateError('Stitch needs at least two organized HDR brackets. Use HDR Merge for one angle.');
     final plan=RenderPlan(groups.map((g)=>g.photoPaths).toList(),_importedPhotos,
-      method:method,projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text);
+      method:method,projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon);
     await render(await plan.cached((await ensureWorkspace()).folder),hdr:true,panorama:true);
   });
 
@@ -592,6 +595,26 @@ class _StudioState extends State<Studio> {
     final direct=['3','4'].contains(data.split(' ')[2]);
     await render(path,hdr:!data.startsWith('HDRER3 ')&&!direct,direct:direct,
       panorama:RegExp(r'^HDRER[245] ').hasMatch(data));
+  });
+
+  bool cropExport = false;
+
+  Future<void> exportQuality(int format) => task(() async {
+    final path = root;
+    if(path == null) throw StateError('No active result.');
+    final folder = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose export folder');
+    if(folder == null) return;
+    final target = File('$folder/${format == 0 ? "linear.exr" : "image16.tiff"}');
+    if(await target.exists()) throw StateError('Destination exists. Choose another folder.');
+    final scratch = await Directory.systemTemp.createTemp('hdrer-export-');
+    try {
+      final file = File('${scratch.path}/export');
+      await Engine.exportQuality(path, file.path, format, cropExport);
+      await target.create(exclusive: true);
+      try { await file.openRead().pipe(target.openWrite()); }
+      catch (_) { await target.delete(); rethrow; }
+      if(mounted) setState(() => status = 'Exported ${target.path}');
+    } finally { await scratch.delete(recursive:true); }
   });
 
   Future<void> exportFile(String name) => task(() async {
@@ -815,6 +838,13 @@ class _StudioState extends State<Studio> {
       ] else
         TextField(controller: focal, enabled: !busy, decoration: const InputDecoration(labelText: 'Focal ratio (blank = auto)')),
     ],
+    SwitchListTile(title: const Text('Match overlap exposure and color'),
+      subtitle: const Text('Optional bounded correction from consistent overlaps. Alters relative radiance.'),
+      value: balanceOverlap, onChanged: busy ? null : (v) { balanceOverlap=v; _geometryChanged(); }),
+    if(projection>=0)
+      SwitchListTile(title: const Text('Level horizon'),
+        subtitle: const Text('Estimate level from consistent camera up directions.'),
+        value: levelHorizon, onChanged: busy ? null : (v) { levelHorizon=v; _geometryChanged(); }),
     const SizedBox(height: 14),
     Wrap(spacing: 10, runSpacing: 10, children: [
       FilledButton.icon(onPressed: busy ? null : () => runStitch(sourceMode: _stitchSource), icon: const Icon(Icons.panorama_horizontal), label: const Text('Run Stitch')),
@@ -842,6 +872,17 @@ class _StudioState extends State<Studio> {
     if (root == null)
       const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No active project outputs to export yet.')))
     else ...[
+      if (completed >= 3) ...[
+        SwitchListTile(title: const Text('Crop high-bit-depth exports'),
+          subtitle: const Text('Largest fully covered rectangle. Original render is preserved.'),
+          value: cropExport, onChanged: busy ? null : (v) => setState(() => cropExport = v)),
+        Card(child: ListTile(title: const Text('OpenEXR · 32-bit float'),
+          subtitle: const Text('Linear RGB with coverage alpha'),
+          trailing: FilledButton(onPressed: busy ? null : () => exportQuality(0), child: const Text('Export')))),
+        Card(child: ListTile(title: const Text('TIFF · 16-bit'),
+          subtitle: const Text('Display RGB with coverage alpha'),
+          trailing: FilledButton(onPressed: busy ? null : () => exportQuality(1), child: const Text('Export')))),
+      ],
       if (File('$root/preview/preview.png').existsSync())
         Card(child: ListTile(title: const Text('Preview image (preview.png)'), subtitle: Text('$root/preview/preview.png'), trailing: FilledButton(onPressed: busy ? null : () => exportFile('preview/preview.png'), child: const Text('Export')))),
       for (final name in ['master/panorama.hdr', 'master/panorama.png', 'master/stack.png'])

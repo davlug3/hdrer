@@ -1,6 +1,5 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import '../raw_formats.dart';
+import 'full_photo_preview.dart';
 import '../studio_workflow_models.dart';
 
 class PhotoViewScreen extends StatelessWidget {
@@ -9,8 +8,6 @@ class PhotoViewScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final file = File(photo.path);
-    final isBitmap = !supportedRawName(photo.path) && file.existsSync();
     return Scaffold(
       appBar: AppBar(title: Text(photo.fileName)),
       body: Column(
@@ -27,24 +24,7 @@ class PhotoViewScreen extends StatelessWidget {
           ),
           Expanded(
             child: Center(
-              child: isBitmap
-                  ? InteractiveViewer(
-                      child: Image.file(
-                        file,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => const Text('Cannot decode image preview.'),
-                      ),
-                    )
-                  : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.raw_on_outlined, size: 48),
-                        const SizedBox(height: 8),
-                        Text(photo.fileName),
-                        const SizedBox(height: 4),
-                        Text(photo.path, style: Theme.of(context).textTheme.bodySmall),
-                      ],
-                    ),
+              child: FullPhotoPreview(path: photo.path),
             ),
           ),
         ],

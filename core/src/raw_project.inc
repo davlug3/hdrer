@@ -315,10 +315,31 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
   }
   Map hdr(out / "hdr.f32", area * 12), valid(out / "mask.u8", area),
       clipped(out / "clipped.u8", area);
-  size_t missing = 0, negative = 0, rejected = 0;
+  size_t missing = 0, negative = 0, rejected = 0, protected_pixels=0;
+  std::unique_ptr<Map> motion,expanded;
+  if(c.best&&!c.direct){
+    motion=std::make_unique<Map>(out/"motion.u8",area);
+    expanded=std::make_unique<Map>(out/"motion-halo.u8",area);
+    for(size_t j=0;j<area;++j){
+      if(j%(32*s.w)==0)tick(cb,ctx,j/s.w,2*s.h);
+      size_t best=c.count;
+      for(size_t i=0;i<c.count;++i)if(masks[i]->ptr<uint8_t>()[j]&&
+          (best==c.count||c.times[i]>c.times[best]))best=i;
+      if(best==c.count)continue;
+      if(masks[s.ref]->ptr<uint8_t>()[j])best=s.ref;
+      auto sample=[&](size_t i){auto p=colors[i]->ptr<float>()+3*j;return cv::Vec3d(p[0],p[1],p[2])/double(c.times[i]);};
+      auto anchor=sample(best);
+      for(size_t i=0;i<c.count;++i)if(i!=best&&masks[i]->ptr<uint8_t>()[j]){
+        const double floor=.002/std::min(c.times[i],c.times[best]);
+        if(cv::norm(sample(i)-anchor)>.30*cv::norm(anchor)+floor){motion->ptr<uint8_t>()[j]=255;break;}
+      }
+    }
+    cv::Mat source(s.h,s.w,CV_8U,motion->data),dest(s.h,s.w,CV_8U,expanded->data);
+    cv::dilate(source,dest,cv::Mat::ones(7,7,CV_8U));
+  }
   for (size_t j = 0; j < area; j++) {
     if (j % (32 * s.w) == 0)
-      tick(cb, ctx, j / s.w, s.h);
+      tick(cb, ctx, (expanded?s.h:0)+j / s.w, (expanded?2:1)*s.h);
     if (c.direct) {
       bool saturated = !masks[0]->ptr<uint8_t>()[j];
       missing += saturated;
@@ -360,6 +381,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       if (!masks[i]->ptr<uint8_t>()[j])
         continue;
       auto v = sample(i);
+      if(expanded&&expanded->ptr<uint8_t>()[j]&&i!=best){++rejected;continue;}
       double floor = .002 / std::min(c.times[i], c.times[best]);
       if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor) {
         ++rejected;
@@ -370,6 +392,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       weight += c.times[i];
     }
     require(weight > 0);
+    if(expanded&&expanded->ptr<uint8_t>()[j])++protected_pixels;
     for (int k = 0; k < 3; k++) {
       double x = sum[k] / weight;
       negative += x < 0;
@@ -386,6 +409,11 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
                                   "\nmotion_samples_rejected " + std::to_string(rejected) +
                                   "\nnegative_channels_clamped " +
                                   std::to_string(negative) + "\n");
+  if(expanded){
+    save(out/"motion.txt",std::to_string(protected_pixels)+" spatially protected RAW pixels");
+    expanded.reset();motion.reset();
+    fs::remove(out/"motion.u8");fs::remove(out/"motion-halo.u8");
+  }
   tick(cb, ctx, s.h, s.h);
 }
 

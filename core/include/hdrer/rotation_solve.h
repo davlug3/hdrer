@@ -47,6 +47,10 @@ hdrer_status hdrer_rotation_bounds(const hdrer_rotation_camera* cameras,size_t c
 hdrer_status hdrer_rotation_bounds_distorted(const hdrer_rotation_camera* cameras,
     const hdrer_lens_distortion* distortion,size_t count,hdrer_projection projection,
     double scale,uint64_t max_pixels,hdrer_rotation_canvas* canvas);
+/* Shared first-order radial coefficient estimated on held-out feature matches.
+ * Returns zero when evidence does not justify changing the lens model. */
+hdrer_status hdrer_rotation_estimate_radial(const hdrer_panorama_reference* refs,
+    const hdrer_rotation_camera* cameras,size_t count,double* k1);
 #ifdef __cplusplus
 }
 #endif
