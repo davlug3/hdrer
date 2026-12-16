@@ -99,20 +99,23 @@ String inferExposureLabel(String fileName, int index) {
   return offsets[index % offsets.length];
 }
 
-String inferAngleLabel(String fileName, int index, {int totalAngles = 3}) {
+String inferAngleLabel(String fileName, int index, {int totalAngles = 1}) {
   final lower = fileName.toLowerCase();
   final angleMatch = RegExp(r'(?:angle|pos|shot|cam)[_-]?(\d+)').firstMatch(lower);
   if (angleMatch != null) {
     return 'Angle ${int.parse(angleMatch.group(1)!)}';
   }
-  final bucket = (index % totalAngles.clamp(1, 8)) + 1;
-  return 'Angle $bucket';
+  return 'Unassigned';
 }
 
-void autoOrganizePhotos(List<ImportedPhotoItem> items, {int angleCount = 2}) {
-  final effectiveAngles = angleCount.clamp(1, 8);
+void autoOrganizePhotos(List<ImportedPhotoItem> items, {int angleCount = 1}) {
   for (var i = 0; i < items.length; i++) {
-    items[i].angleLabel = inferAngleLabel(items[i].fileName, i, totalAngles: effectiveAngles);
+    final detected = inferAngleLabel(items[i].fileName, i, totalAngles: angleCount);
+    if (detected != 'Unassigned') {
+      items[i].angleLabel = detected;
+    } else if (items[i].angleLabel.isEmpty || !items[i].angleLabel.startsWith('Angle ')) {
+      items[i].angleLabel = 'Angle 1';
+    }
     items[i].exposureLabel = inferExposureLabel(items[i].fileName, i);
   }
 }

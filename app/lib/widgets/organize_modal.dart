@@ -19,10 +19,11 @@ class OrganizeModal extends StatefulWidget {
 
 class _OrganizeModalState extends State<OrganizeModal> {
   late List<ImportedPhotoItem> _draft;
-  int _angleBuckets = 2;
+  int _angleBuckets = 1;
   bool _running = false;
 
   static const List<String> _angleOptions = [
+    'Unassigned',
     'Angle 1',
     'Angle 2',
     'Angle 3',
