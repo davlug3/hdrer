@@ -118,8 +118,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 folder = File(call.argument<String>("directory")!!).canonicalFile
                                 require(folder.isDirectory && folder.parentFile?.name == "captures" &&
                                     folder.path.startsWith(File(activity.applicationInfo.dataDir).canonicalPath + "/"))
-                                sequence = call.argument<List<Number>>("times")!!.map { it.toLong() }
-                                require(sequence.size in 2..7)
+                                val requestedTimes = call.argument<List<Number>>("times")!!.map { it.toLong() }
+                                require(requestedTimes.size in 2..7)
+                                frame?.close()
+                                frame = null
+                                metadata = null
+                                saved.clear()
+                                sequence = requestedTimes
                                 orientation = when (rotation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
                                 if (minFocus > 0f && focus == null) focus = lens
                                 pending = result
@@ -211,7 +216,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 it.setOnImageAvailableListener({ source ->
                     if (!closed) try {
                         val image = source.acquireNextImage() ?: return@setOnImageAvailableListener
-                        if (frame != null || sequence.isEmpty()) {
+                        if (pending == null || sequence.isEmpty() || saved.size >= sequence.size) {
+                            image.close()
+                        } else if (frame != null) {
                             image.close()
                             fail("Unexpected RAW frame.")
                         } else { frame = image; savePair() }

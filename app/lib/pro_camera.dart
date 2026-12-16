@@ -139,7 +139,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           files.toSet().length != times.length ||
           files.any((p) => File(p).parent.path != dir.path ||
               !p.endsWith('.dng') || File(p).lengthSync() == 0)) {
-        throw StateError('Incomplete sequence. Check saved captures.');
+        final got = files?.length ?? 0;
+        throw StateError('Incomplete sequence ($got/\${times.length}). Check saved captures.');
       }
       await File('${dir.path}/complete').writeAsString('${files.length}',flush:true);
       if (mounted && !closed) {
