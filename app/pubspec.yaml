@@ -10,6 +10,10 @@ dependencies:
   ffi: ^2.1.4
   file_picker: ^10.3.0
   path_provider: ^2.1.5
+  package_info_plus: ^8.3.0
+  pub_semver: ^2.1.5
+  shared_preferences: ^2.5.3
+  haptic_feedback: ^0.5.1+1
 dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_test:

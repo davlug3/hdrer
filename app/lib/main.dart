@@ -7,17 +7,117 @@ import 'lens_profile.dart';
 import 'raw_formats.dart';
 import 'pro_camera.dart';
 import 'saved_captures.dart';
+import 'package:haptic_feedback/haptic_feedback.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:pub_semver/pub_semver.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'studio_theme.dart';
+import 'widgets/friendly_error_view.dart';
 
-void main() => runApp(const StudioApp());
+void main() {
+  ErrorWidget.builder = (details) => FriendlyErrorView(details: details);
+  runApp(const StudioApp());
+}
+
 class StudioApp extends StatelessWidget {
   const StudioApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title:'HDRer Studio',
-    theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:Colors.teal),useMaterial3:true),
-    darkTheme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:Colors.teal,brightness:Brightness.dark),useMaterial3:true),
-    home:const Studio());
+    title: 'HDRer Studio',
+    theme: buildStudioTheme(brightness: Brightness.light),
+    darkTheme: buildStudioTheme(brightness: Brightness.dark),
+    themeMode: ThemeMode.dark,
+    home: const Studio(),
+  );
 }
+
+class HapticsHelper {
+  HapticsHelper._();
+  static bool? _canVibrate;
+
+  static Future<void> _vibrate(HapticsType type) async {
+    _canVibrate ??= await Haptics.canVibrate();
+    if (_canVibrate ?? false) {
+      await Haptics.vibrate(type);
+    }
+  }
+
+  static Future<void> success() => _vibrate(HapticsType.success);
+  static Future<void> error() => _vibrate(HapticsType.error);
+  static Future<void> light() => _vibrate(HapticsType.light);
+}
+
+class _StudioChangelog {
+  static const Map<String, List<String>> entries = {
+    '0.1.0': [
+      'Added grouped HDR, rotational panoramas, SDR stacks, and experimental LibRaw import.',
+      'Added stage progress, cancellation, project reopening, and confirmed stage resets.',
+    ],
+  };
+
+  static List<String> unseenChanges({
+    required String lastSeen,
+    required String current,
+  }) {
+    final lastSeenVersion = Version.parse(lastSeen);
+    final currentVersion = Version.parse(current);
+    final unseen = <String>[];
+    for (final item in entries.entries) {
+      final entryVersion = Version.parse(item.key);
+      if (entryVersion > lastSeenVersion && entryVersion <= currentVersion) {
+        unseen.addAll(item.value);
+      }
+    }
+    return unseen;
+  }
+}
+
+class VersionIndicator extends StatefulWidget {
+  const VersionIndicator({super.key});
+
+  @override
+  State<VersionIndicator> createState() => _VersionIndicatorState();
+}
+
+class _VersionIndicatorState extends State<VersionIndicator> {
+  String? _label;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final info = await PackageInfo.fromPlatform();
+    if (!mounted) return;
+    final name = info.appName;
+    final ver = info.version;
+    final build = info.buildNumber;
+    setState(() {
+      _label = '$name $ver ($build)';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_label == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Text(
+        _label!,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          fontFeatures: const [FontFeature.tabularFigures()],
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 class Studio extends StatefulWidget {
   const Studio({super.key});
   @override
@@ -27,6 +127,7 @@ class _StudioState extends State<Studio> {
   final groups=<List<String>>[];
   final focal=TextEditingController();
   final lens=TextEditingController();
+  final listScroll=ScrollController();
   bool calibrated=false, processing=false;
   int previewRevision=0;
   int projection=-1, stack=-1, method=1, completed=0, tab=0;
@@ -41,19 +142,69 @@ class _StudioState extends State<Studio> {
     return d.create(recursive:true);
   }
   @override
-  void initState(){super.initState(); refresh();}
+  void initState() {
+    super.initState();
+    refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkChangelogAfterInit());
+  }
+
+  Future<void> _checkChangelogAfterInit() async {
+    final info = await PackageInfo.fromPlatform();
+    final current = info.version;
+    final prefs = await SharedPreferences.getInstance();
+    final lastSeen = prefs.getString('last_seen_version');
+    if (lastSeen == null) {
+      await prefs.setString('last_seen_version', current);
+      return;
+    }
+    if (lastSeen == current) return;
+    final changes = _StudioChangelog.unseenChanges(lastSeen: lastSeen, current: current);
+    if (changes.isEmpty) {
+      await prefs.setString('last_seen_version', current);
+      return;
+    }
+    if (!mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text("What's new in $current"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final item in changes) Text('• $item'),
+          ],
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Got it')),
+        ],
+      ),
+    );
+    await prefs.setString('last_seen_version', current);
+  }
   @override
-  void dispose(){focal.dispose();lens.dispose();super.dispose();}
+  void dispose(){listScroll.dispose();focal.dispose();lens.dispose();super.dispose();}
   Future<void> refresh() async {
     final d=await directory();
     final entries=await d.list(followLinks:false).where((e)=>e is Directory && File('${e.path}/project.txt').existsSync()).toList();
     if(mounted)setState(()=>projects=entries.map((e)=>e.path).toList()..sort());
   }
   Future<void> task(Future<void> Function() action) async {
-    if(busy)return;
-    setState((){busy=true;progress=0;});
-    try{await action();}catch(e){if(mounted)setState(()=>status=e.toString());}
-    finally{if(mounted)setState(()=>busy=false);}
+    if (busy) return;
+    setState(() {
+      busy = true;
+      progress = 0;
+    });
+    try {
+      await action();
+      await HapticsHelper.success();
+    } catch (e) {
+      await HapticsHelper.error();
+      if (mounted) setState(() => status = e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
   final cameraSettings = CameraSettings();
   Future<void> camera({bool saved=false}) => task(() async {
@@ -123,6 +274,7 @@ class _StudioState extends State<Studio> {
     if(mounted)setState(()=>status='Exported to ${target.path}');
   });
   Future<void> cleanup(String path) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Delete this project?'),content:const Text('Deletes all project copies and generated outputs. Original imported photos are not modified. Export results first.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Delete project'))]));
     if(yes!=true)return;
     await task(()async{
@@ -178,14 +330,136 @@ class _StudioState extends State<Studio> {
     }
   });
   Future<void> reset(int stage) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Reset generated stages?'),content:const Text('This removes generated results from this stage onward, but preserves source photos. Export first.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Reset'))]));
     if(yes==true)await task(()async{await Engine.reset(root!,stage);final n=await Engine.completed(root!);if(mounted)setState(()=>completed=n);});
   }
   @override
   Widget build(BuildContext context){
     final preview=root==null?null:File('$root/preview/preview.png');
-    return Scaffold(appBar:AppBar(title:const Text('HDRer Studio')),bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:busy?null:(n)=>setState(()=>tab=n),destinations:const [NavigationDestination(icon:Icon(Icons.add_photo_alternate_outlined),label:'New'),NavigationDestination(icon:Icon(Icons.tune),label:'Process'),NavigationDestination(icon:Icon(Icons.folder_outlined),label:'Projects')]),body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:760),child:ListView(padding:const EdgeInsets.all(20),children:[
-      Text(status),if(busy)LinearProgressIndicator(value:progress==0?null:progress),
+    final bp = studioBreakpointForWidth(MediaQuery.sizeOf(context).width);
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final bottomPad = bottomInset > 20 ? bottomInset : 20.0;
+    const monoStyle = TextStyle(
+      fontFamily: 'JetBrains Mono',
+      fontFamilyFallback: ['Fira Code', 'SF Mono', 'monospace'],
+      fontFeatures: [FontFeature.tabularFigures()],
+      color: StudioColors.textSecondary,
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: const BoxDecoration(color: StudioColors.accentPrimary, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 10),
+            const Text('HDRer Studio'),
+          ],
+        ),
+        actions: [
+          if (bp != StudioBreakpoint.mobile)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('New'), icon: Icon(Icons.add_photo_alternate_outlined, size: 16)),
+                  ButtonSegment(value: 1, label: Text('Process'), icon: Icon(Icons.tune, size: 16)),
+                  ButtonSegment(value: 2, label: Text('Projects'), icon: Icon(Icons.folder_outlined, size: 16)),
+                ],
+                selected: {tab},
+                onSelectionChanged: busy
+                            ? null
+                            : (s) {
+                                final next = s.first;
+                                if (next == tab) {
+                                  if (listScroll.hasClients && listScroll.offset > 0) {
+                                    listScroll.animateTo(
+                                      0,
+                                      duration: const Duration(milliseconds: 300),
+                                      curve: Curves.easeOutCubic,
+                                    );
+                                  }
+                                  return;
+                                }
+                                setState(() => tab = next);
+                              },
+              ),
+            ),
+        ],
+      ),
+      bottomNavigationBar: bp == StudioBreakpoint.mobile
+          ? NavigationBar(
+              selectedIndex: tab,
+              onDestinationSelected: busy
+                  ? null
+                  : (n) {
+                      if (n == tab) {
+                        if (listScroll.hasClients && listScroll.offset > 0) {
+                          listScroll.animateTo(
+                            0,
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeOutCubic,
+                          );
+                        }
+                        return;
+                      }
+                      HapticsHelper.light();
+                      setState(() => tab = n);
+                    },
+              destinations: const [
+                NavigationDestination(icon: Icon(Icons.add_photo_alternate_outlined), label: 'New'),
+                NavigationDestination(icon: Icon(Icons.tune), label: 'Process'),
+                NavigationDestination(icon: Icon(Icons.folder_outlined), label: 'Projects'),
+              ],
+            )
+          : null,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: bp == StudioBreakpoint.desktop ? 1120 : 760),
+          child: ListView(
+            controller: listScroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(20, 20, 20, bottomPad),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: busy ? StudioColors.accentPrimary : StudioColors.accentSuccess,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            busy ? 'BENCH ACTIVE' : 'NOMINAL',
+                            style: monoStyle.copyWith(fontSize: 11, color: StudioColors.textAccent),
+                          ),
+                          const Spacer(),
+                          Text(
+                            root == null ? 'NO PROJECT' : root!.split('/').last,
+                            style: monoStyle.copyWith(fontSize: 11, color: StudioColors.textMuted),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                
+                    ],
+                  ),
+                ),
+              ),if(busy)LinearProgressIndicator(value:progress==0?null:progress),
       if(tab==0)...[
         const SizedBox(height:20),
         DropdownButtonFormField<int>(initialValue:stack,decoration:const InputDecoration(labelText:'Workflow'),items:const [DropdownMenuItem(value:-1,child:Text('HDR panorama / brackets')),DropdownMenuItem(value:0,child:Text('SDR average')),DropdownMenuItem(value:1,child:Text('SDR consensus')),DropdownMenuItem(value:2,child:Text('SDR clean plate'))],onChanged:busy?null:(v)=>setState(()=>stack=v!)),
@@ -195,16 +469,16 @@ class _StudioState extends State<Studio> {
             ? 'DNG, NEF, ARW, CR2, CR3 and RAF. Supported variants only. Import each angle manually using the same camera, ISO and aperture. Clear all angles to change format.'
             : 'Use LibRaw for full-resolution linear processing.'),
           value:method==2,
-          onChanged:busy||groups.isNotEmpty?null:(v)=>setState(()=>method=v?2:1),
+          onChanged:busy||groups.isNotEmpty?null:(v){HapticsHelper.light();setState(()=>method=v?2:1);},
         ),
         if(stack<0)...[
           DropdownButtonFormField<int>(initialValue:projection,decoration:const InputDecoration(labelText:'Projection'),items:const [DropdownMenuItem(value:-1,child:Text('Planar')),DropdownMenuItem(value:0,child:Text('Spherical')),DropdownMenuItem(value:1,child:Text('Cylindrical'))],onChanged:busy?null:(v)=>setState(()=>projection=v!)),
           if(projection>=0)...[
-            SwitchListTile(title:const Text('Use calibrated lens profile'),value:calibrated,onChanged:busy?null:(v)=>setState(()=>calibrated=v)),
+            SwitchListTile(title:const Text('Use calibrated lens profile'),value:calibrated,onChanged:busy?null:(v){HapticsHelper.light();setState(()=>calibrated=v);}),
             if(calibrated)TextField(controller:lens,enabled:!busy,maxLines:3,decoration:const InputDecoration(labelText:'Lens profile',helperText:'width, height, fx, fy, cx, cy, k1, k2, p1, p2, k3',helperMaxLines:2))
             else TextField(controller:focal,enabled:!busy,decoration:const InputDecoration(labelText:'Focal ratio (blank = auto)')),
           ],
-          if(method!=2)SwitchListTile(title:const Text('Standard inverse sRGB'),value:method==1,onChanged:busy?null:(v)=>setState(()=>method=v?1:0)),
+          if(method!=2)SwitchListTile(title:const Text('Standard inverse sRGB'),value:method==1,onChanged:busy?null:(v){HapticsHelper.light();setState(()=>method=v?1:0);}),
         ],
         for(var i=0;i<groups.length;i++) ListTile(title:Text('Angle ${i+1}'),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${groups[i].length} photos'),for(final path in groups[i]) Text(path.split('/').last,maxLines:1,overflow:TextOverflow.ellipsis)]),trailing:IconButton(onPressed:busy?null:()=>setState(()=>groups.removeAt(i)),icon:const Icon(Icons.close))),
         if(method!=2)OutlinedButton(onPressed:busy||groups.isNotEmpty?null:analyze,child:const Text('Analyze unordered photos')),
@@ -231,5 +505,11 @@ class _StudioState extends State<Studio> {
         ],
       ],
       if(tab==2)for(final p in projects)ListTile(title:Text(p.split('/').last),onTap:busy?null:()=>open(p),trailing:IconButton(tooltip:'Delete project',onPressed:busy?null:()=>cleanup(p),icon:const Icon(Icons.delete_outline))),
-    ])))));}
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
+

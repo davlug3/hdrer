@@ -1,134 +1,167 @@
-# Verdana Health Design System
+## 1. Visual Philosophy & Design Identity
 
-## Overview
+The interface is engineered for deep, sustained creative and technical immersion across desktop workstations, tablets, and mobile screens. It pairs the structural precision of a pro-grade studio tool—docked/adaptive panes, multi-track chronologies, and inspector controls—with a distinct, high-craft color identity inspired by **low-light analog signal benches, warm tungsten indicators, and deep nocturnal slate**.
 
-Verdana Health is a calm, trustworthy design system built for digital health platforms, telehealth dashboards, and patient-facing wellness applications. Its foundation of deep navy and soft sage greens evokes clinical precision tempered by warmth. The system prioritizes readability, accessibility, and a sense of reassurance across every touchpoint.
+```
+          [ Nocturnal Slate Shell (#0E1116 - #1A202A) ]
+                        ↓                 ↓
+[ Quiet Structural Chrome ]        [ High-Signal Content & Focus ]
+- Muted Steel Text (#8E9BAE)       - Signal Amber/Gold (#F59E0B) Focus
+- Hairline Dividers (#232B38)      - Vivid Multi-Channel Track Accents
+- Adaptive Layout Density          - Crisp Playhead & Scrubber Needle
 
----
+```
 
-## Colors
-
-- **Primary Navy** (#0F172A): Primary actions, strong headers
-- **Secondary Slate** (#64748B): Secondary text, borders
-- **Tertiary Sage** (#059669): Links, CTAs, highlights
-- **Background** (#F8FAFC): Page background
-- **Surface Default** (#FFFFFF): Card backgrounds
-- **Success** (#22C55E): Confirmed, healthy range
-- **Warning** (#EAB308): Pending results, caution
-- **Error** (#EF4444): Critical, out of range
-- **Info** (#0EA5E9): Informational, new feature
-
-## Typography
-
-- **Headline Font**: Plus Jakarta Sans
-- **Body Font**: DM Sans
-- **Mono Font**: Fira Code
-
-- **Display**: Plus Jakarta Sans 40px bold, 1.15 line height
-- **H1**: Plus Jakarta Sans 32px bold, 1.2 line height
-- **H2**: Plus Jakarta Sans 24px semibold, 1.25 line height
-- **H3**: Plus Jakarta Sans 20px semibold, 1.3 line height
-- **H4**: Plus Jakarta Sans 16px medium, 1.35 line height
-- **Body LG**: DM Sans 18px regular, 1.6 line height
-- **Body**: DM Sans 16px regular, 1.6 line height
-- **Body SM**: DM Sans 14px regular, 1.5 line height
-- **Caption**: DM Sans 12px medium, 1.4 line height
-- **Code**: Fira Code 14px regular, 1.6 line height
+* **Nocturnal Signal Theme**: Instead of flat neutral greys, surfaces use cool midnight-slate undertones that feel calm and tactile over long sessions while letting bright media, waveforms, and charts stand out cleanly.
+* **Content-First Hierarchy**: Chrome stays quiet and recessed so visual media, timelines, and live previews command attention.
+* **Adaptive Density**: Scales cleanly from multi-pane desktop workstations to touch-friendly tablet and mobile studios without losing precision or spatial clarity.
 
 ---
 
-## Spacing
+## 2. Unique Color System & Palette
 
-Base unit: **8px**
-- **xs**: 4px — Inline icon gaps
-- **sm**: 8px — Tight component padding
-- **md**: 16px — Default padding
-- **lg**: 24px — Card padding
-- **xl**: 32px — Section gaps
-- **2xl**: 48px — Layout sections
-- **3xl**: 64px — Page-level spacing
+### 2.1 Core Neutral Surface Hierarchy (Midnight Slate)
 
-## Border Radius
+| Token | Hex Value | Purpose / Usage |
+| --- | --- | --- |
+| `surface-bg-deep` | `#0B0E13` | Outer workspace void, canvas letterbox surround, modal backdrops |
+| `surface-bg-base` | `#12161F` | Primary panel backgrounds, top/bottom bars, drawer shells |
+| `surface-bg-panel` | `#191F2C` | Active inspector cards, tab bodies, grouped control blocks |
+| `surface-bg-input` | `#0F131B` | Inputs, dropdown wells, search bars, track header wells |
+| `surface-border` | `#242C3A` | Panel dividers, card outlines, structural hairlines |
+| `surface-border-light` | `#333E52` | Elevated sheet edges, active hover borders, internal dividers |
 
-- **sm** (4px): Badges, small tags
-- **DEFAULT** (8px): Buttons, cards, inputs
-- **md** (12px): Modals, dropdown panels
-- **lg** (16px): Large containers, hero sections
-- **full** (9999px): Avatars, status indicators
+### 2.2 Brand & Interactive Accents (Signal Amber & Electric Cobalt)
 
-## Elevation
+| Token | Hex Value | Purpose / Usage |
+| --- | --- | --- |
+| `accent-primary` | `#F59E0B` | Primary active indicator, playhead needle, active tab underline, key focus ring |
+| `accent-primary-hover` | `#FBBF24` | Hover/press highlight on primary controls and active scrubbers |
+| `accent-primary-soft` | `#2B2110` | Warm low-glare fill for selected items, active badges, and focal highlights |
+| `accent-secondary` | `#38BDF8` | Secondary selection/focus state, alternate cursor, sync/link indicators |
+| `accent-success` | `#10B981` | Nominal/safe levels, active status, completed operations |
+| `accent-warning` | `#FB923C` | Elevated load, near-threshold warnings, trim alerts |
+| `accent-danger` | `#F43F5E` | Clipping/peak alerts, destructive actions, mute/record states |
 
-Gentle, diffused shadows — clinical yet approachable.
-- **sm**: 1px offset, 3px blur, #0F172A at 3%. Buttons, chips.
-- **DEFAULT**: 2px offset, 6px blur, #0F172A at 5%. Cards, dropdowns.
-- **md**: 4px offset, 16px blur, #0F172A at 7%. Elevated cards.
-- **lg**: 8px offset, 32px blur, #0F172A at 10%. Modals, panels.
+### 2.3 Semantic Content / Channel Colors
 
-## Components
+Designed for immediate visual separation across multi-track timelines, layers, tags, or data streams:
 
-### Buttons
-#### Variants
-- **Primary**: #0F172A fill, #FFFFFF text, no border, #020617 hover fill.
-- **Secondary**: transparent fill, #0F172A text, 1px #0F172A border, #0F172A0A hover fill.
-- **Ghost**: transparent fill, #475569 text, no border, #F1F5F9 hover fill.
-- **Destructive**: #EF4444 fill, #FFFFFF text, no border, #DC2626 hover fill.
-#### Sizes
-Sizes: sm (6px 14px, 14px, 32px), md (10px 22px, 14px, 42px), lg (12px 28px, 16px, 48px).
-#### Disabled State
-0.4 opacity.
-- disabled cursor
-- All hover and focus states suppressed
+| Token | Hex Value | Semantic Association |
+| --- | --- | --- |
+| `channel-cobalt` | `#2563EB` | Primary Visual / Main Stream A |
+| `channel-cyan` | `#0891B2` | Secondary Visual / Overlay / Stream B |
+| `channel-emerald` | `#059669` | Primary Audio / Dialogue / Core Telemetry |
+| `channel-lime` | `#65A30D` | Effects / Aux / Secondary Signals |
+| `channel-violet` | `#7C3AED` | Music / Ambient / Background Layers |
+| `channel-coral` | `#E11D48` | Annotations / Markers / Priority Flags |
+
+### 2.4 Typography & Text Colors
+
+| Token | Hex Value | Usage |
+| --- | --- | --- |
+| `text-primary` | `#F1F5F9` | Active titles, selected labels, primary readouts |
+| `text-secondary` | `#94A3B8` | Inactive tabs, property labels, secondary metadata |
+| `text-muted` | `#5A677D` | Disabled controls, placeholders, unit suffixes (`dB`, `fps`, `ms`) |
+| `text-accent` | `#FBBF24` | Active timecodes, focal numeric values, highlighted indices |
+
 ---
 
-### Cards
-- **Default**: #FFFFFF fill, 1px #E2E8F0 border, no shadow, 8px radius.
-- **Elevated**: #FFFFFF fill, no border, md shadow, 8px radius.
-** 24px **padding, ** top slot, border-radius 8px 8px 0 0 **image area, ** optional tinted header strip (#0F172A) with white text for category labels **header bar.
+## 3. Typography & Responsive Sizing Scale
+
+Built on a crisp geometric sans-serif (*Inter*, *Plus Jakarta Sans*, *SF Pro Display*) paired with a tabular monospace face (*JetBrains Mono*, *SF Mono*) so timecodes, counters, and scrubbable numbers never shift horizontally during live updates.
+
+### 3.1 Fluid / Responsive Scale
+
+| Token | Desktop (`>= 1024px`) | Tablet & Mobile (`< 1024px`) | Weight | Usage |
+| --- | --- | --- | --- | --- |
+| `font-caption-xs` | `10px` / `12px` | `11px` / `14px` | Medium | Track tags, uppercase micro-labels |
+| `font-body-xs` | `11px` / `14px` | `12px` / `16px` | Regular | Timestamps, secondary metadata |
+| `font-body-sm` | `12px` / `16px` | `14px` / `20px` | Regular | Default body copy, list rows, inputs |
+| `font-label-sm` | `12px` / `16px` | `13px` / `18px` | Medium | Field labels, inactive tabs |
+| `font-mono-sm` | `12px` / `16px` | `13px` / `18px` | Monospace | Timecodes, values, coordinates |
+| `font-header-sm` | `13px` / `18px` | `15px` / `20px` | Semibold | Panel titles, inspector sections |
+| `font-header-md` | `15px` / `20px` | `17px` / `22px` | Semibold | Dialog and bottom-sheet headers |
+
 ---
 
-### Inputs
-- **Default**: 1px #E2E8F0 border, #FFFFFF fill, no shadow.
-- **Hover**: 1px #0F172A border, #FFFFFF fill, no shadow.
-- **Focus**: 2px #0F172A border, #FFFFFF fill, 3px ring #0F172A18 shadow.
-- **Error**: 2px #EF4444 border, #FFFFFF fill, 3px ring #EF444418 shadow.
-- **Disabled**: 1px #E2E8F0 border, #F1F5F9 fill, no shadow.
-** 42px | **Padding:** 10px 14px | **Radius:** 8px **height, ** DM Sans 14px/500, color #0F172A, bottom margin 6px **label, ** DM Sans 12px/400, color #475569, top margin 4px **helper text, ** DM Sans 12px/400, color #EF4444, top margin 4px **error text.
+## 4. Responsive Breakpoints & Adaptive Layout Architecture
+
+### 4.1 Breakpoint Matrix
+
+| Tier | Viewport Width | Layout Paradigm | Primary Navigation | Inspector / Secondary Panels |
+| --- | --- | --- | --- | --- |
+| **Desktop** | `>= 1024px` | Multi-pane docked grid (`0px` gap) | Top bar + workspace switcher | Fixed left asset browser + fixed right inspector |
+| **Tablet** | `768px – 1023px` | Split-pane hybrid (Canvas + Timeline) | Compact top bar + rail toggles | Collapsible side drawers (`320px`) |
+| **Mobile** | `< 768px` | Stacked vertical studio | Compact top bar + bottom dock | Contextual bottom sheets (`40%` / `85%`) |
+
+### 4.2 Desktop Layout (`>= 1024px`)
+
+```
++-----------------------------------------------------------------------+
+| [Global Bar & Workspace Switcher]                   [Primary Action]  |
++-----------------------------------------------------------------------+
+| [Left Pane]         | [Center Pane]             | [Right Pane]        |
+| Library / File Tree | Primary Viewport / Canvas | Inspector & Controls|
++-----------------------------------------------------------------------+
+| [Bottom Pane: Multi-Track Timeline / Sequencer]         [Level Meter] |
++-----------------------------------------------------------------------+
+
+```
+
+### 4.3 Tablet Layout (`768px – 1023px`)
+
+* Keeps the **Viewport/Canvas** and **Timeline/Sequencer** visible in a vertical split.
+* Collapses side browsers and inspectors into `48px` edge rails that expand into `#12161F` drawers with `#333E52` borders on tap.
+
+### 4.4 Mobile Layout (`< 768px`)
+
+```
++-------------------------------+
+| [<] Project_Name   [Action]   |  <- Compact Top Bar (48px)
++-------------------------------+
+|                               |
+|   Primary Viewport / Canvas   |  <- Top stage (30% - 35% height)
+|                               |
++-------------------------------+
+| [00:09:13]  [ |<  |>  >| ]    |  <- Transport & Scrubber Bar (44px)
++-------------------------------+
+| [C1] [====Clip====][==Clip==] |
+| [A1] [~~~~Waveform~~~~~~~~~~] |  <- Touch Timeline (35% - 40% height)
+| [A2] [~~~~Layer~~~~~~~~~~~~~] |
++-------------------------------+
+| [Library] [Edit] [Fx] [Mix]   |  <- Bottom Tool Switcher (56px)
++-------------------------------+
+
+```
+
+* Selecting a tool or timeline item opens a bottom sheet (`#12161F`, `12px` top radius) over the lower workspace while keeping the top viewport visible for real-time feedback.
+
 ---
 
-### Chips
-- **Filter**: #F8FAFC fill, #0F172A text, 1px #E2E8F0 border.
-- **Filter Active**: #0F172A fill, #FFFFFF text, no border.
-- **Status Success**: #22C55E15 fill, #16A34A text, no border.
-- **Status Warning**: #EAB30815 fill, #CA8A04 text, no border.
-- **Status Error**: #EF444415 fill, #DC2626 text, no border.
-** 4px 12px | **Radius:** 4px | **Font:** 12px/500, uppercase, tracking 0.5px **padding.
+## 5. Touch & Ergonomic Component Specs
+
+* **Touch Targets**: All interactive buttons, track toggles, and tabs provide at least a `44px × 44px` hit area on `< 1024px` screens while keeping visual icons compact (`16px–20px`).
+* **Sliders & Scrubbers**: Desktop uses a `4px` track and `12px` thumb with click-drag numeric scrubbing; tablet and mobile use a `6px` track, `20px` thumb, and tap-to-open precision input.
+* **Timeline Segments & Headers**: Selected segments show a `1.5px` `#F59E0B` border and `#2B2110` tint shift, with `12px` edge handles on touch screens. Track headers scale from `180px` (desktop) to `96px` (tablet) to a `44px` sticky badge gutter (mobile).
+* **Dialogs vs. Bottom Sheets**: Centered modals (`#12161F`, `1px solid #333E52`, `4px` radius) appear on desktop; mobile converts them into drag-dismissible bottom sheets with a top grab bar.
+
 ---
 
-### Lists
-** 48px **row height, ** 8px 16px **padding, ** 1px #F1F5F9 **divider, ** #F8FAFC **hover background, ** #0F172A06 **active background, ** DM Sans 16px/400 for label, 14px/400 #475569 for description **font.
----
+## 6. Interaction States & Gesture Guidelines
 
-### Checkboxes
-** 18px x 18px | **Radius:** 4px **size, ** border 1.5px #CBD5E1, background #FFFFFF **unchecked, ** background #0F172A, border none, checkmark #FFFFFF **checked, ** background #0F172A, dash #FFFFFF **indeterminate, ** 40% opacity, disabled cursor **disabled, ** 8px left of label text **label spacing.
----
+### 6.1 Universal State Matrix
 
-### Radio Buttons
-** 18px x 18px | **Radius:** full (circle) **size, ** border 1.5px #CBD5E1, background #FFFFFF **unchecked, ** border 2px #0F172A, inner dot 8px #0F172A **selected, ** 40% opacity, disabled cursor **disabled, ** 8px left of label text **label spacing.
----
+| State | Surface Background | Border | Text | Key Indicator |
+| --- | --- | --- | --- | --- |
+| **Default** | `#191F2C` | `#242C3A` | `#94A3B8` | — |
+| **Hover (Pointer)** | `#202838` | `#333E52` | `#F1F5F9` | Subtle slate lift |
+| **Pressed (Touch)** | `#263042` | `#F59E0B` | `#FFFFFF` | Amber edge highlight + slight press scale |
+| **Active / Selected** | `#2B2110` | `#F59E0B` | `#FFFFFF` | Amber accent border + warm tint |
+| **Disabled** | `#12161F` | `#1C222E` | `#5A677D` | `40%` opacity |
 
-### Tooltips
-** #0F172A **background, ** #F8FAFC, DM Sans 12px/400 **text, ** 6px 12px | **Radius:** 8px **padding, ** 6px triangle matching background **arrow, ** 240px **max width, ** 150ms show, 0ms hide **delay.
----
+### 6.2 Gestures & Transitions
 
-## Do's and Don'ts
-
-1. **Do** use the Navy + White contrast as the primary visual rhythm; Sage green is reserved for interactive elements and positive states only.
-2. **Do** lean on generous whitespace and breathing room — health interfaces should never feel cramped.
-3. **Do** use softer radius (8px) consistently; rounded corners convey approachability and calm.
-4. **Don't** introduce harsh neons or saturated accent colors — Verdana Health is calming and clinical.
-5. **Don't** use condensed or decorative fonts; Plus Jakarta Sans and DM Sans are chosen for legibility at all sizes.
-6. **Do** use uppercase chip labels with tracking for a polished, medical-grade feel.
-7. **Don't** overload dashboards with dense data; use progressive disclosure, collapsible sections, and guided flows.
-8. **Do** include clear iconography alongside text labels for accessibility.
-9. **Don't** use heavy drop shadows; the diffused elevation system maintains the clean, clinical aesthetic.
-10. **Do** ensure lab results and vitals use Fira Code for clear tabular numeral alignment.
+* **Timeline & Canvas**: Support wheel pan/zoom and drag scrubbing on desktop; support single-finger pan, two-finger pinch-zoom, and long-press drag reordering on touch devices.
+* **Safe Areas**: Honor `env(safe-area-inset-bottom)` and inset horizontal scroll tracks slightly from screen edges to prevent OS back-gesture conflicts.
+* **Motion**: Use fast, crisp transitions (`120ms ease-out` for states; `220ms cubic-bezier(0.2, 0.8, 0.2, 1)` for drawers and sheets).
