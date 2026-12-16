@@ -173,6 +173,6 @@ class Engine {
         } finally {
           callback.close();
         }
-      });;
+      });
 
 }
