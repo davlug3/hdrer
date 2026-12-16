@@ -1,4 +1,5 @@
 #include "hdrer/project.h"
+#include "photo_edits.h"
 #include "hdrer/photo.h"
 #include "hdrer/codec.h"
 #include "hdrer/panorama.h"
@@ -100,7 +101,7 @@ struct Map{
     void sync(){require(!writable|| (msync(data,length,MS_SYNC)==0&&fsync(fd)==0));}
 };
 using Photo=std::unique_ptr<hdrer_photo,decltype(&hdrer_photo_close)>;
-struct Config{size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
+struct Config{std::vector<hdrer::PhotoEdit> edits;size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
@@ -118,11 +119,23 @@ Config config(const fs::path& root){
         c.intrinsics.push_back(k);c.distortion.push_back(d);
     }
     if(version=="HDRER3"){require(c.method!=0&&bool(in>>c.stack_mode)&&c.stack_mode>=0&&c.stack_mode<=2);}
+    const auto path=root/"edits.v1";
+    if(fs::exists(path)){
+        std::ifstream edits(path);
+        size_t count=0;
+        require(bool(edits>>count)&&count==c.count);
+        c.edits.resize(count);
+        for(auto& edit:c.edits) require(edit.read(edits));
+        edits>>std::ws;
+        require(edits.eof());
+    }
     return c;
 }
 Config angle(const Config& c,size_t i){
     Config a{};a.count=c.groups.at(i);a.method=c.method;
     a.offset=std::accumulate(c.groups.begin(),c.groups.begin()+i,size_t(0));
+    if(!c.edits.empty())
+        a.edits.assign(c.edits.begin()+a.offset,c.edits.begin()+a.offset+a.count);
     a.times.assign(c.times.begin()+a.offset,c.times.begin()+a.offset+a.count);
     return a;
 }
@@ -231,7 +244,7 @@ void merge(const fs::path& directory,const fs::path& response_path,const fs::pat
     Map hdr(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
     for(uint32_t first=0;first<s.h;first+=32){
         uint32_t rows=std::min(32u,s.h-first);size_t offset=size_t(first)*s.w;
-        check(hdrer_merge_rows(a.frames.data(),a.frames.size(),s.w,s.h,first,rows,response.ptr<float>(),s.ref,.4f,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,nullptr));
+        check(hdrer::merge_edited(a.frames.data(),a.frames.size(),s.w,s.h,first,rows,response.ptr<float>(),s.ref,.4f,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,nullptr,c.edits.empty()?nullptr:c.edits.data()));
         tick(cb,ctx,first+rows,s.h);
     }
     hdr.sync();mask.sync();
@@ -272,6 +285,11 @@ void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,S
             auto& buf=storage[i];buf.resize(n*3);
             auto src=a.frames[i].bgr+offset*3;
             for(size_t j=0;j<n*3;++j)buf[j]=lut[src[j]];
+            if(!c.edits.empty())for(size_t j=0;j<n;j++){
+                auto pixel=buf.data()+3*j;
+                c.edits[i].apply(pixel);
+                for(int k=0;k<3;k++)pixel[k]=std::clamp(pixel[k],0.f,1.f);
+            }
             frames[i]={buf.data(),a.frames[i].mask+offset,size_t(s.w)*3,s.w};
         }
         check(hdrer_stack_rows(frames.data(),frames.size(),s.w,rows,0,rows,s.ref,

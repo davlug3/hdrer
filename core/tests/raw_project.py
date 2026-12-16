@@ -98,6 +98,15 @@ def test(lib, root):
     assert np.isfinite(data).all() and data[110,110].min()>1
     np.testing.assert_allclose(data[110,110]/data[280,110],1200/501,rtol=.001)
     assert np.all(data[370,110]>data[280,110])
+    original = (project/'master/panorama.hdr').read_bytes()
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    (project/'edits.v1').write_text('3\n' + '1 0 0 0 0 0\n'*3)
+    for stage in range(2,5):
+        run(project, stage)
+    edited = np.fromfile(project/'merge/hdr.f32', np.float32).reshape(data.shape)
+    np.testing.assert_allclose(edited,data*2,rtol=1e-5)
+    assert (project/'master/panorama.hdr').read_bytes()!=original
+    np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
     other = [root/'b1.dng', root/'b2.dng']
     for f, ev in zip(other, [1,2]):
         dng(f, ev, shift=-192)

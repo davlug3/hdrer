@@ -1,4 +1,4 @@
-#include "hdrer/core.h"
+#include "photo_edits.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -37,9 +37,9 @@ Observation observe(const hdrer_frame& f,const float* lut,uint32_t x,uint32_t y)
 }
 
 Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
-                  size_t reference,uint32_t x,uint32_t y,float stops) {
+                  size_t reference,uint32_t x,uint32_t y,float stops,const hdrer::PhotoEdit* edits) {
     Pixel p{};
-    Color fallback{},numerator{};
+    Color fallback{},numerator{},originalAnchor{};
     std::array<bool,3> recoverable{};
     float fallback_score=-1,denominator=0;
     bool coherent=false;
@@ -52,7 +52,9 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         for(size_t c=0;c<3;++c)recoverable[c]|=o.valid&&b[c]>=4&&b[c]<=250;
         coherent|=o.good;
         float quality=float(o.well)+(i==reference&&o.well>12?128.f:0.f);
-        if(o.good&&quality>p.anchor_score){p.anchor=o.value;p.anchor_score=quality;}
+        const Color original=o.value;
+        if(edits) edits[i].apply(o.value.data(),frames[i].seconds);
+        if(o.good&&quality>p.anchor_score){originalAnchor=original;p.anchor=o.value;p.anchor_score=quality;}
         float score=float(o.count*128+o.well)+(i==reference?.01f:0.f);
         if(o.valid&&score>fallback_score){fallback=o.value;fallback_score=score;}
     }
@@ -62,10 +64,12 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         if(!o.good)continue;
         float weight=float(o.well)/127.f;
         weight*=weight;
+        const Color original=o.value;
+        if(edits) edits[i].apply(o.value.data(),frames[i].seconds);
         for(size_t c=0;c<3;++c){
             float v=std::max(o.value[c],epsilon);
             if(o.well>12&&p.anchor_score>12&&
-               std::abs(std::log2(v)-std::log2(std::max(p.anchor[c],epsilon)))>stops)p.motion=1;
+               std::abs(std::log2(std::max(original[c],epsilon))-std::log2(std::max(originalAnchor[c],epsilon)))>stops)p.motion=1;
             numerator[c]+=std::log(v)*weight;
         }
         denominator+=weight;
@@ -93,9 +97,9 @@ bool valid_stride(size_t stride,size_t row_bytes,uint32_t height){
 
 extern "C" uint32_t hdrer_core_abi_version(void){return HDRER_CORE_ABI_VERSION;}
 
-extern "C" hdrer_status hdrer_merge_rows(const hdrer_frame* frames,size_t count,
+hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
     uint32_t width,uint32_t height,uint32_t first,uint32_t rows,const float* lut,
-    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats){
+    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats,const PhotoEdit* edits){
     if(!frames||!lut||!output||!coverage||count<1||count>250||reference>=count||
        !width||!height||width>max_side||height>max_side||uint64_t(width)*height>max_pixels||
        first>=height||!rows||rows>128||rows>height-first||
@@ -114,7 +118,7 @@ extern "C" hdrer_status hdrer_merge_rows(const hdrer_frame* frames,size_t count,
         std::vector<Pixel> pixels(size_t(bottom-top)*width);
         for(uint32_t y=top;y<bottom;++y)
             for(uint32_t x=0;x<width;++x)
-                pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,stops);
+                pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,stops,edits);
         // Separable 7x7 dilation; use only the strip plus halo, not a full-frame mask.
         std::vector<uint8_t> horizontal(pixels.size());
         for(uint32_t y=top;y<bottom;++y)
@@ -174,4 +178,11 @@ extern "C" hdrer_status hdrer_tone_u16(const float* bgr,const uint8_t* mask,
         }
     }
     return HDRER_OK;
+}
+
+extern "C" hdrer_status hdrer_merge_rows(const hdrer_frame* frames,size_t count,
+    uint32_t width,uint32_t height,uint32_t first,uint32_t rows,const float* lut,
+    size_t reference,float stops,float* output,uint8_t* coverage,hdrer_merge_stats* stats){
+    return hdrer::merge_edited(frames,count,width,height,first,rows,lut,reference,
+                              stops,output,coverage,stats,nullptr);
 }

@@ -190,6 +190,15 @@ def project_test(lib):
         assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
         assert not (root/"master").exists()
+        edits = root/"edits.v1"
+        edits.write_text("2\n1 0 0 0 0 0\n")
+        assert lib.hdrer_project_run(r,2,progress,None)!=0
+        edits.write_text("2\n" + "1 0 0 0 0 0\n"*2)
+        for stage in range(2,5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0
+        adjusted = rgbe.read(root/"master/panorama.hdr")
+        np.testing.assert_allclose(adjusted,hdr*2,rtol=.01,atol=.01)
+        assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
     stack_project_test(lib,progress,cancel)
     grouped_project_test(lib,callback,progress,cancel)
     print("Native project: frozen inputs, stage order, cancellation, export and rerun verified")

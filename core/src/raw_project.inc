@@ -279,6 +279,8 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
     if (c.stack_mode >= 0) {
       // SDR stacks retain measured saturated pixels. Bound display gamut
       // explicitly and keep the original clipping mask for diagnostics.
+      if(!c.edits.empty())for(size_t j=0;j<area;j++)
+        c.edits[i].apply(color.ptr<float>()+3*j);
       size_t adjusted = 0;
       for (size_t j = 0; j < area * 3; j++) {
         float &value = color.ptr<float>()[j];
@@ -345,6 +347,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       double floor = .002 / std::min(c.times[i], c.times[best]);
       if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor)
         continue;
+      if(!c.edits.empty()) c.edits[i].apply(v.val,c.times[i]);
       sum += v * c.times[i];
       weight += c.times[i];
     }
