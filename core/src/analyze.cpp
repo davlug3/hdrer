@@ -11,6 +11,39 @@
 #include <memory>
 #include <vector>
 #include <new>
+#ifdef HDRER_WITH_LIBRAW
+#include <libraw/libraw.h>
+#include <cstdio>
+
+// Use the sensor image, not the potentially cropped embedded JPEG.
+static bool raw_proxy(const char* path, hdrer_photo_info& meta, cv::Mat& proxy) {
+    LibRaw decoder;
+    if(decoder.open_file(path)!=LIBRAW_SUCCESS)return false;
+    auto& d=decoder.imgdata;
+    if(!(d.other.shutter>0&&d.other.iso_speed>0&&d.other.aperture>0))return false;
+    meta={};
+    meta.width=d.sizes.flip&4?d.sizes.height:d.sizes.width;
+    meta.height=d.sizes.flip&4?d.sizes.width:d.sizes.height;
+    meta.seconds=d.other.shutter;meta.iso=d.other.iso_speed;
+    meta.f_number=d.other.aperture;meta.orientation=1;
+    std::snprintf(meta.make,sizeof(meta.make),"%s",d.idata.make);
+    std::snprintf(meta.model,sizeof(meta.model),"%s",d.idata.model);
+    meta.present=HDRER_EXIF_SHUTTER|HDRER_EXIF_APERTURE|HDRER_EXIF_ISO|HDRER_EXIF_MAKE|HDRER_EXIF_MODEL;
+    if(d.other.focal_len>0){meta.focal_mm=d.other.focal_len;meta.present|=HDRER_EXIF_FOCAL;}
+    d.params.half_size=1;d.params.output_bps=8;d.params.use_camera_wb=1;
+    if(decoder.unpack()!=LIBRAW_SUCCESS||decoder.dcraw_process()!=LIBRAW_SUCCESS)return false;
+    int error=0;
+    std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)>
+        im(decoder.dcraw_make_mem_image(&error),LibRaw::dcraw_clear_mem);
+    if(error||!im||im->type!=LIBRAW_IMAGE_BITMAP||im->colors!=3||im->bits!=8||!im->width||!im->height)return false;
+    double scale=std::min(1.,640./std::max(im->width,im->height));
+    cv::Mat small;
+    cv::resize(cv::Mat(im->height,im->width,CV_8UC3,im->data),small,
+        cv::Size(std::max(1,int(std::round(im->width*scale))),std::max(1,int(std::round(im->height*scale)))),0,0,cv::INTER_AREA);
+    cv::cvtColor(small,proxy,cv::COLOR_RGB2BGR);
+    return true;
+}
+#endif
 namespace {
 struct Input { hdrer_photo_info meta{}; cv::Mat proxy; uint64_t hash=0; uintmax_t size=0; };
 bool equal_files(const char* a,const char* b){
@@ -57,6 +90,13 @@ extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t coun
                 duplicates[i]=uint32_t(j);++result.duplicate_count;break;
             }
             if(duplicates[i]==UINT32_MAX){
+#ifdef HDRER_WITH_LIBRAW
+                if(hdrer_photo_metadata(bytes.data(),bytes.size(),&p.meta)!=HDRER_OK){
+                    std::vector<uint8_t>().swap(bytes);
+                    if(!raw_proxy(paths[i],p.meta,p.proxy))return HDRER_INVALID_ARGUMENT;
+                }else
+#endif
+                {
                 if(hdrer_photo_metadata(bytes.data(),bytes.size(),&p.meta)!=HDRER_OK||
                     (p.meta.orientation!=0&&p.meta.orientation!=1))return HDRER_INVALID_ARGUMENT;
                 hdrer_photo* raw=nullptr;
@@ -68,6 +108,7 @@ extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t coun
                 double scale=std::min(1.,640./std::max(w,h));
                 cv::resize(cv::Mat(int(h),int(w),CV_8UC3,const_cast<uint8_t*>(bgr),stride),p.proxy,
                     cv::Size(std::max(1,int(std::round(w*scale))),std::max(1,int(std::round(h*scale)))),0,0,cv::INTER_AREA);
+                }
                 unique.push_back(i);
             }
             ++done;if(!tick())return HDRER_NUMERIC_ERROR;

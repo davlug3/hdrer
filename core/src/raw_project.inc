@@ -247,6 +247,8 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       hdrer_registration_info stats{};
       check(hdrer_register_pair(a.data, w, h, a.step, target->ptr<uint8_t>(), w,
                                 h, a.step, H.val, &stats));
+      save(dir / "alignment.txt", std::to_string(stats.inliers) +
+           " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
       size_t covered = 0;
       for (int y = 0; y < h; y += 32) {
         int rows = std::min(32, h - y);
@@ -313,10 +315,24 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
   }
   Map hdr(out / "hdr.f32", area * 12), valid(out / "mask.u8", area),
       clipped(out / "clipped.u8", area);
-  size_t missing = 0, negative = 0;
+  size_t missing = 0, negative = 0, rejected = 0;
   for (size_t j = 0; j < area; j++) {
     if (j % (32 * s.w) == 0)
       tick(cb, ctx, j / s.w, s.h);
+    if (c.direct) {
+      bool saturated = !masks[0]->ptr<uint8_t>()[j];
+      missing += saturated;
+      clipped.ptr<uint8_t>()[j] = saturated ? 255 : 0;
+      auto dst = hdr.ptr<float>() + 3*j;
+      std::copy_n(colors[0]->ptr<float>() + 3*j, 3, dst);
+      if (!c.edits.empty()) c.edits.front().apply(dst);
+      for(int k=0;k<3;++k) {
+        require(std::isfinite(dst[k]));
+        if(dst[k]<0){++negative;dst[k]=0;}
+      }
+      valid.ptr<uint8_t>()[j] = coverage.front()->ptr<uint8_t>()[j];
+      continue;
+    }
     size_t best = c.count;
     bool seen = false;
     for (size_t i = 0; i < c.count; i++) {
@@ -345,8 +361,10 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
         continue;
       auto v = sample(i);
       double floor = .002 / std::min(c.times[i], c.times[best]);
-      if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor)
+      if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor) {
+        ++rejected;
         continue;
+      }
       if(!c.edits.empty()) c.edits[i].apply(v.val,c.times[i]);
       sum += v * c.times[i];
       weight += c.times[i];
@@ -364,7 +382,8 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
   hdr.sync();
   valid.sync();
   clipped.sync();
-  save(out / "raw-stats.txt", "no_usable_exposure " + std::to_string(missing) +
+  save(out / "raw-stats.txt", (c.direct ? "saturated_pixels " : "no_usable_exposure ") + std::to_string(missing) +
+                                  "\nmotion_samples_rejected " + std::to_string(rejected) +
                                   "\nnegative_channels_clamped " +
                                   std::to_string(negative) + "\n");
   tick(cb, ctx, s.h, s.h);

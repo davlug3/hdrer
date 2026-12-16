@@ -219,8 +219,7 @@ class _OrganizeModalState extends State<OrganizeModal> {
 
 Future<String> detectGroups(List<ImportedPhotoItem> photos) async {
   autoOrganizePhotos(photos);
-  if (photos.any((p) => supportedRawName(p.path)) ||
-      photos.length < 2 ||
+  if (photos.length < 2 ||
       photos.length > 24) {
     return 'Using capture groups and filename hints. Assign remaining angles manually.';
   }

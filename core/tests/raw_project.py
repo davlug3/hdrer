@@ -118,6 +118,13 @@ def test(lib, root):
         run(panorama, stage)
     assert int((panorama/'merge/size.txt').read_text().split()[0]) > 800
     assert (panorama/'merge/raw-stats-1.txt').is_file()
+    direct = root/'single-raw'
+    singles = (C.c_char_p*2)(bytes(files[0]),bytes(other[0]))
+    assert lib.hdrer_project_create_grouped(bytes(direct),singles,2,(C.c_uint32*2)(1,1),2,4)==0
+    for stage in range(5):
+        run(direct, stage)
+    assert (direct/'master/panorama.png').is_file()
+    assert not (direct/'master/panorama.hdr').exists()
     dng(files[0], 1, iso=200)
     bad = root/'bad'
     assert lib.hdrer_project_create(bytes(bad),paths,3,2) != 0 and not bad.exists()

@@ -18,6 +18,8 @@ hdrer_status hdrer_project_create(const char* root,const char* const* paths,size
  * and distinct shutter times within each group required. For multiple
  * groups, estimate one response from the first group, then perform
  * planar geometry and feather composition inside the merge stage.
+ * Direct panorama methods 3 (sRGB) and 4 (matched-exposure RAW) instead
+ * require 2..16 singletons. Output is a 16-bit sRGB panorama.png.
  * Existing single-angle projects remain compatible. */
 hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method);

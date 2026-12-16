@@ -247,6 +247,16 @@ def grouped_project_test(lib,callback,progress,cancel):
                 p=parent/f"{len(paths)}.png";p.write_bytes(data);paths.append(str(p).encode())
         root=parent/"panorama";r=str(root).encode()
         array=(C.c_char_p*4)(*paths);groups=(C.c_uint32*2)(2,2);count=C.c_uint32()
+        direct=parent/"single"
+        singles=(C.c_char_p*2)(*paths[::2])
+        sizes=(C.c_uint32*2)(1,1)
+        assert lib.hdrer_project_create_grouped(bytes(direct),singles,2,sizes,2,1)!=0
+        assert lib.hdrer_project_create_grouped(bytes(direct),singles,2,sizes,2,3)==0
+        for stage in range(5):
+            assert lib.hdrer_project_run(bytes(direct),stage,progress,None)==0,stage
+        image=cv.imread(str(direct/"master/panorama.png"),cv.IMREAD_UNCHANGED)
+        assert image.dtype==np.uint16 and 670<=image.shape[1]<=690
+        assert (direct/"merge/quality-0.txt").exists()
         bad=(C.c_uint32*2)(3,2)
         assert lib.hdrer_project_create_grouped(r,array,4,bad,2,1)!=0 and not root.exists()
         assert lib.hdrer_project_create_grouped(r,array,4,groups,2,1)==0
