@@ -1,0 +1,23 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hdrer_studio/capture_plan.dart';
+
+void main() {
+  const sensor = SensorLimits(50, 1600, 100000, 1000000000, 5, true);
+  List<int> plan({int iso=100, int ns=10000000, int count=3, int stops=2, bool stack=false}) =>
+    sensor.exposures(iso:iso, baseNs:ns, count:count, stops:stops, stack:stack);
+
+  test('brackets are centered on the manual shutter at fixed ISO', () {
+    expect(plan(), [2500000,10000000,40000000]);
+    expect(plan(count:5,stops:1),[2500000,5000000,10000000,20000000,40000000]);
+  });
+  test('stack frames have identical requested exposure', () {
+    expect(plan(count:4,stack:true), List.filled(4,10000000));
+  });
+  test('never clips, drops, or duplicates an invalid bracket', () {
+    for (final invalid in [
+      () => plan(iso:49), () => plan(iso:1601),
+      () => plan(ns:100000), () => plan(ns:1000000000),
+      () => plan(count:4), () => plan(count:7), () => plan(stops:0),
+    ]) { expect(invalid, throwsArgumentError); }
+  });
+}

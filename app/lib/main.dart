@@ -5,6 +5,8 @@ import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
 import 'lens_profile.dart';
 import 'raw_formats.dart';
+import 'pro_camera.dart';
+import 'saved_captures.dart';
 
 void main() => runApp(const StudioApp());
 class StudioApp extends StatelessWidget {
@@ -53,6 +55,30 @@ class _StudioState extends State<Studio> {
     try{await action();}catch(e){if(mounted)setState(()=>status=e.toString());}
     finally{if(mounted)setState(()=>busy=false);}
   }
+  final cameraSettings = CameraSettings();
+  Future<void> camera({bool saved=false}) => task(() async {
+    if(!saved && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
+    final remaining = 64 - groups.fold<int>(0,(n,g)=>n+g.length);
+    final canAdd = (groups.isEmpty || method==2) && groups.length<16 &&
+        (stack<0 || groups.isEmpty) && remaining >= (stack>=0 || saved ? 2 : 3);
+    if(!saved && !canAdd) {
+      throw StateError('Start a new RAW project or remove incompatible angles first.');
+    }
+    final paths = await Navigator.of(context).push<List<String>>(MaterialPageRoute(
+      builder: (_) => saved
+        ? SavedCaptures(capacity: canAdd ? remaining : 0)
+        : ProCamera(settings:cameraSettings,stack:stack>=0,remaining:remaining)));
+    if(!mounted || paths==null) return;
+    if(!canAdd || paths.length<2 || paths.length>16 || paths.length>remaining ||
+        groups.expand((g)=>g).any(paths.contains)) {
+      throw StateError('Check angle limits or remove the existing capture first.');
+    }
+    setState((){
+      method=2;
+      groups.add(paths);
+      status='Added ${paths.length} RAW exposures. Review this angle before creating the project.';
+    });
+  });
   Future<void> add() => task(() async {
     if(method==2 && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
     final picked=await FilePicker.platform.pickFiles(
@@ -182,6 +208,12 @@ class _StudioState extends State<Studio> {
         ],
         for(var i=0;i<groups.length;i++) ListTile(title:Text('Angle ${i+1}'),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${groups[i].length} photos'),for(final path in groups[i]) Text(path.split('/').last,maxLines:1,overflow:TextOverflow.ellipsis)]),trailing:IconButton(onPressed:busy?null:()=>setState(()=>groups.removeAt(i)),icon:const Icon(Icons.close))),
         if(method!=2)OutlinedButton(onPressed:busy||groups.isNotEmpty?null:analyze,child:const Text('Analyze unordered photos')),
+        if(Platform.isAndroid || Platform.isIOS)...[
+          FilledButton.tonalIcon(onPressed:busy || (groups.isNotEmpty && method!=2) ? null : ()=>camera(),
+            icon:const Icon(Icons.camera_alt_outlined),label:const Text('Pro Camera · RAW')),
+          TextButton.icon(onPressed:busy?null:()=>camera(saved:true),
+            icon:const Icon(Icons.photo_library_outlined),label:const Text('Saved captures')),
+        ],
         OutlinedButton(onPressed:busy?null:add,child:const Text('Import angle')),
         FilledButton(onPressed:busy||groups.isEmpty?null:create,child:const Text('Create project')),
       ],

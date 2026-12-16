@@ -1,11 +1,29 @@
 """Configure Flutter-generated Android and iOS runners; never overwrite user projects."""
 from pathlib import Path
 import sys
+import re
+import plistlib
 
 app = Path(__file__).resolve().parents[1]
 platform = sys.argv[1]
 if platform == "android":
     android = app / "android/app"
+    manifest = android / "src/main/AndroidManifest.xml"
+    xml = manifest.read_text()
+    if 'android.permission.CAMERA' not in xml:
+        assert '<application' in xml
+        xml = xml.replace('<application', """<uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <application""", 1)
+        manifest.write_text(xml)
+    activity, = (android / "src/main/kotlin").rglob("MainActivity.kt")
+    source = activity.read_text()
+    camera = (app / "platform/android/ProCamera.kt").read_text()
+    if "private const val CAMERA" not in source:
+        assert re.search(r"class MainActivity\s*:\s*FlutterActivity\(\)\s*(?:\{\s*\})?\s*$", source), "Expected a generated Flutter activity"
+        assert source.splitlines()[0].strip() == camera.splitlines()[0].strip()
+        activity.write_text(camera)
     notices = android / "src/main/assets/LibRaw"
     notices.mkdir(parents=True, exist_ok=True)
     for name in ("COPYRIGHT", "LICENSE.CDDL", "LICENSE.LGPL"):
@@ -39,13 +57,25 @@ if platform == "android":
 elif platform == "ios":
     # CocoaPods owns Xcode integration, including direct C ABI symbol retention.
     runner = app / "ios"
+    info = runner / "Runner/Info.plist"
+    settings = plistlib.loads(info.read_bytes())
+    settings["NSCameraUsageDescription"] = "Capture RAW exposure brackets and stacks for your HDR projects."
+    info.write_bytes(plistlib.dumps(settings, sort_keys=False))
+    delegate = runner / "Runner/AppDelegate.swift"
+    source = delegate.read_text()
+    if "ProCameraFactory.install(" not in source:
+        registration = re.search(r"GeneratedPluginRegistrant\.register\(with:\s*([\w.]+)\)", source)
+        assert registration, "Missing Flutter plugin registry"
+        call = registration.group(0)
+        source = source.replace(call, call + "\n    ProCameraFactory.install(" + registration.group(1) + ")", 1)
+        camera = (app / "platform/ios/ProCamera.swift").read_text()
+        delegate.write_text(source + "\n" + camera)
     podfile = runner / "Podfile"
     s = podfile.read_text()
     if "pod 'HDRerCore'" not in s:
         target = "target 'Runner' do"
         assert target in s
         s = s.replace(target, target + "\n  pod 'HDRerCore', :path => '../..'", 1)
-    import re
     s = re.sub(r"(?m)^#?\s*platform :ios,.*$", "platform :ios, '16.0'", s)
     if "platform :ios," not in s:
         s = "platform :ios, '16.0'\n" + s
