@@ -2,11 +2,18 @@
 
 Shared Flutter UI and Dart FFI client for the existing HDRer C ABI. This branch is experimental: no replacement of the existing native apps yet.
 
-The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with auto-detected angle and exposure assignment and **Start all automatic**), a Lightroom-style pre-process edit view (`PhotoEditView`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
+The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with reviewed angle assignments and **Use groups**), a Lightroom-style pre-process edit view (`PhotoEditView`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
 
 Remaining: physical Android/iOS device validation (including real-camera RAW brackets, moving subjects, memory limits, and timing), iOS CI runner symbol verification, automatic photo grouping polish, additional tests, and signed release builds. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
 
 Do not ship until device validation and feature parity. Flutter and package versions are provisional until the SDK resolves the dependencies and the lockfile is committed.
+
+## Studio processing
+
+- **Organize** uses capture sets, explicit angle names and native alignment for 2–24 JPEG/PNG inputs. Review unassigned frames, ambiguous matches and excluded duplicates. For unlabelled RAW brackets, assign the angles manually. Exposure labels are hints. The engine reads actual shutter times from the originals.
+- **HDR Merge** creates a separate project for each angle. HDR is the default. Select an SDR stack explicitly for frames shot at one exposure. A completed result requires registration, calibration, merge, master and preview. Retry resumes an incomplete angle. Reopen a saved project to resume a frozen render.
+- **Edit** stores exposure, contrast, highlights, shadows, warmth and saturation per input in edits.v1. The editor shows an approximate bitmap preview. Full-resolution rendering applies adjustments in linear light. Original files stay unchanged. Changes invalidate draft results while retaining earlier saved projects.
+- **Stitch** needs at least two organized brackets. Reviewed brackets require all angle renders to be complete. Organized originals skip that review. Both rebuild the panorama from the input files with the saved adjustments and shared response, never from tone-mapped previews.
 
 ## Experimental RAW import
 

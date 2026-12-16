@@ -35,9 +35,13 @@ struct PhotoEdit {
         double sat=saturation;
         const double low=std::min({b,g,r});
         if (y>0 && low<y && low>=0) sat=std::min(sat,y/(y-low));
-        p[0]=T((y+(b-y)*sat)*scale);
-        p[1]=T((y+(g-y)*sat)*scale);
-        p[2]=T((y+(r-y)*sat)*scale);
+        auto channel=[&](double value) {
+            const double result=(y+(value-y)*sat)*scale;
+            return T(low>=0 ? std::max(0.,result) : result);
+        };
+        p[0]=channel(b);
+        p[1]=channel(g);
+        p[2]=channel(r);
     }
 };
 

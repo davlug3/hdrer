@@ -1,0 +1,133 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hdrer_studio/studio_workflow_models.dart';
+import 'package:hdrer_studio/studio_render.dart';
+
+ImportedPhotoItem photo(String path, [String label = unassigned]) =>
+    ImportedPhotoItem(
+      path: path,
+      angleLabel: label,
+      exposureLabel: 'From metadata',
+    );
+
+void main() {
+  test(
+    'unknown files stay unassigned and do not receive invented EV values',
+    () {
+      final list = [
+        photo('IMG_0001.dng'),
+        photo('shot002.nef'),
+        photo('pos-3_+1ev.dng'),
+      ];
+      autoOrganizePhotos(list);
+      expect(list.map((p) => p.angleLabel), [
+        unassigned,
+        unassigned,
+        'Angle 3',
+      ]);
+      expect(inferExposureLabel('IMG_0001.jpg', 10), 'From metadata');
+      expect(inferExposureLabel('pos-3_+1ev.dng', 0), '+1 EV');
+      expect(() => organizedGroups(list), throwsFormatException);
+    },
+  );
+  test(
+    'preserve reviewed assignments, exclude omitted duplicates, reject ambiguous matches',
+    () {
+      final list = [
+        photo('a', 'Angle 7'),
+        photo('b'),
+        photo('c'),
+        photo('d'),
+        photo('duplicate'),
+      ];
+      const clusters = [
+        ['a', 'b'],
+        ['c', 'd'],
+      ];
+      applyAnalysis(list, clusters, ambiguous: 1);
+      expect(list[1].angleLabel, unassigned);
+      expect(list.last.angleLabel, excluded);
+      applyAnalysis(list, clusters, ambiguous: 0);
+      expect(organizedGroups(list).map((g) => g.photoPaths), clusters);
+      expect(list[1].angleLabel, 'Angle 7');
+      expect(list[2].angleLabel, 'Angle 1');
+    },
+  );
+  test('manual labels are stable and invalid groups block rendering', () {
+    final list = [photo('angle2.jpg', 'Angle 3'), photo('b', 'Angle 3')];
+    autoOrganizePhotos(list);
+    expect(list.first.angleLabel, 'Angle 3');
+    expect(() => organizedGroups([list.first]), throwsFormatException);
+    expect(
+      () => organizedGroups([list.first, list.first]),
+      throwsFormatException,
+    );
+    expect(
+      () => organizedGroups([photo('a', excluded)]),
+      throwsFormatException,
+    );
+  });
+  test('HDR never defaults to SDR. Group order determines per-frame edits', () {
+    final a = photo('a', 'Angle 2'), b = photo('b', 'Angle 1');
+    final c = photo('c', 'Angle 1'), d = photo('d', 'Angle 2');
+    final inputs = [a, b, c, d];
+    final groups = organizedGroups(inputs).map((g) => g.photoPaths).toList();
+    expect(encodeEdits(groups, inputs), isNull);
+    d.adjustments.exposureEv = 1;
+    b.adjustments.warmth = .5;
+    final plan = RenderPlan(groups, inputs, method: 2);
+    expect(plan.stack, -1);
+    expect(plan.projection, -1);
+    expect(plan.edits!.split('\n')[2], '1.0 0.0 0.0 0.0 0.0 0.0');
+    expect(plan.edits!.split('\n')[3], '0.0 0.0 0.0 0.0 0.5 0.0');
+    expect(
+      () => RenderPlan(groups, inputs, method: 1, stack: 0),
+      throwsFormatException,
+    );
+    expect(RenderPlan([groups.first], inputs, method: 1, stack: 0).stack, 0);
+  });
+  test(
+    'resume verifies every stage, master and preview, with no input fallback',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('render-test');
+      addTearDown(() => temp.delete(recursive: true));
+      var done = 1;
+      final calls = <int>[];
+      Future<String> run() => finishRender(
+        temp.path,
+        (_) {},
+        hdr: true,
+        completed: (_) async => done,
+        run: (_, stage, report) async {
+          calls.add(stage);
+          done++;
+        },
+      );
+      await expectLater(run(), throwsStateError);
+      expect(calls, [1, 2, 3, 4]);
+      final preview = File('${temp.path}/preview/preview.png');
+      await preview.create(recursive: true);
+      await preview.writeAsBytes([1]);
+      final master = File('${temp.path}/master/panorama.hdr');
+      await master.create(recursive: true);
+      await expectLater(run(), throwsStateError);
+      await master.writeAsBytes([1]);
+      expect(await run(), preview.path);
+      expect(calls.length, 4);
+      done = 2;
+      await expectLater(
+        finishRender(
+          temp.path,
+          (_) {},
+          hdr: true,
+          completed: (_) async => done,
+          run: (_, stage, report) async {},
+        ),
+        throwsStateError,
+      );
+      await File('${temp.path}/.flutter-cancel').create();
+      await expectLater(run(), throwsStateError);
+      expect(calls.length, 4);
+    },
+  );
+}

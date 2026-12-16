@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
-import 'lens_profile.dart';
+import 'studio_render.dart';
 import 'raw_formats.dart';
 import 'pro_camera.dart';
 import 'saved_captures.dart';
@@ -246,25 +246,47 @@ class _StudioState extends State<Studio> {
 
   void _applyLensPreset(String preset) { lens.text = preset; setState(() {}); }
 
+  void invalidate({bool regroup=true}) {
+    root=null;
+    completed=0;
+    stitchedOutputPath=null;
+    if(regroup) {
+      _angleGroups.clear();
+    } else {
+      for(final group in _angleGroups){
+        group.merged=false;
+        group.projectPath=null;
+        group.mergedOutputPath=null;
+        group.note='Settings changed. Merge again.';
+      }
+    }
+  }
+
+  void validateImport(List<String> files){
+    final all=[..._importedPhotos.map((p)=>p.path),...files];
+    if(all.toSet().length!=all.length) throw StateError('These photos are already imported.');
+    if(all.any(supportedRawName) && !all.every(supportedRawName)){
+      throw StateError('Use separate projects for RAW and JPEG/PNG.');
+    }
+  }
+
   Future<void> newProjectDraft() async {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      root = null; completed = 0; _importedPhotos.clear(); _angleGroups.clear(); stitchedOutputPath = null; tab = 1;
+      method=1; _formatFilter=0; stack=-1; root = null; completed = 0; _importedPhotos.clear(); _angleGroups.clear(); stitchedOutputPath = null; tab = 1;
       status = 'New project draft created. Import or capture photos.';
     });
   }
   Future<void> importPhotos() => task(() async {
-    final rawMode = _formatFilter == 1 || method == 2;
+    final rawMode = _formatFilter == 1;
     if (rawMode && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
-    final useMediaPicker = _formatFilter == 2 || (_formatFilter == 0 && method != 2);
+
     final allowedExts = switch (_formatFilter) {
       1 => ['dng', 'nef', 'arw', 'cr2', 'cr3', 'raf'],
       2 => ['jpg', 'jpeg', 'png'],
       _ => ['jpg', 'jpeg', 'png', 'dng', 'nef', 'arw', 'cr2', 'cr3', 'raf'],
     };
-    final picked = useMediaPicker
-        ? await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png'])
-        : await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: allowedExts);
+    final picked = await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:allowedExts);
     if (picked == null) { return; }
 
     final paths = picked.files.map((f) => f.path).whereType<String>().toList();
@@ -273,10 +295,12 @@ class _StudioState extends State<Studio> {
     final remainingTotal = 64 - _importedPhotos.length;
     if (paths.isEmpty || paths.length > remainingTotal) { throw StateError('Select between 1 and $remainingTotal photos (64 max total).'); }
 
+    validateImport(paths);
     final hasAnyRaw = paths.any(supportedRawName);
     if (hasAnyRaw && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
     setState(() {
-      if (hasAnyRaw) { method = 2; }
+      invalidate();
+      method = hasAnyRaw ? 2 : 1;
 
       final startIdx = _importedPhotos.length;
       for (var i = 0; i < paths.length; i++) {
@@ -303,16 +327,14 @@ class _StudioState extends State<Studio> {
     ));
     if (!mounted || paths == null || paths.isEmpty) { return; }
 
+    validateImport(paths);
+    final angle=nextAngle(_importedPhotos);
     setState(() {
-      method = 2;
-      final startIdx = _importedPhotos.length;
-      for (var i = 0; i < paths.length; i++) {
-        final idx = startIdx + i;
-        _importedPhotos.add(ImportedPhotoItem(
-          path: paths[i],
-          angleLabel: inferAngleLabel(paths[i].split('/').last, idx, totalAngles: 2),
-          exposureLabel: inferExposureLabel(paths[i].split('/').last, idx),
-        ));
+      invalidate();
+      method=2;
+      for(final path in paths) {
+        _importedPhotos.add(ImportedPhotoItem(path:path,angleLabel:angle,
+          exposureLabel:'From metadata'));
       }
       status = 'Added ${paths.length} RAW photo(s) from ${saved ? 'Saved captures' : 'Camera'}.';
     });
@@ -320,6 +342,7 @@ class _StudioState extends State<Studio> {
 
   void _removePhoto(int index) {
     setState(() {
+      invalidate();
       _importedPhotos.removeAt(index);
       status = 'Removed photo. ${_importedPhotos.length} photo(s) remaining.';
     });
@@ -335,6 +358,7 @@ class _StudioState extends State<Studio> {
     final updated = await Navigator.of(context).push<PhotoAdjustments>(MaterialPageRoute(builder: (_) => PhotoEditView(photo: _importedPhotos[index])));
     if (updated != null && mounted) {
       setState(() {
+        invalidate(regroup:false);
         _importedPhotos[index].adjustments
           ..exposureEv = updated.exposureEv
           ..contrast = updated.contrast
@@ -348,41 +372,17 @@ class _StudioState extends State<Studio> {
   }
 
   Future<void> analyzeImported() => task(() async {
-    if (_importedPhotos.length < 2 || _importedPhotos.length > 24) { throw StateError('Import 2–24 photos before running Analyze.'); }
-
-    final allBitmap = _importedPhotos.every((p) => !supportedRawName(p.path));
-    if (allBitmap) {
-      final report = await Engine.analyze(_importedPhotos.map((p) => p.path).toList());
-      final rawGroups = report['groups'] as List<List<String>>;
-      if (!mounted) { return; }
-
-      setState(() {
-        for (var i = 0; i < _importedPhotos.length; i++) {
-          final path = _importedPhotos[i].path;
-          var assigned = 'Angle 1';
-          for (var g = 0; g < rawGroups.length; g++) {
-            if (rawGroups[g].contains(path)) { assigned = 'Angle ${g + 1}'; break; }
-          }
-          _importedPhotos[i].angleLabel = assigned;
-          _importedPhotos[i].exposureLabel = inferExposureLabel(_importedPhotos[i].fileName, i);
-        }
-        status = 'Analyzed ${_importedPhotos.length} photos into ${rawGroups.length} angle group(s). Duplicates omitted: ${report['duplicates']}; ambiguous pairs: ${report['ambiguous']}.';
-      });
-    } else {
-      setState(() {
-        autoOrganizePhotos(_importedPhotos, angleCount: 2);
-        status = 'Auto-analyzed ${_importedPhotos.length} RAW/mixed photos by angle and exposure.';
-      });
-    }
+    final draft=_importedPhotos.map((p)=>ImportedPhotoItem(path:p.path,
+        angleLabel:p.angleLabel,exposureLabel:p.exposureLabel,
+        adjustments:p.adjustments.copy())).toList();
+    final message=await detectGroups(draft);
+    if(!mounted) return;
+    setState((){
+      invalidate();
+      _importedPhotos..clear()..addAll(draft);
+      status=message;
+    });
   });
-
-  void _rebuildAngleGroupsFromPhotos(List<ImportedPhotoItem> photos) {
-    final map = <String, List<String>>{};
-    for (final p in photos) { map.putIfAbsent(p.angleLabel, () => <String>[]).add(p.path); }
-    _angleGroups
-      ..clear()
-      ..addAll(map.entries.map((e) => AngleMergeGroup(angleLabel: e.key, photoPaths: e.value, merged: false, note: '${e.value.length} exposure(s) ready')));
-  }
 
   Future<void> openOrganizeModal() async {
     if (_importedPhotos.isEmpty) { setState(() => status = 'Import photos first before opening Organize.'); return; }
@@ -394,7 +394,8 @@ class _StudioState extends State<Studio> {
         onStartAllAutomatic: (organized) async {
           setState(() {
             _importedPhotos..clear()..addAll(organized);
-            _rebuildAngleGroupsFromPhotos(_importedPhotos);
+            invalidate();
+            _angleGroups.addAll(organizedGroups(organized));
             tab = 2;
             status = 'Organized ${_importedPhotos.length} photo(s) across ${_angleGroups.length} angle(s). Ready in HDR Merge.';
           });
@@ -402,88 +403,73 @@ class _StudioState extends State<Studio> {
       ),
     ));
   }
-  Future<void> mergeAngleGroup(int index) => task(() async {
-    if (index < 0 || index >= _angleGroups.length) { return; }
-
-    final grp = _angleGroups[index];
-    if (grp.photoPaths.length < 2) throw StateError('${grp.angleLabel} needs at least 2 exposures to merge.');
-    final projRoot = root ?? '${(await directory()).path}/project-${DateTime.now().microsecondsSinceEpoch}';
-    if (root == null) {
-      await Engine.create(projRoot, [List<String>.of(grp.photoPaths)], method, -1, 0.0, 0);
-      root = projRoot;
-      await refresh();
-    }
-    final flag = File('$projRoot/.flutter-cancel');
-    if (await flag.exists()) await flag.delete();
-    setState(() => processing = true);
+  Future<void> render(String path,{required bool hdr, AngleMergeGroup? group}) async {
+    final flag=File('$path/.flutter-cancel');
+    if(await flag.exists()) await flag.delete();
+    if(!mounted) return;
+    setState((){
+      root=path;
+      stitchedOutputPath=null;
+      processing=true;
+      completed=0;
+      if(group!=null){
+        group.projectPath=path;
+        group.merged=false;
+        group.mergedOutputPath=null;
+        group.note='Processing';
+      }
+    });
     try {
-      await Engine.run(projRoot, completed, (p) { if (mounted) setState(() => progress = p.clamp(0, 1).toDouble()); });
-      final n = await Engine.completed(projRoot);
-      final previewCandidate = File('$projRoot/preview/preview.png');
-      final masterCandidate = File('$projRoot/master/panorama.hdr');
-      setState(() {
-        completed = n; previewRevision++; grp.merged = true;
-        grp.mergedOutputPath = previewCandidate.existsSync() ? previewCandidate.path : (masterCandidate.existsSync() ? masterCandidate.path : grp.photoPaths.first);
-        grp.note = 'Merged (${grp.photoPaths.length} frames)';
-        status = 'Merged ${grp.angleLabel}.';
+      final preview=await finishRender(path,(p){
+        if(mounted) setState(()=>progress=p);
+      },hdr:hdr);
+      if(!mounted)return;
+      setState((){
+        completed=5;
+        previewRevision++;
+        if(group!=null){
+          group.merged=true;
+          group.mergedOutputPath=preview;
+          group.note='${group.photoPaths.length} frames · ${hdr?"HDR":"SDR"}';
+        } else {
+          stitchedOutputPath=hdr?'$path/master/panorama.hdr':'$path/master/stack.png';
+        }
+        status=group==null?'Render completed.':'Merged ${group.angleLabel}.';
       });
     } finally {
-      if (mounted) { setState(() => processing = false); }
-
-      if (await flag.exists()) await flag.delete();
+      if(mounted) { setState((){
+        processing=false;
+        if(group!=null && !group.merged)group.note='Incomplete. Retry to resume.';
+      }); }
+      if(await flag.exists()) await flag.delete();
+      await refresh();
     }
+  }
+
+  Future<void> mergeAngleGroup(int index) => task(() async {
+    final group=_angleGroups[index];
+    final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:stack);
+    final path=group.projectPath ?? await plan.create(await directory());
+    await render(path,hdr:plan.stack<0,group:group);
   });
 
   Future<void> runStitch({required StitchSourceMode sourceMode}) => task(() async {
-    _stitchSource = sourceMode;
-    List<List<String>> groupsToCreate;
-    if (sourceMode == StitchSourceMode.directPhotos) {
-      if (_importedPhotos.length < 2) { throw StateError('Import at least 2 photos in Import to stitch directly.'); }
-
-      groupsToCreate = [_importedPhotos.map((p) => p.path).toList()];
-    } else {
-      final merged = _angleGroups.where((g) => g.merged && g.photoPaths.isNotEmpty).toList();
-      if (merged.length >= 2) {
-        groupsToCreate = merged.map((g) => List<String>.of(g.photoPaths)).toList();
-      } else if (_angleGroups.isNotEmpty && _angleGroups.first.photoPaths.length >= 2) {
-        groupsToCreate = [List<String>.of(_angleGroups.first.photoPaths)];
-      } else if (_importedPhotos.length >= 2) {
-        groupsToCreate = [_importedPhotos.map((p) => p.path).toList()];
-      } else {
-        throw StateError('Merge angles in HDR Merge or import photos first.');
-      }
+    if(stack>=0)throw StateError('SDR stacks are single-angle. Use HDR Merge to process them.');
+    if(sourceMode==StitchSourceMode.mergedAngles &&
+        (_angleGroups.isEmpty || _angleGroups.any((g)=>!g.merged))){
+      throw StateError('Finish every angle first or select organized originals.');
     }
-    final profile = stack < 0 && projection >= 0 && calibrated ? parseLensProfile(lens.text) : null;
-    final f = profile != null ? 0.0 : (focal.text.trim().isEmpty ? 0.0 : (double.tryParse(focal.text) ?? 0.0));
-    final projPath = root ?? '${(await directory()).path}/project-${DateTime.now().microsecondsSinceEpoch}';
-    if (root == null) {
-      await Engine.create(projPath, groupsToCreate, method, stack >= 0 ? -1 : (projection < 0 ? 0 : projection), f, stack < 0 ? 0 : stack, profile: profile);
-      root = projPath;
-      await refresh();
-    }
-    final flag = File('$projPath/.flutter-cancel');
-    if (await flag.exists()) await flag.delete();
-    setState(() => processing = true);
-    try {
-      while (true) {
-        final doneCount = await Engine.completed(projPath);
-        if (doneCount >= 5) { break; }
+    final groups=organizedGroups(_importedPhotos);
+    if(groups.length<2) throw StateError('Stitch needs at least two organized HDR brackets. Use HDR Merge for one angle.');
+    final plan=RenderPlan(groups.map((g)=>g.photoPaths).toList(),_importedPhotos,
+      method:method,projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text);
+    await render(await plan.create(await directory()),hdr:true);
+  });
 
-        await Engine.run(projPath, doneCount, (p) { if (mounted) setState(() => progress = p.clamp(0, 1).toDouble()); });
-      }
-      final finalDone = await Engine.completed(projPath);
-      final pano = File('$projPath/master/panorama.hdr');
-      final prev = File('$projPath/preview/preview.png');
-      setState(() {
-        completed = finalDone; previewRevision++;
-        stitchedOutputPath = pano.existsSync() ? pano.path : (prev.existsSync() ? prev.path : null);
-        status = 'Stitch workflow completed ($finalDone/5 stages).';
-      });
-    } finally {
-      if (mounted) { setState(() => processing = false); }
-
-      if (await flag.exists()) await flag.delete();
-    }
+  Future<void> resume() => task(() async {
+    final path=root!;
+    final data=await File('$path/project.txt').readAsString();
+    await render(path,hdr:!data.startsWith('HDRER3 '));
   });
 
   Future<void> exportFile(String name) => task(() async {
@@ -521,14 +507,17 @@ class _StudioState extends State<Studio> {
         throw StateError('Not an app-owned project.');
       }
       await candidate.delete(recursive: true);
-      if (mounted) setState(() { if (root == path) { root = null; completed = 0; stitchedOutputPath = null; } status = 'Project deleted.'; });
+      if (mounted) { setState(() { if (root == path) { root = null; completed = 0; stitchedOutputPath = null; }
+        for(final g in _angleGroups.where((g)=>g.projectPath==path)){
+          g.merged=false; g.mergedOutputPath=null; g.projectPath=null; g.note='Ready for merge';
+        } status = 'Project deleted.'; }); }
       await refresh();
     });
   }
 
   Future<void> open(String path) => task(() async {
     final n = await Engine.completed(path);
-    if (mounted) setState(() { root = path; completed = n; tab = 2; status = 'Project opened.'; });
+    if (mounted) setState(() { invalidate(); _importedPhotos.clear(); root = path; completed = n; tab = n==5?4:2; status = 'Project opened.'; });
   });
 
   void _selectWindow(int next) {
@@ -571,6 +560,12 @@ class _StudioState extends State<Studio> {
         FilledButton.tonalIcon(onPressed: busy ? null : () => captureFromCamera(), icon: const Icon(Icons.camera_alt_outlined), label: const Text('+ Camera')),
         TextButton.icon(onPressed: busy ? null : () => captureFromCamera(saved: true), icon: const Icon(Icons.photo_library_outlined), label: const Text('Saved captures')),
       ],
+      DropdownButton<int>(value:stack,items:const [
+        DropdownMenuItem(value:-1,child:Text('HDR brackets')),
+        DropdownMenuItem(value:0,child:Text('SDR average stack')),
+        DropdownMenuItem(value:1,child:Text('SDR consensus stack')),
+        DropdownMenuItem(value:2,child:Text('SDR clean plate')),
+      ],onChanged:busy?null:(v){if(v!=null) setState((){ stack=v; invalidate(regroup:false); });}),
       DropdownButton<int>(
         value: _formatFilter,
         items: const [
@@ -578,7 +573,7 @@ class _StudioState extends State<Studio> {
           DropdownMenuItem(value: 1, child: Text('Format: RAW (DNG/NEF/ARW/CR2/CR3/RAF)')),
           DropdownMenuItem(value: 2, child: Text('Format: JPG / PNG')),
         ],
-        onChanged: busy ? null : (v) { if (v != null) { setState(() { _formatFilter = v; if (v == 1) { method = 2; } }); } },
+        onChanged: busy ? null : (v) { if (v != null) { setState(() { _formatFilter = v; }); } },
       ),
     ]),
     const SizedBox(height: 14),
@@ -604,9 +599,13 @@ class _StudioState extends State<Studio> {
     ]),
   ]);
   Widget _buildMergeWindow(TextStyle monoStyle) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Text('HDR Merge', style: Theme.of(context).textTheme.titleLarge),
+    Text(stack<0?'HDR Merge':'SDR stack', style: Theme.of(context).textTheme.titleLarge),
     const SizedBox(height: 12),
-    if (_angleGroups.isEmpty)
+    if(processing && root!=null)
+      OutlinedButton(onPressed:()=>File('$root/.flutter-cancel').writeAsString('cancel'),child:const Text('Cancel')),
+    if(root!=null && completed<5 && _angleGroups.isEmpty)
+      FilledButton(onPressed:busy?null:resume,child:const Text('Resume project'))
+    else if (_angleGroups.isEmpty)
       Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('No organized angles yet.'),
         const SizedBox(height: 8),
@@ -625,10 +624,10 @@ class _StudioState extends State<Studio> {
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton(onPressed: busy ? null : () => mergeAngleGroup(gIdx), child: const Text('merge')),
-            OutlinedButton(onPressed: busy ? null : () => setState(() {
-              _angleGroups[gIdx].note = 'Ghost de-ghosting: auto';
-              status = 'Updated options for ${_angleGroups[gIdx].angleLabel}.';
-            }), child: const Text('other options')),
+            if(_angleGroups[gIdx].merged)
+              OutlinedButton(onPressed:busy?null:()=>setState((){
+                root=_angleGroups[gIdx].projectPath;completed=5;tab=4;
+              }),child:const Text('Export angle')),
           ]),
           if (_angleGroups[gIdx].merged && _angleGroups[gIdx].mergedOutputPath != null) ...[
             const SizedBox(height: 12),
@@ -639,13 +638,14 @@ class _StudioState extends State<Studio> {
 
   Widget _buildStitchWindow(File? preview) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Text('Stitch', style: Theme.of(context).textTheme.titleLarge),
+    const Text('Rebuild all brackets from their originals and edits with one shared camera response. Reviewed brackets require completed angle merges.'),
     const SizedBox(height: 12),
     DropdownButtonFormField<StitchSourceMode>(
       initialValue: _stitchSource,
       decoration: const InputDecoration(labelText: 'Stitch source'),
       items: const [
-        DropdownMenuItem(value: StitchSourceMode.mergedAngles, child: Text('Outputs of HDR Merge')),
-        DropdownMenuItem(value: StitchSourceMode.directPhotos, child: Text('Direct photo imports from Import')),
+        DropdownMenuItem(value: StitchSourceMode.mergedAngles, child: Text('Reviewed brackets')),
+        DropdownMenuItem(value: StitchSourceMode.directPhotos, child: Text('Organized originals')),
       ],
       onChanged: busy ? null : (v) { if (v != null) { setState(() => _stitchSource = v); } },
     ),
