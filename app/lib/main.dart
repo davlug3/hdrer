@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
+import 'diagnostic_log.dart';
+import 'widgets/diagnostics_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,7 +23,21 @@ import 'widgets/photo_edit_view.dart';
 import 'widgets/photo_view_screen.dart';
 import 'widgets/friendly_error_view.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await DiagnosticLog.initialize();
+  FlutterError.onError = (details) {
+    DiagnosticLog.event('flutter', '${details.exceptionAsString()} • ${details.stack ?? ""}');
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    DiagnosticLog.event('uncaught', '$error • $stack');
+    return false;
+  };
+  try {
+    final info = await PackageInfo.fromPlatform();
+    DiagnosticLog.event('app', '${info.packageName} ${info.version}+${info.buildNumber}');
+  } catch (_) {}
   ErrorWidget.builder = (details) => FriendlyErrorView(details: details);
   runApp(const StudioApp());
 }
@@ -329,14 +347,23 @@ class _StudioState extends State<Studio> {
     if (busy) { return; }
 
     setState(() { busy = true; progress = 0; });
+    final clock = Stopwatch()..start();
+    DiagnosticLog.event('task', 'Started');
+    DiagnosticLog.resources();
+    final sampler = Timer.periodic(const Duration(seconds: 3), (_) => DiagnosticLog.resources());
     try {
       await action();
+      DiagnosticLog.event('task', 'Returned normally');
       await HapticsHelper.success();
     } catch (e) {
+      DiagnosticLog.event('task', 'Failed: $e');
       await HapticsHelper.error();
       if (mounted) { setState(() => status = e.toString()); }
 
     } finally {
+      sampler.cancel();
+      DiagnosticLog.resources();
+      DiagnosticLog.event('task', 'Finished in ${clock.elapsedMilliseconds} ms');
       await persist();
       if (mounted) { setState(() => busy = false); }
 
@@ -609,10 +636,12 @@ class _StudioState extends State<Studio> {
     final scratch = await Directory.systemTemp.createTemp('hdrer-export-');
     try {
       final file = File('${scratch.path}/export');
+      DiagnosticLog.event('export', 'High bit depth format=$format crop=$cropExport');
       await Engine.exportQuality(path, file.path, format, cropExport);
       await target.create(exclusive: true);
       try { await file.openRead().pipe(target.openWrite()); }
       catch (_) { await target.delete(); rethrow; }
+      DiagnosticLog.event('export', 'Saved ${await target.length()} bytes');
       if(mounted) setState(() => status = 'Exported ${target.path}');
     } finally { await scratch.delete(recursive:true); }
   });
@@ -908,6 +937,9 @@ class _StudioState extends State<Studio> {
           Text('HDRer · ${_windowTitles[tab]}'),
         ]),
         actions: [
+          IconButton(tooltip: 'Diagnostics', icon: const Icon(Icons.bug_report_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => const DiagnosticsScreen()))),
           if (bp != StudioBreakpoint.mobile)
             Padding(padding: const EdgeInsets.only(right: 12), child: SegmentedButton<int>(
               showSelectedIcon: false,

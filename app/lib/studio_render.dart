@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'diagnostic_log.dart';
 import 'native/engine.dart';
 import 'studio_validation.dart';
 import 'studio_workflow_models.dart';
@@ -201,14 +202,24 @@ Future<String> finishRender(
       throw StateError('Cancelled.');
     }
     final stage = done;
-    await run(
-      path,
-      stage,
-      (value) => progress((stage + value.clamp(0, 1)) / 5),
-    );
-    done = await completed(path);
-    if (done != stage + 1) {
-      throw StateError('Stage ${stage + 1} did not complete.');
+    final clock = Stopwatch()..start();
+    DiagnosticLog.event('render', 'Stage ${stage + 1}/5 started (hdr=$hdr direct=$direct)');
+    try {
+      await run(
+        path,
+        stage,
+        (value) => progress((stage + value.clamp(0, 1)) / 5),
+      );
+      done = await completed(path);
+      if (done != stage + 1) {
+        throw StateError('Stage ${stage + 1} did not complete.');
+      }
+      DiagnosticLog.event('render', 'Stage ${stage + 1}/5 completed in ${clock.elapsedMilliseconds} ms');
+    } catch (error) {
+      DiagnosticLog.event('render', 'Stage ${stage + 1}/5 failed after ${clock.elapsedMilliseconds} ms: $error');
+      rethrow;
+    } finally {
+      DiagnosticLog.resources();
     }
   }
   final master = direct ? 'panorama.png' : hdr ? 'panorama.hdr' : 'stack.png';

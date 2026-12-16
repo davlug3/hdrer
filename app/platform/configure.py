@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import re
 import plistlib
+import os
 
 app = Path(__file__).resolve().parents[1]
 platform = sys.argv[1]
@@ -16,7 +17,9 @@ if platform == "android":
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application""", 1)
-        manifest.write_text(xml)
+    if os.environ.get('HDRER_ANDROID_RELEASE') == '1':
+        xml = xml.replace('android:label="hdrer_studio"', 'android:label="HDRer"')
+    manifest.write_text(xml)
     activity, = (android / "src/main/kotlin").rglob("MainActivity.kt")
     source = activity.read_text()
     camera = (app / "platform/android/ProCamera.kt").read_text()
@@ -48,7 +51,11 @@ if platform == "android":
         }""", 1)
         s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 26")
         s = s.replace("ndkVersion = flutter.ndkVersion", 'ndkVersion = "27.2.12479018"')
-        gradle.write_text(s)
+    if os.environ.get('HDRER_ANDROID_RELEASE') == '1':
+        s = re.sub(r'applicationId\s*=\s*"com\.hdrer\.hdrer_studio(?:\.release)?"',
+                   'applicationId = "com.hdrer.hdrer_studio.release"', s)
+        assert 'applicationId = "com.hdrer.hdrer_studio.release"' in s
+    gradle.write_text(s)
     dest = android / "src/main/cpp"
     dest.mkdir(parents=True, exist_ok=True)
     # cpp -> main -> src -> app -> android -> app -> repository

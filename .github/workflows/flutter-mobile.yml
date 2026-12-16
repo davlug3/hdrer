@@ -25,18 +25,71 @@ jobs:
       - run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
       - run: sh mobile/fetch-libraw.sh
       - run: sh mobile/fetch-opencv.sh android
+      - name: Check whether persistent signing is configured
+        id: signing
+        env:
+          HDRER_KEYSTORE: ${{ secrets.HDRER_ANDROID_KEYSTORE_B64 }}
+          HDRER_PASSWORD: ${{ secrets.HDRER_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$HDRER_KEYSTORE" ] && [ -n "$HDRER_PASSWORD" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$HDRER_KEYSTORE" ] || [ -n "$HDRER_PASSWORD" ]; then
+            echo "::error::Incomplete Android signing configuration"
+            exit 1
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Persistent signing unavailable; producing debug APK only"
+          fi
       - working-directory: app
+        env:
+          HDRER_ANDROID_RELEASE: ${{ steps.signing.outputs.available == 'true' && '1' || '0' }}
         run: |
           flutter create --empty --platforms=android --org com.hdrer --project-name hdrer_studio --no-pub .
           python platform/configure.py android
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
-          flutter build apk --debug --target-platform android-arm64
-          unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep 'lib/arm64-v8a/libhdrer_core.so'
+          if [ "$HDRER_ANDROID_RELEASE" = 1 ]; then
+            flutter build apk --release --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER"
+          else
+            flutter build apk --debug --target-platform android-arm64
+            unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep 'lib/arm64-v8a/libhdrer_core.so'
+          fi
+      - name: Sign and verify installable release APK
+        if: steps.signing.outputs.available == 'true'
+        env:
+          HDRER_KEYSTORE: ${{ secrets.HDRER_ANDROID_KEYSTORE_B64 }}
+          HDRER_PASSWORD: ${{ secrets.HDRER_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/hdrer.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$HDRER_KEYSTORE" | base64 --decode > "$key"
+          buildtools="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          input=app/build/app/outputs/flutter-apk/app-release.apk
+          mkdir -p dist
+          output=dist/HDRer-Android-arm64.apk
+          "$buildtools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias hdrer --ks-pass env:HDRER_PASSWORD --key-pass env:HDRER_PASSWORD --v4-signing-enabled false --out "$output" "$input"
+          "$buildtools/apksigner" verify --verbose --print-certs "$output" | tee "$RUNNER_TEMP/hdrer-certificate.txt"
+          grep -iF 'certificate SHA-256 digest: ed48a76fd22b76690f197014c3d117a4d1b4229ebc1c07520a58a26bcf35dd38' "$RUNNER_TEMP/hdrer-certificate.txt"
+          "$buildtools/zipalign" -c 4 "$output"
+          "$buildtools/aapt" dump badging "$output" > "$RUNNER_TEMP/hdrer-badging.txt"
+          grep -F "package: name='com.hdrer.hdrer_studio.release' versionCode='$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/hdrer-badging.txt"
+          unzip -l "$output" > "$RUNNER_TEMP/hdrer-apk-contents.txt"
+          grep 'lib/arm64-v8a/libhdrer_core.so' "$RUNNER_TEMP/hdrer-apk-contents.txt"
+          grep 'lib/arm64-v8a/libflutter.so' "$RUNNER_TEMP/hdrer-apk-contents.txt"
+          sha256sum "$output" > dist/HDRer-Android-arm64.sha256
       - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.available == 'true'
         with:
-          name: HDRer-Flutter-Android
+          name: HDRer-Android-Release
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.available == 'false'
+        with:
+          name: HDRer-Flutter-Android-Debug
           path: app/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
   ios:

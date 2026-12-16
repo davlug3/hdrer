@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'capture_plan.dart';
+import 'diagnostic_log.dart';
 
 Future<Directory> captureRoot() async =>
     Directory('${(await getApplicationDocumentsDirectory()).path}/captures')
@@ -52,6 +53,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   void closeCamera() {
     if (closed) return;
     closed = true;
+    DiagnosticLog.event('camera', 'Closed');
     debounce?.cancel();
     channel?.setMethodCallHandler(null);
     unawaited(channel?.invokeMethod<void>('close').catchError((Object _) {}));
@@ -74,6 +76,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   }
 
   void fail(Object e) {
+    DiagnosticLog.event('camera', 'Failed: $e');
     if (!mounted || closed) return;
     closeCamera();
     setState(() {
@@ -84,6 +87,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
 
   Future<void> connect(int id) async {
     if (closed) return;
+    DiagnosticLog.event('camera', 'Opening rear RAW camera');
     final bridge = MethodChannel('$view/$id');
     channel = bridge;
     bridge.setMethodCallHandler((call) async {
@@ -93,6 +97,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       final data = await bridge.invokeMapMethod<Object?, Object?>('start');
       if (closed || !mounted) return;
       final limits = SensorLimits.fromMap(data!);
+      DiagnosticLog.event('camera', 'Sensor ISO ${limits.minIso}-${limits.maxIso}; exposure ${limits.minNs}-${limits.maxNs} ns; focus=${limits.focus}; max frames=${limits.maxFrames}');
       final capacity = math.min(widget.remaining, limits.maxFrames);
       if (capacity < (widget.stack ? 2 : 3)) {
         throw StateError('Not enough capacity for this sequence.');
@@ -129,6 +134,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     if (busy || closed) return;
     debounce?.cancel();
     setState(() => busy = true);
+    final clock = Stopwatch()..start();
+    DiagnosticLog.event('camera', 'Capture ${widget.stack ? "stack" : "bracket"}: ISO ${s.iso}, times(ns)=$times, focus=${s.focus}');
     try {
       await channel!.invokeMethod<void>('adjust', settings);
       for (int t = s.delay; t > 0; t--) {
@@ -155,16 +162,16 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         for (final p in files) {
           final f = File(p);
           if (!p.endsWith('.dng')) {
-            reason = 'non-dng path ($p)';
+            reason = 'non-dng output';
             break;
           }
           if (!f.existsSync() || f.lengthSync() == 0) {
-            reason = 'empty or missing file (${f.path})';
+            reason = 'empty or missing file';
             break;
           }
           final actualParent = f.parent.resolveSymbolicLinksSync();
           if (actualParent != expectedDir) {
-            reason = 'parent mismatch ($actualParent != $expectedDir)';
+            reason = 'output parent mismatch';
             break;
           }
         }
@@ -173,6 +180,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         throw StateError('Incomplete sequence ($got/${times.length}): $reason. Check saved captures.');
       }
       await File('${dir.path}/complete').writeAsString('${files!.length}',flush:true);
+      DiagnosticLog.event('camera', 'Saved $got DNG frames in ${clock.elapsedMilliseconds} ms (${files.map((p) => File(p).lengthSync()).fold<int>(0, (a, b) => a + b)} bytes)');
+      DiagnosticLog.resources();
       if (mounted && !closed) {
         closeCamera();
         Navigator.pop(context, files);
