@@ -8,6 +8,8 @@ import '../development_settings.dart';
 import '../native/engine.dart';
 import 'full_photo_preview.dart';
 import 'global_status.dart';
+import 'gpu_proof.dart';
+import '../diagnostic_log.dart';
 
 typedef DisplayRenderer =
     Future<DisplayStats> Function(
@@ -55,6 +57,12 @@ class _ResultViewerState extends State<ResultViewer> {
   Directory? temp;
   static const proofEdge = 1536;
   bool fullDetail = false, proofReduced = false;
+  bool liveShader = true, shaderLoading = false, shaderUnavailable = false, draggingEv = false, showDraft = false;
+  GpuProof? gpuProof;
+  Future<void>? shaderPending;
+  bool get shaderEligible => (Platform.isAndroid || Platform.isIOS) && widget.renderer == Engine.viewDisplay &&
+      !fullDetail && channel == 0 && overlay == 0 && lut == null && supportsShaderTone(tone, hdr: hdr);
+  bool get canShowDraft => liveShader && shaderEligible && gpuProof != null && showDraft;
   (double, ToneOperator, int, int, String?, bool)? lastProofKey;
   late File image = initialImage();
 
@@ -150,6 +158,42 @@ class _ResultViewerState extends State<ResultViewer> {
       ..setTranslationRaw(center.dx * (1 - scale), center.dy * (1 - scale), 0);
   }
 
+  Future<void> prepareShader() async {
+    if (!liveShader || !shaderEligible || shaderLoading || shaderUnavailable || gpuProof != null) return;
+    setState(() => shaderLoading = true);
+    try {
+      final proof = await GpuProof.load(root);
+      if (!mounted) { proof.dispose(); return; }
+      setState(() {
+        gpuProof = proof;
+        if (draggingEv && liveShader && shaderEligible) showDraft = true;
+      });
+    } catch (e) {
+      DiagnosticLog.event('preview', 'Live shader unavailable: $e');
+      if (mounted) setState(() => shaderUnavailable = true);
+    } finally {
+      if (mounted) setState(() => shaderLoading = false);
+    }
+  }
+
+  void startEv(double _) {
+    draggingEv = true;
+    if (liveShader && shaderEligible && shaderPending == null) shaderPending = prepareShader();
+  }
+
+  void changeEv(double value) {
+    setState(() {
+      ev = value;
+      if (draggingEv && liveShader && shaderEligible && gpuProof != null) showDraft = true;
+    });
+  }
+
+  Future<void> endEv(double _) async {
+    draggingEv = false;
+    await refresh();
+    if (mounted && showDraft) setState(() => showDraft = false);
+  }
+
   Future<void> refresh() async {
     if (busy) return;
     final key = (ev, tone, channel, overlay, lut, fullDetail);
@@ -162,6 +206,9 @@ class _ResultViewerState extends State<ResultViewer> {
     final activity = GlobalActivity.begin(fullDetail ? 'Rendering full-resolution proof' : 'Rendering inspection preview');
     File? next;
     try {
+      // GPU source generation holds the same native project lock as proofs.
+      await shaderPending;
+      if (!mounted) return;
       temp ??= await Directory.systemTemp.createTemp('hdrer-view-');
       next = File(
         temp!.path +
@@ -180,6 +227,7 @@ class _ResultViewerState extends State<ResultViewer> {
           stats = report;
           proofReduced = reduced && math.max(report.width, report.height) > proofEdge;
           lastProofKey = key;
+          showDraft = false;
         });
         if (temp != null && old.path.startsWith('${temp!.path}/')) {
           await FileImage(old).evict();
@@ -191,6 +239,7 @@ class _ResultViewerState extends State<ResultViewer> {
       if (mounted)
         setState(() {
           error = '$e — last successful image shown';
+          showDraft = false;
         });
     } finally {
       activity.close();
@@ -210,6 +259,7 @@ class _ResultViewerState extends State<ResultViewer> {
   void dispose() {
     transform.dispose();
     otherTransform.dispose();
+    gpuProof?.dispose();
     if (!busy) cleanup();
     super.dispose();
   }
@@ -229,7 +279,7 @@ class _ResultViewerState extends State<ResultViewer> {
 
   Future<void> sample(Offset p, Size size) async {
     final s = stats;
-    if (!inspect || s == null || busy) return;
+    if (!inspect || s == null || busy || canShowDraft) return;
     final box = fitted(size);
     if (!box.contains(p) || (compare == 2 && p.dx < size.width * divider))
       return;
@@ -421,7 +471,7 @@ class _ResultViewerState extends State<ResultViewer> {
       );
     },
   );
-  Widget resultImage() => Image.file(
+  Widget resultImage() => canShowDraft ? CustomPaint(painter: GpuProofPainter(gpuProof!, ev, tone), size: Size.infinite) : Image.file(
     image,
     fit: BoxFit.contain,
     gaplessPlayback: true,
@@ -548,7 +598,7 @@ class _ResultViewerState extends State<ResultViewer> {
           hdr ? 'HDR source · sRGB SDR proof' : 'Linear source · sRGB proof',
         ),
         Row(children: [
-          Expanded(child: Text(proofReduced ? 'Fast sampled preview · approximate histogram' : (stats == null ? 'Preparing proof…' : 'Full-resolution proof'))),
+          Expanded(child: Text(canShowDraft ? 'Live shader draft · native proof on release' : proofReduced ? 'Fast sampled preview · approximate histogram' : (stats == null ? 'Preparing proof…' : 'Full-resolution proof'))),
           TextButton(onPressed: busy ? null : () {
             setState(() => fullDetail = !fullDetail);
             refresh();
@@ -581,9 +631,16 @@ class _ResultViewerState extends State<ResultViewer> {
           max: 6,
           divisions: 48,
           label: ev.toStringAsFixed(2) + ' EV',
-          onChanged: busy ? null : (v) => setState(() => ev = v),
-          onChangeEnd: busy ? null : (_) => refresh(),
+          onChangeStart: busy ? null : startEv,
+          onChanged: busy ? null : changeEv,
+          onChangeEnd: busy ? null : endEv,
         ),
+        if (shaderEligible && !shaderUnavailable)
+          Row(children: [
+            Expanded(child: Text(shaderLoading ? 'Preparing live shader…' : 'Live shader preview')),
+            Switch(value: liveShader, onChanged: busy ? null : (value) => setState(() { liveShader = value; showDraft = false; })),
+          ]),
+        if (shaderUnavailable) const Text('Live shader unavailable · native proof on release.'),
         if (hdr)
           Row(
             children: [
@@ -686,7 +743,7 @@ class _ResultViewerState extends State<ResultViewer> {
           const Text('Green: strong local luminance edges (focus aid)'),
         if (inspect)
           const Text('Tap the current result to read source-linear RGB.'),
-        if (histogram && stats != null) ...[
+        if (histogram && stats != null && !canShowDraft) ...[
           SizedBox(
             height: 68,
             width: double.infinity,

@@ -21,3 +21,5 @@ dev_dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/live_proof.frag

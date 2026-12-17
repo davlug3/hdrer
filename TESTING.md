@@ -147,3 +147,7 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 ### Resource optimization
 
 [H] Display smoke tests for bounded proxy size, missing coverage, immutable input, aspect ratio, passthrough for small source, and strided central-overlap detection. Existing native image/geometry regression suites remain enabled; mobile CI checks the additional native proof symbol. [D] Compare full-resolution old/new panorama pixel values and masks on planar and rotational wrap scenes, measure elapsed/peak RSS/storage/CPU/thermal on actual Android/iOS, test sampled clipping/histogram versus full-detail, 1:1 zoom, and comparison. Sampled proof is explicitly approximate; no physical-device benchmark yet.
+
+### GPU live inspection
+
+[H] Signed log16 zero/sign/range/quantization smoke test, native HGP1 packet bounds/coverage/non-overwrite tests in photo_parity, Flutter parser and tone gating tests, mobile shader asset compilation and iOS symbol check through CI. [D] Confirm shader compiles and actually uses GPU on Android Vulkan/OpenGL and iOS Metal, compare +/- EV drafts to native sampled proof, verify LUT/local/overlay/full-resolution fallback, cancellation/navigation/thermal memory, and measure time and GPU/CPU utilization. Native merge/stitch unchanged. Device validation deferred.

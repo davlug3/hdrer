@@ -237,6 +237,7 @@ def project_test(lib):
                       ("histogram",C.c_uint64*256)]
         lib.hdrer_project_view_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_float,C.c_int,C.c_int,C.c_int,C.c_char_p,C.POINTER(ViewStats)]
         lib.hdrer_project_view_v3.argtypes=[C.c_char_p,C.c_char_p,C.c_float,C.c_int,C.c_int,C.c_int,C.c_char_p,C.c_uint32,C.POINTER(ViewStats)]
+        lib.hdrer_project_gpu_proof_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_uint32]
         lib.hdrer_project_export_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int,C.c_int,C.c_int,C.c_int,C.c_float,C.c_char_p,C.c_char_p]
         lib.hdrer_project_inspect_v1.argtypes=[C.c_char_p,C.c_uint32,C.c_uint32,F32,C.POINTER(C.c_uint8)]
         original=(root/"merge/hdr.f32").read_bytes()
@@ -261,6 +262,18 @@ def project_test(lib):
         assert lib.hdrer_project_view_v3(r,bytes(full),0,0,0,0,None,0,C.byref(stats))==0
         np.testing.assert_array_equal(cv.imread(str(full)),cv.imread(str(parent/"proof-0.png")))
         assert lib.hdrer_project_view_v3(r,bytes(parent/"bad-proof.png"),0,0,0,0,None,255,C.byref(stats))!=0
+        texture=parent/"shader.rgba"
+        assert lib.hdrer_project_gpu_proof_v1(r,bytes(texture),256)==0
+        packed=texture.read_bytes()
+        magic,pw,ph,hdr_flag=struct.unpack_from("<4sIII",packed)
+        assert magic==b"HGP1" and max(pw,ph)==256 and hdr_flag==1
+        assert len(packed)==16+pw*ph*8
+        rgba=np.frombuffer(packed[16:],np.uint8).reshape(ph,pw,2,4)
+        assert np.array_equal(rgba[:,:,0,3],rgba[:,:,1,3])
+        assert set(np.unique(rgba[:,:,0,3])).issubset({0,255})
+        assert lib.hdrer_project_gpu_proof_v1(r,bytes(texture),256)!=0
+        assert texture.read_bytes()==packed
+        assert lib.hdrer_project_gpu_proof_v1(r,bytes(parent/"oversized.rgba"),1025)!=0
         yy,xx=divmod(next(i for i,v in enumerate(coverage) if v),stats.width)
         pixel=np.empty(3,np.float32);valid=C.c_uint8()
         assert lib.hdrer_project_inspect_v1(r,xx,yy,ptr(pixel,F32),C.byref(valid))==0 and valid.value

@@ -3,6 +3,7 @@
 #include "../src/display_color.h"
 #include "../src/icc_matrix.h"
 #include "../src/proof_proxy.h"
+#include "../src/gpu_proof.h"
 #include "../src/tile_overlap.h"
 #include <memory>
 #include <cstring>
@@ -20,6 +21,13 @@ using namespace hdrer::display;
 bool near(double a,double b,double tol=1e-7){return std::abs(a-b)<tol;}
 int main(){
     try {
+        // Signed log texture retains HDR headroom and negative channels;
+        // quantization error is bounded to about 0.001 EV for inspection.
+        require(hdrer::proof_log16(0)==0&&hdrer::proof_log16_decode(0)==0);
+        for(double v:{-1e6,-2.,-.18,-1e-6,1e-6,.18,1.,4.,1e6}){
+            auto decoded=hdrer::proof_log16_decode(hdrer::proof_log16(v));
+            require((v<0)==(decoded<0)&&std::abs(std::log2(std::abs(decoded/v)))<.0011);
+        }
         // Proofs are bounded, preserve aspect and exclude invalid samples.
         const uint32_t pw=8,ph=4;
         std::vector<float> proof_input(pw*ph*3,4.f);

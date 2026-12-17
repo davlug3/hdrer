@@ -2167,6 +2167,29 @@ class NativeLibrary {
         )
       >();
 
+  int hdrer_project_gpu_proof_v1(
+    ffi.Pointer<ffi.Char> root,
+    ffi.Pointer<ffi.Char> path,
+    int max_edge,
+  ) {
+    return _hdrer_project_gpu_proof_v1(root, path, max_edge);
+  }
+
+  late final _hdrer_project_gpu_proof_v1Ptr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Uint32,
+          )
+        >
+      >('hdrer_project_gpu_proof_v1');
+  late final _hdrer_project_gpu_proof_v1 = _hdrer_project_gpu_proof_v1Ptr
+      .asFunction<
+        int Function(ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Char>, int)
+      >();
+
   int hdrer_project_export_v2(
     ffi.Pointer<ffi.Char> root,
     ffi.Pointer<ffi.Char> path,

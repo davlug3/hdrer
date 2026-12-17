@@ -2,6 +2,7 @@
 #include "hdrer/project.h"
 #include "photo_edits.h"
 #include "proof_proxy.h"
+#include "gpu_proof.h"
 #include "tile_overlap.h"
 #include "display_color.h"
 #include "icc_matrix.h"
@@ -1321,6 +1322,48 @@ extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,
 extern "C" hdrer_status hdrer_project_view_v3(const char* root,const char* path,float ev,
     int tone,int channel,int overlay,const char* lut,uint32_t max_edge,hdrer_view_stats* stats){
     return view_proof(root,path,ev,tone,channel,overlay,lut,max_edge,stats);
+}
+// Pack a bounded scene-linear texture once per interactive viewer. The
+// shader handles EV/tone changes without PNG encoding or an isolate call.
+extern "C" hdrer_status hdrer_project_gpu_proof_v1(const char* root,const char* path,uint32_t edge){
+    if(!root||!path||edge<256||edge>1024)return HDRER_INVALID_ARGUMENT;
+    bool created=false;
+    try{
+        fs::path r(root),dest(path);Lock lock(r);auto c=config(r);
+        require(completed(r)>=3);
+        auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
+        Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
+        const size_t area=size_t(s.w)*s.h;require(data.length==area*12&&mask.length==area);
+        auto proxy=hdrer::proof_proxy(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,edge);
+        const float* radiance=data.ptr<float>();const uint8_t* coverage=mask.ptr<uint8_t>();
+        if(proxy.width){s.w=proxy.width;s.h=proxy.height; radiance=proxy.pixels.data();coverage=proxy.coverage.data();}
+        const bool hdr=c.stack_mode<0&&!c.direct&&!c.composite;
+        const auto d=read_development(r,c.preview_ev);
+        float key=1;
+        if(hdr)check(hdrer_exposure_key(radiance,coverage,s.w,s.h,size_t(s.w)*3,s.w,&key));
+        const double scale=std::exp2(double(d.ev))*(hdr?(.18/.82)/key:1.);
+        require(std::isfinite(scale)&&scale>0);
+        int fd=open(dest.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        require(fd>=0);created=true;close(fd);
+        std::ofstream out(dest,std::ios::binary);require(bool(out));
+        Bytes header{'H','G','P','1'};le(header,s.w,4);le(header,s.h,4);le(header,hdr?1:0,4);emit(out,header);
+        Bytes row(size_t(s.w)*8);
+        for(uint32_t y=0;y<s.h;++y){
+            for(uint32_t x=0;x<s.w;++x){
+                const size_t i=size_t(y)*s.w+x,j=size_t(x)*8;
+                for(int k=0;k<3;++k){
+                    const double v=coverage[i]?double(radiance[i*3+2-k])*scale:0.;
+                    require(std::isfinite(v));
+                    const auto code=hdrer::proof_log16(v);
+                    row[j+k]=uint8_t(code>>8);row[j+4+k]=uint8_t(code);
+                }
+                row[j+3]=row[j+7]=coverage[i]?255:0;
+            }
+            emit(out,row);
+        }
+        out.close();require(bool(out));return HDRER_OK;
+    }catch(const std::bad_alloc&){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_OUT_OF_MEMORY;}
+    catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
 }
 extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* path,int format,int crop,
     int space,int transfer,int tone,float ev,const char* lut,const char* icc){

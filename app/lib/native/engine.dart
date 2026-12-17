@@ -119,6 +119,17 @@ class Engine {
     }),
   );
 
+  /// Read-only packed scene-linear texture for the live inspection shader.
+  static Future<void> gpuProof(String root, String dest, {int maxEdge = 1024}) =>
+      Isolate.run(() => using((arena) {
+        final result = _eng.api.hdrer_project_gpu_proof_v1(
+          root.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
+          dest.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
+          maxEdge,
+        );
+        if (result != 0) throw StateError('GPU proof input unavailable ($result).');
+      }));
+
   static Future<List<double>?> inspectPixel(String root, int x, int y) =>
       Isolate.run(
         () => using((arena) {
