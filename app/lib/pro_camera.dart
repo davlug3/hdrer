@@ -499,7 +499,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             : mode == 'single' && s.autoExposure
                 ? 'Automatic single exposure'
                 : List.generate(times.length, (idx) =>
-                    '${shutterLabel(times![idx])} · ISO ${isos![idx]}' + (focuses == null ? '' : ' · Focus ${(focuses![idx]*100).round()}%')).join('  |  '),
+                    '${shutterLabel(times![idx])} · ISO ${isos![idx]}' + (focuses == null ? '' : ' · Focus ${(focuses[idx]*100).round()}%')).join('  |  '),
       ),
       const SizedBox(height: 12),
       FilledButton.icon(icon: const Icon(Icons.camera_alt),
