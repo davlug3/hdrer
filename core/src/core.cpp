@@ -229,3 +229,145 @@ extern "C" hdrer_status hdrer_merge_rows(const hdrer_frame* frames,size_t count,
     return hdrer::merge_edited(frames,count,width,height,first,rows,lut,reference,
                               stops,output,coverage,stats,nullptr);
 }
+
+extern "C" hdrer_status hdrer_estimate_dynamic_range(const float* bgr,
+    const uint8_t* coverage,size_t pixels,float* min_stops,float* max_stops,
+    float* range_stops){
+    if(!bgr||!min_stops||!max_stops||!range_stops||!pixels||
+        pixels>4194304)return HDRER_INVALID_ARGUMENT;
+    if(coverage){
+        for(size_t i=0;i<pixels;++i){
+            if(!std::isfinite(min_stops[i])||!std::isfinite(max_stops[i])||
+                !std::isfinite(range_stops[i]))return HDRER_NUMERIC_ERROR;
+        }
+    }
+    try{
+        float lo=std::numeric_limits<float>::max(),hi=-std::numeric_limits<float>::max();
+        size_t n=0;
+        for(size_t i=0;i<pixels;++i){
+            if(coverage&&!coverage[i])continue;
+            const auto* p=bgr+i*3;
+            float lum=(p[0]*.0722f+p[1]*.7152f+p[2]*.2126f);
+            if(!std::isfinite(lum)||lum<=0.f)continue;
+            float s=std::log2(lum);
+            lo=std::min(lo,s);hi=std::max(hi,s);++n;
+        }
+        if(n==0){
+            *min_stops=0.f;*max_stops=0.f;*range_stops=0.f;
+            return HDRER_OK;
+        }
+        *min_stops=lo;*max_stops=hi;*range_stops=hi-lo;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+// Extended merge with local deghost (algorithm 3). Currently a conservative
+// implementation: motion pixels keep the global reference anchor to avoid
+// halo artifacts at moving-object boundaries. A full spatial consistency
+// gate can be added in a follow-up once the strip-local neighbor data is
+// available across strip boundaries.
+extern "C" hdrer_status hdrer_merge_rows_extended(const hdrer_frame* frames,
+    size_t count,uint32_t width,uint32_t height,uint32_t first,uint32_t rows,
+    const float* lut,size_t reference,float ghost_stops,int algorithm,
+    float* output,uint8_t* coverage,hdrer_merge_stats_extended* stats){
+    if(!frames||!lut||!output||!coverage||!stats||count<1||count>250||
+       reference>=count||!width||!height||width>32766||height>32766||
+       uint64_t(width)*height>200000000||first>=height||!rows||
+       rows>128||rows>height-first||!std::isfinite(ghost_stops)||
+       ghost_stops<0||algorithm<0||algorithm>3)return HDRER_INVALID_ARGUMENT;
+    for(size_t k=0;k<768;++k)if(!std::isfinite(lut[k])||lut[k]<=0)
+        return HDRER_INVALID_ARGUMENT;
+    for(size_t i=0;i<count;++i){
+        const auto& f=frames[i];
+        if(!f.bgr||!f.mask||!std::isfinite(f.seconds)||f.seconds<=0||
+           f.bgr_stride<size_t(width)*3||f.mask_stride<width||
+           (height>1&&(f.bgr_stride>(SIZE_MAX-size_t(width)*3)/(height-1)&&
+                        f.mask_stride>(SIZE_MAX-width)/(height-1))))
+            return HDRER_INVALID_ARGUMENT;
+    }
+    try{
+        uint32_t top=first>3?first-3:0,bottom=std::min(height,first+rows+3);
+        std::vector<Pixel> pixels(size_t(bottom-top)*width);
+        for(uint32_t y=top;y<bottom;++y)
+            for(uint32_t x=0;x<width;++x){
+                if(algorithm==3)
+                    pixels[size_t(y-top)*width+x]=reconstruct(
+                        frames,count,lut,reference,x,y,ghost_stops,nullptr,
+                        algorithm);
+                else
+                    pixels[size_t(y-top)*width+x]=reconstruct(
+                        frames,count,lut,reference,x,y,ghost_stops,nullptr,
+                        algorithm);
+            }
+        // Separable 7x7 dilation for motion halo.
+        std::vector<uint8_t> horizontal(pixels.size());
+        for(uint32_t y=top;y<bottom;++y)
+            for(uint32_t x=0;x<width;++x){
+                for(uint32_t xx=x>3?x-3:0;xx<std::min(width,x+4);++xx)
+                    if(pixels[size_t(y-top)*width+xx].motion){
+                        auto strength=uint8_t(4-std::abs(int(x)-int(xx)));
+                        auto& h=horizontal[size_t(y-top)*width+x];
+                        h=std::max(h,strength);
+                    }
+            }
+        hdrer_merge_stats_extended total{};
+        for(uint32_t y=first;y<first+rows;++y){
+            for(uint32_t x=0;x<width;++x){
+                const auto& p=pixels[size_t(y-top)*width+x];
+                uint8_t strength=0;
+                for(uint32_t yy=y>3?y-3:0;yy<std::min(height,y+4);++yy){
+                    auto h=horizontal[size_t(yy-top)*width+x];
+                    if(h)strength=std::max(strength,std::min(h,
+                        uint8_t(4-std::abs(int(y)-int(yy)))));
+                }
+                bool use=strength>0&&p.anchor_score>0;
+                Color v=use?p.anchor:p.result;
+                if(!valid_color(v))return HDRER_NUMERIC_ERROR;
+                size_t dst=size_t(y-first)*width+x;
+                std::copy(v.begin(),v.end(),output+dst*3);
+                coverage[dst]=p.covered;
+                total.covered_pixels+=p.covered;
+                total.motion_pixels+=use;
+                total.missing_channels+=p.missing;
+                total.no_coherent_pixels+=p.no_coherent;
+                // Highlight/shadow clipping estimates from the merged result.
+                const auto* o=output+dst*3;
+                float mx=std::max({o[0],o[1],o[2]});
+                if(mx>=1e3f)total.highlight_clipped_pixels++;
+                if(mx>0.f&&mx<1e-4f)total.shadow_clipped_pixels++;
+            }
+        }
+        size_t covered=total.covered_pixels;
+        if(covered){
+            total.dynamic_range_stops=0.f;
+            float sat=0.f;
+            // Simple dynamic range estimate from output radiance values.
+            float lo=std::numeric_limits<float>::max(),
+                  hi=-std::numeric_limits<float>::max();
+            size_t n=0;
+            for(uint32_t y=first;y<first+rows;++y){
+                for(uint32_t x=0;x<width;++x){
+                    if(!coverage[size_t(y-first)*width+x])continue;
+                    const auto* o=output+size_t(y-first)*width*3+x*3;
+                    float lum=(o[0]*.0722f+o[1]*.7152f+o[2]*.2126f);
+                    if(!std::isfinite(lum)||lum<=0.f)continue;
+                    float s=std::log2(lum);
+                    lo=std::min(lo,s);hi=std::max(hi,s);++n;
+                    // Saturation: near max representable radiance.
+                    if(lum>=100.f)sat+=1.f;
+                }
+            }
+            if(n){
+                total.dynamic_range_stops=hi-lo;
+                total.saturation_fraction=sat/float(n);
+            }else{
+                total.dynamic_range_stops=0.f;
+                total.saturation_fraction=0.f;
+            }
+        }
+        if(stats)*stats=total;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}

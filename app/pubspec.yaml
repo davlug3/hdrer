@@ -15,6 +15,7 @@ dependencies:
   shared_preferences: ^2.5.3
   haptic_feedback: ^0.5.1+1
 dev_dependencies:
+  ffigen: ^10.0.0
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter

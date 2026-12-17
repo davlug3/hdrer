@@ -1,7 +1,9 @@
 #include "hdrer/stack.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t count,
     uint32_t width, uint32_t height, uint32_t first_row, uint32_t rows,
@@ -82,6 +84,80 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
                 weight+=w;
             }
             for(int c=0;c<3;++c)out[c]=float(sum[c]/weight);
+            continue;
+        }
+        if(mode==HDRER_STACK_MERTENS){
+            // Mertens exposure fusion: per-pixel weights from contrast,
+            // saturation and exposure. Display-referred; no radiance recovery.
+            for(int c=0;c<3;++c){
+                double wsum=0,vsum=0;
+                for(size_t i=0;i<count;++i)if(samples[i]){
+                    const auto* p=samples[i];
+                    double l=std::sqrt(std::min(1.,.0722*p[0]+.7152*p[1]+.2126*p[2]));
+                    double wc=1.-std::exp(-4.*std::abs(double(p[c])-l));
+                    double ws=1.-std::exp(-4.*std::abs(double(p[c])-double(p[(c+1)%3])));
+                    double we=std::exp(-4.*(l-.5)*(l-.5));
+                    double w=wc*ws*we;
+                    wsum+=w;vsum+=p[c]*w;
+                }
+                out[c]=wsum>0?float(vsum/wsum):float(samples[anchor][c]);
+            }
+            continue;
+        }
+        if(mode==HDRER_STACK_SIGMA_CLIP){
+            // Iterative sigma clipping: reject samples beyond k*sigma from mean.
+            float values[64][3];size_t n=0;bool used[64]={};
+            for(size_t i=0;i<count;++i)if(samples[i]){
+                for(int c=0;c<3;++c)values[n][c]=samples[i][c];
+                used[n]=true;++n;
+            }
+            for(int iter=0;iter<5&&n>1;++iter){
+                double mean[3]={},var[3]={};
+                size_t m=0;
+                for(size_t i=0;i<n;++i)if(used[i]){
+                    for(int c=0;c<3;++c)mean[c]+=values[i][c];
+                    ++m;
+                }
+                if(m==0)break;
+                for(int c=0;c<3;++c)mean[c]/=m;
+                for(size_t i=0;i<n;++i)if(used[i]){
+                    for(int c=0;c<3;++c)var[c]+=std::pow(values[i][c]-mean[c],2);
+                }
+                for(int c=0;c<3;++c)var[c]/=m;
+                double k=1.5;bool changed=false;
+                for(size_t i=0;i<n;++i)if(used[i]){
+                    for(int c=0;c<3;++c)
+                        if(std::abs(values[i][c]-mean[c])>k*std::sqrt(std::max(var[c],1e-12))){
+                            used[i]=false;changed=true;break;
+                        }
+                }
+                if(!changed)break;
+            }
+            double sum[3]={};size_t m=0;
+            for(size_t i=0;i<n;++i)if(used[i]){
+                for(int c=0;c<3;++c)sum[c]+=values[i][c];
+                ++m;
+            }
+            if(m==0){std::copy_n(samples[anchor],3,out);continue;}
+            for(int c=0;c<3;++c)out[c]=float(sum[c]/m);
+            continue;
+        }
+        if(mode==HDRER_STACK_ROBUST){
+            // Trimmed mean: drop top/bottom fraction per channel.
+            std::vector<std::array<float,3>> values;
+            values.reserve(count);
+            for(size_t i=0;i<count;++i)if(samples[i]){
+                values.push_back({{samples[i][0],samples[i][1],samples[i][2]}});
+            }
+            size_t n=values.size();
+            double trim=0.2;size_t drop=size_t(std::ceil(double(n)*trim));
+            for(int c=0;c<3;++c){
+                std::sort(values.begin(),values.end(),
+                    [c](const std::array<float,3>&a,const std::array<float,3>&b){return a[c]<b[c];});
+                double sum=0;size_t m=0;
+                for(size_t i=drop;i<n-drop;++i){sum+=values[i][c];++m;}
+                out[c]=m?float(sum/m):float(samples[anchor][c]);
+            }
             continue;
         }
         for(size_t i=0;i<count;++i) if(samples[i])

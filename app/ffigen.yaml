@@ -1,0 +1,23 @@
+# ffigen configuration for HDRer C ABI bindings.
+# Reads C headers in core/include/hdrer/ and generates Dart FFI bindings.
+# Run: dart run ffigen --config ffigen.yaml
+
+llvm-path:
+  - /usr/lib/llvm-21/lib/libclang.so
+
+compiler-opts:
+  - -I../core/include
+
+output: lib/native/engine_bindings.dart
+
+headers:
+  entry-points:
+    - ../core/include/hdrer/core.h
+    - ../core/include/hdrer/codec.h
+    - ../core/include/hdrer/photo.h
+    - ../core/include/hdrer/project.h
+    - ../core/include/hdrer/stack.h
+    - ../core/include/hdrer/rotation.h
+    - ../core/include/hdrer/rotation_solve.h
+    - ../core/include/hdrer/analyze.h
+    - ../core/include/hdrer/panorama.h

@@ -5,6 +5,19 @@ class PhotoAdjustments {
   double contrast;
   double highlights;
   double shadows;
+  double whites;
+  double blacks;
+  double temperature;
+  double tint;
+  double vibrance;
+  double clarity;
+  double dehaze;
+  double sharpness;
+  double texture;
+  double luminanceNr;
+  double chrominanceNr;
+  double lensDistortion;
+  double lensVignette;
   double warmth;
   double saturation;
 
@@ -13,8 +26,21 @@ class PhotoAdjustments {
     this.contrast = 0.0,
     this.highlights = 0.0,
     this.shadows = 0.0,
-    this.warmth = 0.0,
+    this.whites = 0.0,
+    this.blacks = 0.0,
+    this.temperature = 0.0,
+    this.tint = 0.0,
+    this.vibrance = 0.0,
     this.saturation = 0.0,
+    this.clarity = 0.0,
+    this.dehaze = 0.0,
+    this.sharpness = 0.0,
+    this.texture = 0.0,
+    this.luminanceNr = 0.0,
+    this.chrominanceNr = 0.0,
+    this.lensDistortion = 0.0,
+    this.lensVignette = 0.0,
+    this.warmth = 0.0,
   });
 
   PhotoAdjustments copy() => PhotoAdjustments(
@@ -22,8 +48,21 @@ class PhotoAdjustments {
     contrast: contrast,
     highlights: highlights,
     shadows: shadows,
-    warmth: warmth,
+    whites: whites,
+    blacks: blacks,
+    temperature: temperature,
+    tint: tint,
+    vibrance: vibrance,
     saturation: saturation,
+    clarity: clarity,
+    dehaze: dehaze,
+    sharpness: sharpness,
+    texture: texture,
+    luminanceNr: luminanceNr,
+    chrominanceNr: chrominanceNr,
+    lensDistortion: lensDistortion,
+    lensVignette: lensVignette,
+    warmth: warmth,
   );
 
   bool get isModified =>
@@ -31,16 +70,42 @@ class PhotoAdjustments {
       contrast.abs() > 0.001 ||
       highlights.abs() > 0.001 ||
       shadows.abs() > 0.001 ||
-      warmth.abs() > 0.001 ||
-      saturation.abs() > 0.001;
+      whites.abs() > 0.001 ||
+      blacks.abs() > 0.001 ||
+      temperature.abs() > 0.001 ||
+      tint.abs() > 0.001 ||
+      vibrance.abs() > 0.001 ||
+      saturation.abs() > 0.001 ||
+      clarity.abs() > 0.001 ||
+      dehaze.abs() > 0.001 ||
+      sharpness.abs() > 0.001 ||
+      texture.abs() > 0.001 ||
+      luminanceNr.abs() > 0.001 ||
+      chrominanceNr.abs() > 0.001 ||
+      lensDistortion.abs() > 0.001 ||
+      lensVignette.abs() > 0.001 ||
+      warmth.abs() > 0.001;
 
   void reset() {
     exposureEv = 0.0;
     contrast = 0.0;
     highlights = 0.0;
     shadows = 0.0;
-    warmth = 0.0;
+    whites = 0.0;
+    blacks = 0.0;
+    temperature = 0.0;
+    tint = 0.0;
+    vibrance = 0.0;
     saturation = 0.0;
+    clarity = 0.0;
+    dehaze = 0.0;
+    sharpness = 0.0;
+    texture = 0.0;
+    luminanceNr = 0.0;
+    chrominanceNr = 0.0;
+    lensDistortion = 0.0;
+    lensVignette = 0.0;
+    warmth = 0.0;
   }
 }
 
@@ -208,8 +273,21 @@ String? encodeEdits(List<List<String>> groups, List<ImportedPhotoItem> photos) {
       a.contrast,
       a.highlights,
       a.shadows,
-      a.warmth,
+      a.whites,
+      a.blacks,
+      a.temperature,
+      a.tint,
+      a.vibrance,
       a.saturation,
+      a.clarity,
+      a.dehaze,
+      a.sharpness,
+      a.texture,
+      a.luminanceNr,
+      a.chrominanceNr,
+      a.lensDistortion,
+      a.lensVignette,
+      a.warmth,
     ].join(' '),
   );
   return '${ordered.length}\n${rows.join('\n')}\n';

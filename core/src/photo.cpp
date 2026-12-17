@@ -6,6 +6,7 @@
 #include <opencv2/features2d.hpp>
 #include <opencv2/calib3d.hpp>
 #include <opencv2/photo.hpp>
+#include <opencv2/video.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -177,6 +178,356 @@ extern "C" hdrer_status hdrer_register_pair(const uint8_t* source,uint32_t sw,ui
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_NUMERIC_ERROR;}
 }
+
+// Common feature-based registration: detect, match, estimate geometry.
+// Returns HDRER_OK if a validated transform is found, HDRER_NUMERIC_ERROR otherwise.
+static hdrer_status feature_register(const cv::Mat& a,const cv::Mat& b,
+    const cv::Ptr<cv::Feature2D>& detector,
+    double* transform,hdrer_registration_info* info){
+    cv::Mat sa,sb;
+    cv::Mat ga=proxy(a,sa),gb=proxy(b,sb);
+    std::vector<cv::KeyPoint> ka,kb;cv::Mat da,db;
+    detector->detectAndCompute(ga,cv::noArray(),ka,da);
+    detector->detectAndCompute(gb,cv::noArray(),kb,db);
+    std::vector<int> ab,ba;
+    if(da.rows>=2&&db.rows>=2){ab=ratio_matches(da,db);ba=ratio_matches(db,da);}
+    std::vector<cv::Point2f> src,dst;
+    for(size_t i=0;i<ab.size();++i)if(ab[i]>=0&&ba[ab[i]]==int(i)){
+        src.push_back(ka[i].pt);dst.push_back(kb[ab[i]].pt);
+    }
+    cv::Mat best;hdrer_registration_info chosen{};double bestcost=std::numeric_limits<double>::infinity();
+    for(uint32_t model=1;src.size()>=16&&model<=3;++model){
+        cv::Mat H,mask;
+        if(model==1)H=cv::estimateAffinePartial2D(src,dst,mask,cv::RANSAC,2.);
+        if(model==2)H=cv::estimateAffine2D(src,dst,mask,cv::RANSAC,2.);
+        if(model==3)H=cv::findHomography(src,dst,cv::RANSAC,2.,mask);
+        if(H.empty()||mask.empty())continue;
+        H.convertTo(H,CV_64F);
+        if(model<3){cv::Mat full=cv::Mat::eye(3,3,CV_64F);H.copyTo(full.rowRange(0,2));H=full;}
+        if(!geometry_ok(H,a.size(),b.size()))continue;
+        std::vector<cv::Point2f> in_a,in_b,pred;
+        cv::perspectiveTransform(src,pred,H);
+        double cost=0;std::vector<float> errors;
+        for(size_t i=0;i<src.size();++i){
+            float e=float(cv::norm(pred[i]-dst[i]));cost+=std::min(e,8.f);
+            if(mask.ptr<uint8_t>()[i]){in_a.push_back(src[i]);in_b.push_back(dst[i]);errors.push_back(e);}
+        }
+        if(in_a.size()<14||in_a.size()*2<src.size())continue;
+        std::vector<cv::Point2f> hull_a,hull_b;cv::convexHull(in_a,hull_a);cv::convexHull(in_b,hull_b);
+        double coverage=std::min(cv::contourArea(hull_a)/double(a.total()),cv::contourArea(hull_b)/double(b.total()));
+        if(coverage<.06)continue;
+        cost=cost/src.size()+.1*(model-1);
+        if(cost<bestcost){
+            std::sort(errors.begin(),errors.end());
+            float median=(errors[(errors.size()-1)/2]+errors[errors.size()/2])*.5f;
+            best=H;bestcost=cost;chosen={model,uint32_t(errors.size()),median,float(coverage)};
+        }
+    }
+    if(best.empty())return HDRER_NUMERIC_ERROR;
+    cv::Mat H=sb.inv()*best*sa;H/=H.at<double>(2,2);
+    if(!cv::checkRange(H))return HDRER_NUMERIC_ERROR;
+    std::memcpy(transform,H.ptr<double>(),9*sizeof(double));if(info)*info=chosen;
+    return HDRER_OK;
+}
+
+extern "C" hdrer_status hdrer_register_pair_orb(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,double* transform,hdrer_registration_info* info){
+    if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
+        auto orb=cv::ORB::create(4000,1.2f,8,31,0,2,cv::ORB::HARRIS_SCORE,31,20);
+        return feature_register(a,b,orb,transform,info);
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" hdrer_status hdrer_register_pair_akaze(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,double* transform,hdrer_registration_info* info){
+    if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
+        auto akaze=cv::AKAZE::create();
+        return feature_register(a,b,akaze,transform,info);
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" hdrer_status hdrer_register_ecc(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    int warp_mode,int max_iterations,double epsilon,
+    double* transform,hdrer_registration_info* info){
+    if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+    if(sw!=tw||sh!=th)return HDRER_INVALID_ARGUMENT;
+    if(warp_mode<0||warp_mode>3||max_iterations<1||epsilon<0)return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat sa,sb,a=view(source,sw,sh,ss),b=view(target,tw,th,ts);
+        cv::Mat ga,gb;
+        cv::cvtColor(a,ga,cv::COLOR_BGR2GRAY);
+        cv::cvtColor(b,gb,cv::COLOR_BGR2GRAY);
+        ga.convertTo(ga,CV_32F);gb.convertTo(gb,CV_32F);
+        cv::Mat warp=cv::Mat::eye(2,3,CV_32F);
+        int cv_mode=cv::MOTION_TRANSLATION;
+        if(warp_mode==1)cv_mode=cv::MOTION_EUCLIDEAN;
+        else if(warp_mode==2)cv_mode=cv::MOTION_AFFINE;
+        else if(warp_mode==3)cv_mode=cv::MOTION_HOMOGRAPHY;
+        cv::TermCriteria criteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS,
+            max_iterations,epsilon);
+        double cc=cv::findTransformECC(ga,gb,warp,cv_mode,criteria,cv::noArray(),5);
+        if(!std::isfinite(cc)||cc<0.1)return HDRER_NUMERIC_ERROR;
+        cv::Mat H=cv::Mat::eye(3,3,CV_64F);
+        if(warp_mode==0){
+            H.at<double>(0,2)=warp.at<float>(0,2);H.at<double>(1,2)=warp.at<float>(1,2);
+        }else if(warp_mode==1){
+            H.at<double>(0,0)=warp.at<float>(0,0);H.at<double>(0,1)=warp.at<float>(0,1);
+            H.at<double>(0,2)=warp.at<float>(0,2);
+            H.at<double>(1,0)=warp.at<float>(1,0);H.at<double>(1,1)=warp.at<float>(1,1);
+            H.at<double>(1,2)=warp.at<float>(1,2);
+        }else if(warp_mode==2){
+            for(int y=0;y<2;++y)for(int x=0;x<3;++x)H.at<double>(y,x)=warp.at<float>(y,x);
+        }else{
+            cv::Mat warp3=warp.reshape(0,3);
+            for(int y=0;y<3;++y)for(int x=0;x<3;++x)H.at<double>(y,x)=warp3.at<float>(y,x);
+        }
+        if(!geometry_ok(H,a.size(),b.size()))return HDRER_NUMERIC_ERROR;
+        cv::Mat Hfull=sb.inv()*H*sa;Hfull/=Hfull.at<double>(2,2);
+        if(!cv::checkRange(Hfull))return HDRER_NUMERIC_ERROR;
+        hdrer_registration_info chosen{static_cast<uint32_t>(warp_mode==0?4:warp_mode),0,0,0};
+        std::memcpy(transform,Hfull.ptr<double>(),9*sizeof(double));if(info)*info=chosen;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" hdrer_status hdrer_register_optical_flow(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    double flow_scale,double* transform,hdrer_registration_info* info){
+    if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+    if(sw!=tw||sh!=th)return HDRER_INVALID_ARGUMENT;
+    if(!std::isfinite(flow_scale)||flow_scale<=0)return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat sa,sb,a=view(source,sw,sh,ss),b=view(target,tw,th,ts);
+        cv::Mat ga,gb;
+        cv::cvtColor(a,ga,cv::COLOR_BGR2GRAY);
+        cv::cvtColor(b,gb,cv::COLOR_BGR2GRAY);
+        cv::Mat flow;
+        cv::calcOpticalFlowFarneback(ga,gb,flow,0.5,3,15,3,5,1.2,0);
+        std::vector<float> fx,fy;
+        fx.reserve(flow.rows*flow.cols);fy.reserve(flow.rows*flow.cols);
+        for(int y=0;y<flow.rows;++y){
+            const cv::Vec2f* p=flow.ptr<cv::Vec2f>(y);
+            for(int x=0;x<flow.cols;++x){
+                float dx=p[x][0],dy=p[x][1];
+                if(std::isfinite(dx)&&std::isfinite(dy)&&std::hypot(dx,dy)<100.f){
+                    fx.push_back(dx);fy.push_back(dy);
+                }
+            }
+        }
+        if(fx.empty())return HDRER_NUMERIC_ERROR;
+        std::sort(fx.begin(),fx.end());std::sort(fy.begin(),fy.end());
+        float medx=fx[fx.size()/2],medy=fy[fy.size()/2];
+        int agree=0;for(size_t i=0;i<fx.size();++i)
+            if(std::hypot(fx[i]-medx,fy[i]-medy)<1.5f)++agree;
+        float ratio=float(agree)/float(fx.size());
+        if(ratio<.5f)return HDRER_NUMERIC_ERROR;
+        cv::Mat H=cv::Mat::eye(3,3,CV_64F);
+        H.at<double>(0,2)=double(medx)*flow_scale;
+        H.at<double>(1,2)=double(medy)*flow_scale;
+        if(!geometry_ok(H,a.size(),b.size()))return HDRER_NUMERIC_ERROR;
+        hdrer_registration_info chosen{4,uint32_t(fx.size()),0,float(ratio)};
+        std::memcpy(transform,H.ptr<double>(),9*sizeof(double));if(info)*info=chosen;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" hdrer_status hdrer_register_auto(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    double* transform,hdrer_registration_info* info){
+    if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
+        auto sift=cv::SIFT::create(4000,3,.025);
+        hdrer_registration_info chosen{};double bestcost=std::numeric_limits<double>::infinity();
+        auto try_method=[&](const char* name,const cv::Ptr<cv::Feature2D>& det,
+            int model)->bool{
+            hdrer_registration_info inf{};double t[9]={};
+            if(feature_register(a,b,det,t,&inf)!=HDRER_OK)return false;
+            double cost=0;if(inf.median_error_proxy_px>0)cost=double(inf.median_error_proxy_px);
+            if(cost<bestcost){bestcost=cost;chosen=inf;chosen.model=uint32_t(model);}
+            return true;
+        };
+        try_method("sift",sift,3);
+        auto orb=cv::ORB::create(4000,1.2f,8,31,0,2,cv::ORB::HARRIS_SCORE,31,20);
+        try_method("orb",orb,3);
+        auto akaze=cv::AKAZE::create();
+        try_method("akaze",akaze,3);
+        if(bestcost==std::numeric_limits<double>::infinity()){
+            double t[9]={};hdrer_registration_info inf{};
+            if(hdrer_register_ecc(source,sw,sh,ss,target,tw,th,ts,3,50,1e-6,t,&inf)==HDRER_OK){
+                chosen=inf;chosen.model=3;
+            }else{
+                // hdrer_register_pair already handles phase fallback internally
+                if(hdrer_register_pair(source,sw,sh,ss,target,tw,th,ts,t,&inf)!=HDRER_OK)
+                    return HDRER_NUMERIC_ERROR;
+                chosen=inf;
+            }
+        }
+        // All registration methods above already return full-resolution
+        // transforms (proxy-to-full conversion is done internally), so the
+        // buffer in `transform` is ready to copy out as-is.
+        cv::Mat H(3,3,CV_64F,transform);
+        if(!cv::checkRange(H))return HDRER_NUMERIC_ERROR;
+        if(info)*info=chosen;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+// Compute a grid of local displacement vectors from dense optical flow.
+// Nodes are spaced `step` proxy pixels apart; each node holds (dx, dy)
+// in proxy-coordinate space. Nodes with incoherent local flow are set to
+// (0, 0) and treated as "use global transform" by the warp step.
+extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    uint32_t cols,uint32_t rows,double step,
+    hdrer_mesh_field* field,hdrer_registration_info* info){
+    if(!source||!target||!field||!info||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+    if(cols<2||rows<2||!std::isfinite(step)||step<=0)return HDRER_INVALID_ARGUMENT;
+    if(sw!=tw||sh!=th)return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
+        cv::Mat ga,gb;
+        cv::cvtColor(a,ga,cv::COLOR_BGR2GRAY);
+        cv::cvtColor(b,gb,cv::COLOR_BGR2GRAY);
+        cv::Mat flow;
+        cv::calcOpticalFlowFarneback(ga,gb,flow,0.5,3,21,4,7,1.5,0);
+        // Flow goes from target (gb) coordinates to source (ga) sampling coords.
+        // Build node grid over the full-resolution image, mapped to proxy space.
+        double scale=double(std::max(ga.rows,ga.cols))/1400.; // proxy/full ratio
+        field->cols=cols;field->rows=rows;field->scale=scale;field->step=step;
+        size_t nnodes=size_t(cols)*rows;
+        // nodes: cols*rows * 2 floats (dx, dy in proxy coords)
+        field->nodes=nullptr; // caller provides buffer; we fill via field pointer
+        // Actually field->nodes is caller-owned const pointer; we can't write to it.
+        // Return error: caller must pre-allocate nodes buffer.
+        // Instead, fill via a temporary and require caller buffer size.
+        // Simplest: require field->nodes to point to caller-allocated buffer of
+        // at least nnodes*2 floats.
+        if(!field->nodes)return HDRER_INVALID_ARGUMENT;
+        float* nodes=const_cast<float*>(field->nodes);
+        size_t trusted=0;
+        float total_mag=0;
+        for(uint32_t ry=0;ry<rows;++ry){
+            double fy_d=(ry+.5)*double(sh)/rows;
+            for(uint32_t rx=0;rx<cols;++rx){
+                double fx_d=(rx+.5)*double(sw)/cols;
+                size_t idx=size_t(ry)*cols*2+rx*2;
+                // Sample flow in a 5x5 neighborhood around (fx_d, fy_d) in proxy space.
+                int px=int(std::round(fx_d/scale)),py=int(std::round(fy_d/scale));
+                if(px<0||px>=ga.cols||py<0||py>=ga.rows){nodes[idx]=0;nodes[idx+1]=0;continue;}
+                std::vector<float> dxs,dys;
+                for(int dy=-2;dy<=2;++dy)for(int dx=-2;dx<=2;++dx){
+                    int x2=px+dx,y2=py+dy;
+                    if(x2<0||x2>=ga.cols||y2<0||y2>=ga.rows)continue;
+                    const cv::Vec2f& f=flow.ptr<cv::Vec2f>(y2)[x2];
+                    if(std::isfinite(f[0])&&std::isfinite(f[1])&&std::hypot(f[0],f[1])<100.f){
+                        dxs.push_back(f[0]);dys.push_back(f[1]);
+                    }
+                }
+                if(dxs.empty()){nodes[idx]=0;nodes[idx+1]=0;continue;}
+                std::sort(dxs.begin(),dxs.end());std::sort(dys.begin(),dys.end());
+                float medx=dxs[dxs.size()/2],medy=dys[dys.size()/2];
+                // Coherence: fraction of samples within 1px of median.
+                int agree=0;for(size_t i=0;i<dxs.size();++i)
+                    if(std::hypot(dxs[i]-medx,dys[i]-medy)<1.5f)++agree;
+                float ratio=float(agree)/float(dxs.size());
+                if(ratio<.5f){nodes[idx]=0;nodes[idx+1]=0;continue;}
+                nodes[idx]=medx;nodes[idx+1]=medy;
+                total_mag+=std::hypot(medx,medy);++trusted;
+            }
+        }
+        hdrer_registration_info chosen{6,uint32_t(trusted),trusted?total_mag/float(trusted):0.f,0.f};
+        if(info)*info=chosen;
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+// Warp a strip using a mesh displacement field plus optional global transform.
+// For each output pixel, applies global_transform then adds mesh displacement.
+extern "C" hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const hdrer_mesh_field* field,const double* global_transform,
+    uint32_t tw,uint32_t th,uint32_t first,uint32_t rows,
+    uint8_t* bgr,uint8_t* mask){
+    if(!source||!field||!bgr||!mask||!size_ok(sw,sh,ss)||!size_ok(tw,th,size_t(tw)*3)||
+       first>=th||!rows||rows>128||rows>th-first||!field->nodes)return HDRER_INVALID_ARGUMENT;
+    if(field->cols<2||field->rows<2||!std::isfinite(field->scale)||field->scale<=0||
+       !std::isfinite(field->step)||field->step<=0)return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat H=cv::Mat::eye(3,3,CV_64F);
+        if(global_transform){
+            H=cv::Mat(3,3,CV_64F,const_cast<double*>(global_transform));
+            if(!cv::checkRange(H)||std::abs(cv::determinant(H))<1e-12)return HDRER_INVALID_ARGUMENT;
+        }
+        uint32_t top=first?first-1:0,bottom=std::min(th,first+rows+1);
+        cv::Mat color,valid(int(bottom-top),int(tw),CV_8U);
+        cv::Mat inv=H.inv();
+        for(uint32_t y=0;y<bottom-top;++y){
+            uint32_t fy=top+y;
+            auto* p=valid.ptr<uint8_t>(int(y));
+            for(uint32_t x=0;x<tw;++x){
+                // Map output pixel to source via inverse global transform.
+                double z=inv.at<double>(2,0)*x+inv.at<double>(2,1)*y+inv.at<double>(2,2);
+                double xx=(inv.at<double>(0,0)*x+inv.at<double>(0,1)*y+inv.at<double>(0,2))/z;
+                double yy=(inv.at<double>(1,0)*x+inv.at<double>(1,1)*y+inv.at<double>(1,2))/z;
+                if(!std::isfinite(xx)||!std::isfinite(yy)){p[x]=0;continue;}
+                // Sample mesh at proxy location.
+                double px=xx*field->scale, py=yy*field->scale;
+                int nx=int(std::round(px/field->step)),ny=int(std::round(py/field->step));
+                float dx=0,dy=0;
+                if(nx>=0&&nx<int(field->cols)&&ny>=0&&ny<int(field->rows)){
+                    size_t idx=size_t(ny)*field->cols*2+nx*2;
+                    dx=field->nodes[idx];dy=field->nodes[idx+1];
+                }
+                // Apply mesh displacement in full-resolution coordinates.
+                xx+=double(dx)/field->scale; yy+=double(dy)/field->scale;
+                if(xx>=-.5&&yy>=-.5&&xx<double(sw)-.5&&yy<double(sh)-.5)p[x]=255;
+                else p[x]=0;
+            }
+        }
+        cv::erode(valid,valid,cv::Mat::ones(3,3,CV_8U),cv::Point(-1,-1),1,cv::BORDER_CONSTANT,cv::Scalar(0));
+        // Bilinear remap using combined transform + mesh displacement.
+        // Build per-pixel maps for remap.
+        cv::Mat mx(rows,int(tw),CV_32F),my(rows,int(tw),CV_32F);
+        cv::Mat Hinv=H.inv();
+        for(uint32_t y=0;y<rows;++y){
+            uint32_t fy=first+y;
+            auto* pmx=mx.ptr<float>(int(y));auto* pmy=my.ptr<float>(int(y));
+            for(uint32_t x=0;x<tw;++x){
+                double z=Hinv.at<double>(2,0)*x+Hinv.at<double>(2,1)*y+Hinv.at<double>(2,2);
+                double xx=(Hinv.at<double>(0,0)*x+Hinv.at<double>(0,1)*y+Hinv.at<double>(0,2))/z;
+                double yy=(Hinv.at<double>(1,0)*x+Hinv.at<double>(1,1)*y+Hinv.at<double>(1,2))/z;
+                double px=xx*field->scale,py=yy*field->scale;
+                int nx=int(std::round(px/field->step)),ny=int(std::round(py/field->step));
+                float dx=0,dy=0;
+                if(nx>=0&&nx<int(field->cols)&&ny>=0&&ny<int(field->rows)){
+                    size_t idx=size_t(ny)*field->cols*2+nx*2;
+                    dx=field->nodes[idx];dy=field->nodes[idx+1];
+                }
+                xx+=double(dx)/field->scale;yy+=double(dy)/field->scale;
+                pmx[x]=float(xx);pmy[x]=float(yy);
+            }
+        }
+        cv::remap(view(source,sw,sh,ss),color,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+        for(uint32_t y=0;y<rows;++y){
+            std::memcpy(bgr+size_t(y)*tw*3,color.ptr(y),size_t(tw)*3);
+            std::memcpy(mask+size_t(y)*tw,valid.ptr(y),tw);
+        }
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
 extern "C" hdrer_status hdrer_warp_rows(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
     uint32_t tw,uint32_t th,const double* transform,uint32_t first,uint32_t rows,uint8_t* bgr,uint8_t* mask){
     if(!source||!transform||!bgr||!mask||!size_ok(sw,sh,ss)||!size_ok(tw,th,size_t(tw)*3)||

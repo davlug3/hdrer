@@ -3,6 +3,7 @@ import 'dart:io';
 import 'diagnostic_log.dart';
 import 'merge_settings.dart';
 import 'native/engine.dart';
+import 'stage_manager.dart';
 import 'studio_validation.dart';
 import 'studio_workflow_models.dart';
 
@@ -222,34 +223,41 @@ Future<String> finishRender(
   void Function(double) progress, {
   Future<int> Function(String) completed = Engine.completed,
   Future<void> Function(String, int, void Function(double)) run = Engine.run,
+  StagePipeline? pipeline,
   required bool hdr,
   bool direct = false,
 }) async {
-  var done = await completed(path);
-  if (done < 0 || done > 5) throw StateError('Invalid project stage.');
-  while (done < 5) {
-    if (await File('$path/.flutter-cancel').exists()) {
-      throw StateError('Cancelled.');
-    }
-    final stage = done;
-    final clock = Stopwatch()..start();
-    DiagnosticLog.event('render', 'Stage ${stage + 1}/5 started (hdr=$hdr direct=$direct)');
-    try {
-      await run(
-        path,
-        stage,
-        (value) => progress((stage + value.clamp(0, 1)) / 5),
-      );
-      done = await completed(path);
-      if (done != stage + 1) {
-        throw StateError('Stage ${stage + 1} did not complete.');
+  // If a StagePipeline is provided, use the 13-stage model with dependency tracking.
+  if (pipeline != null) {
+    await pipeline.runAll(progress, completed: completed, run: run);
+  } else {
+    // Legacy 5-stage native engine path.
+    var done = await completed(path);
+    if (done < 0 || done > 5) throw StateError('Invalid project stage.');
+    while (done < 5) {
+      if (await File('$path/.flutter-cancel').exists()) {
+        throw StateError('Cancelled.');
       }
-      DiagnosticLog.event('render', 'Stage ${stage + 1}/5 completed in ${clock.elapsedMilliseconds} ms');
-    } catch (error) {
-      DiagnosticLog.event('render', 'Stage ${stage + 1}/5 failed after ${clock.elapsedMilliseconds} ms: $error');
-      rethrow;
-    } finally {
-      DiagnosticLog.resources();
+      final stage = done;
+      final clock = Stopwatch()..start();
+      DiagnosticLog.event('render', 'Stage ${stage + 1}/5 started (hdr=$hdr direct=$direct)');
+      try {
+        await run(
+          path,
+          stage,
+          (value) => progress((stage + value.clamp(0, 1)) / 5),
+        );
+        done = await completed(path);
+        if (done != stage + 1) {
+          throw StateError('Stage ${stage + 1} did not complete.');
+        }
+        DiagnosticLog.event('render', 'Stage ${stage + 1}/5 completed in ${clock.elapsedMilliseconds} ms');
+      } catch (error) {
+        DiagnosticLog.event('render', 'Stage ${stage + 1}/5 failed after ${clock.elapsedMilliseconds} ms: $error');
+        rethrow;
+      } finally {
+        DiagnosticLog.resources();
+      }
     }
   }
   final master = direct ? 'panorama.png' : hdr ? 'panorama.hdr' : 'stack.png';
@@ -261,3 +269,4 @@ Future<String> finishRender(
   }
   return preview;
 }
+

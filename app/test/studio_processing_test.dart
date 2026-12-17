@@ -117,8 +117,8 @@ void main() {
     final plan = RenderPlan(groups, inputs, method: 2);
     expect(plan.stack, -1);
     expect(plan.projection, -1);
-    expect(plan.edits!.split('\n')[2], '1.0 0.0 0.0 0.0 0.0 0.0');
-    expect(plan.edits!.split('\n')[3], '0.0 0.0 0.0 0.0 0.5 0.0');
+    expect(plan.edits!.split('\n')[2], '1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0');
+    expect(plan.edits!.split('\n')[3], '0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.5');
     expect(
       () => RenderPlan(groups, inputs, method: 1, stack: 0),
       throwsFormatException,

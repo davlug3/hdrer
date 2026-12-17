@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
 import 'studio_render.dart';
+import 'stage_manager.dart';
 import 'merge_settings.dart';
 import 'widgets/merge_settings_dialog.dart';
 import 'studio_workspace.dart';
@@ -593,9 +594,11 @@ class _StudioState extends State<Studio> {
     });
     try {
       await persist();
+      final isRaw = _importedPhotos.any((p) => supportedRawName(p.path));
+      final pipeline = StagePipeline(path, isPanorama: panorama, isRaw: isRaw);
       final preview=await finishRender(path,(p){
         if(mounted) setState(()=>progress=p);
-      },hdr:hdr,direct:direct);
+      },hdr:hdr,direct:direct,pipeline:pipeline);
       if(!mounted)return;
       setState((){
         completed=5;

@@ -54,6 +54,85 @@ hdrer_status hdrer_register_pair(const uint8_t* source,uint32_t sw,uint32_t sh,s
     const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
     double* transform,hdrer_registration_info* info);
 
+/* ORB feature-based registration on reduced proxies. Fast binary descriptor
+ * matching with mutual ratio test and RANSAC geometric verification.
+ * Same output contract as hdrer_register_pair. */
+hdrer_status hdrer_register_pair_orb(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    double* transform,hdrer_registration_info* info);
+
+/* AKAZE feature-based registration on reduced proxies. Nonlinear scale space
+ * with diffusion-based features, robust to blur and compression artifacts.
+ * Same output contract as hdrer_register_pair. */
+hdrer_status hdrer_register_pair_akaze(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    double* transform,hdrer_registration_info* info);
+
+/* ECC (Enhanced Correlation Coefficient) direct pixel alignment.
+ * Maximizes similarity between source and target under a warp model.
+ * warp_mode: 0 translation, 1 Euclidean, 2 affine, 3 homography.
+ * Returns the warp matrix as row-major double[9] (bottom row [0,0,1]
+ * for translation/Euclidean/affine). Iterations and termination epsilon
+ * bound the refinement. */
+hdrer_status hdrer_register_ecc(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    int warp_mode,int max_iterations,double epsilon,
+    double* transform,hdrer_registration_info* info);
+
+/* Dense optical flow (Farneback) registration.
+ * Computes per-pixel displacement and reports the robust median flow
+ * as a translation matrix. Suitable for small, locally varying motion
+ * where feature matching fails. flow_scale scales the computed flow
+ * before median estimation. */
+hdrer_status hdrer_register_optical_flow(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    double flow_scale,double* transform,hdrer_registration_info* info);
+
+/* Automatic algorithm selection. Tries SIFT, ORB, AKAZE, ECC, and phase
+ * correlation in order, returning the first result that passes geometric
+ * validation with sufficient inlier coverage. Records the chosen method
+ * in info->model (1 similarity, 2 affine, 3 homography, 4 phase translation,
+ * 5 ECC, 6 optical flow). */
+hdrer_status hdrer_register_auto(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    double* transform,hdrer_registration_info* info);
+
+/* Mesh-based local displacement field.
+ * Computes dense optical flow between source and target on reduced proxies,
+ * then aggregates into a grid of float2 displacement vectors (dx, dy) in
+ * proxy-coordinate space. The field is caller-owned and must remain valid
+ * for all hdrer_mesh_warp_rows calls.
+ *
+ * cols,rows: grid dimensions (must be >= 2). step: node spacing in proxy
+ * pixels (default 24). scale: proxy scale relative to full resolution.
+ * Returns info->model=6 (optical flow), info->inliers=number of trusted
+ * nodes, info->median_error_proxy_px=median flow magnitude.
+ */
+typedef struct hdrer_mesh_field {
+    uint32_t cols, rows;
+    double scale, step;
+    const float *nodes; /* cols*rows*2 floats: dx,dy per node (proxy scale) */
+} hdrer_mesh_field;
+
+hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    uint32_t cols,uint32_t rows,double step,
+    hdrer_mesh_field* field,hdrer_registration_info* info);
+
+/* Warp one target strip using a mesh displacement field plus an optional
+ * global transform. For each output pixel, samples the mesh at the
+ * corresponding proxy location, adds the displacement to the global
+ * transform mapping, and bilinearly samples the source. Validity mask is
+ * eroded at strip edges. Caller buffers tightly packed.
+ *
+ * The mesh field nodes are in proxy-coordinate space; scale converts
+ * between full-resolution and proxy coordinates.
+ */
+hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const hdrer_mesh_field* field,const double* global_transform,
+    uint32_t tw,uint32_t th,uint32_t first,uint32_t rows,
+    uint8_t* bgr,uint8_t* mask);
+
 /* Warp one target strip; caller buffers tightly packed. Full-resolution
  * source retained, bilinear sampling, eroded validity mask with halo. */
 hdrer_status hdrer_warp_rows(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,

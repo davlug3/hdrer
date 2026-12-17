@@ -1,0 +1,59 @@
+# HDRer — Progress
+
+Current implementation status relative to `SPECIFICATION.md`. Maintained per SPEC §29. [D] features remain unverified in this file until validated on physical hardware (record results in `TESTING.md`).
+
+Source of truth for what exists: `FEATURE_INVENTORY.md` (full per-section audit). Phased plan: `ROADMAP.md`.
+
+---
+
+## Implemented (substantial)
+
+- **C++ engine core:** versioned C ABI (error codes, caller-owned buffers, no C++/exceptions/STL across boundary), HDR merge rows with response LUT and motion halo, 16-bit sRGB tone encoding (display-only), RGBE/Radiance codec, Debevec response calibration, SIFT/ORB/AKAZE registration with similarity/affine/homography selection, ECC direct alignment, dense optical flow registration, automatic algorithm selection, phase-translation fallback, stack modes (average/majority/clean plate/add/lighten/darken/median/well-exposed/screen/Mertens/sigma-clip/robust trimmed-mean), LibRaw linear 16-bit RAW decode (fixed settings), 5-stage native project workflow (register/calibrate/merge/master/preview) mapped to 13 spec stages with progress, cancellation, reset, export (float EXR / 16-bit TIFF).
+- **Flutter app (experimental):** 5-window workspace (Projects, Import, Merge, Stitch, Export), Organize modal, PhotoEditView (19 sliders in 6 tool groups), PhotoViewScreen, ResultViewer, Pro Camera (Camera2 Android / AVFoundation iOS), Saved Captures, Saved Videos, experimental RAW import (DNG/NEF/ARW/CR2/CR3/RAF), per-angle merge settings, project persistence/reopen, 13-stage pipeline with dependency tracking (StageTracker + StagePipeline), cancellation, confirmed stage resets, checksums on imported copies, export (EXR/TIFF/PNG/HDR/stack).
+- **FFI bindings:** ffigen-generated from C headers (2210 lines, 49 functions), ABI version negotiation at startup with mismatch diagnostic.
+- **Tests:** Dart unit/widget tests in `app/test/`; C++ smoke + parity tests in `core/tests/`.
+- **Docs:** `SPECIFICATION.md`, `README.md`, `AGENTS.md`, `DESIGN.md`, `UX.md`, `UI.md`, `docs/*`, `FEATURE_INVENTORY.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `TESTING.md`, `PROGRESS.md`.
+
+## Partial
+
+- Alignment: multiscale alignment pending (ORB/AKAZE/SIFT/ECC/optical flow/auto selection/mesh-based local warping implemented).
+- Merge methods: MFNR, focus stacking, long exposure, super-resolution pending (Mertens/sigma-clip/robust trimmed-mean implemented).
+- HDR: extended merge rows with extended statistics (highlight/shadow clipping, dynamic range stops, saturation fraction), local deghost algorithm stub (conservative - keeps reference anchor for motion pixels), dynamic range estimation. Full local deghosting, dynamic-range estimation refinement, saturation-aware merging pending.
+- Panorama: equirectangular projection, full bundle adjustment, automatic focal calibration, full 360 pole-to-pole, HDR/mixed-exposure panoramas, manual correction missing.
+- Editor: exposure/contrast/highlights/shadows/whites/blacks/temperature/tint/vibrance/saturation/clarity/dehaze/sharpness/texture/luminance NR/chrominance NR/lens distortion/lens vignette/warmth sliders in PhotoEditView with Basic/Color/Detail/Noise Reduction/Lens tool groups, C++ PhotoEdit struct extended with all 19 adjustment fields including white balance gains, vibrance, clarity, dehaze, sharpness, whites, blacks, temperature, tint. Curves/HSL/masks/presets/undo still pending.
+- Tone/color: only natural curve + global tone map; ICC/LUTs/P3/2020/ACEScg/HLG/PQ missing.
+- Viewer: basic compare only; full interaction set missing.
+- Camera/video: aperture, metering, locks, zoom, lens selection, stabilization, CBR/VBR, HLG/PQ/Log, full audio controls missing.
+- Monitoring overlays: none.
+- File manager, media library, metadata (XMP/IPTC/sidebars): missing.
+- Projects: managed files only; referenced files, duplication/archiving/relocation/relinking missing.
+- Import/export: share sheets, project archives, batch export, custom naming, separate export presets missing.
+- Backup/performance/task queue: partial (auto-save, checkpoint resume, task wrapper only).
+
+## Missing (not started)
+
+- §6 Monitoring overlays
+- §18 File management
+- §19 Media library
+- §30 Calibration and astro stacking
+- §31 Capture automation
+- §34 Output and delivery additions (gain-map HDR, linear DNG, multi-layer EXR, GPano, C2PA)
+- §35 Pipeline and infrastructure (recipes, headless CLI, plugin API, offload, WebDAV/SMB)
+
+## Required documentation
+
+Created: `FEATURE_INVENTORY.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `TESTING.md`, `PROGRESS.md` (this file).
+
+Pre-existing: `SPECIFICATION.md`, `README.md`, `AGENTS.md`, `DESIGN.md`, `UX.md`, `UI.md`, `docs/roadmap.md` (Python/Termux P0–P8 lineage).
+
+## [D] features pending device validation
+
+All hardware-dependent features (§2 camera, §5 video, §6 monitoring, §7 capability registry, §27 platform, §28 device tests, §31 capture automation, §34 device-verified exports) are unverified until tested on physical Android/iOS devices and recorded in `TESTING.md`.
+
+## Known defects / limitations
+
+- No per-ABI binary size budget or regression check.
+- OpenCV 5.1 pinned; do not downgrade to OpenCV 4 to work around failures (AGENTS.md).
+- iOS unsigned IPA requires user-managed signing/SideStore; no permanent free provisioning promise.
+- Desktop CI compilation does not establish device performance or visual quality.
+- C++ engine cannot be compiled locally without OpenCV 5.1 (only syntax-checked with OpenCV 4 headers).
