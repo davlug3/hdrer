@@ -48,6 +48,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     private var folder: URL?
     private var files: [String] = []
     private var expected = 0
+    private var captureFormat = "dng"
+    private func cameras() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
+            mediaType: .video, position: .back).devices
+    }
 
     init(_ frame: CGRect, _ channel: FlutterMethodChannel) {
         finder = Finder(frame: frame)
@@ -62,10 +67,20 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             }
             let rotation = self.finder.rotation
             switch call.method {
+            case "cameras":
+                let format = (call.arguments as? [String: Any])?["format"] as? String ?? "dng"
+                self.queue.async {
+                    guard self.camera == nil, ["dng", "jpg"].contains(format) else {
+                        self.error(result, "Unsupported format."); return
+                    }
+                    self.captureFormat = format
+                    result(self.cameras().filter { $0.isExposureModeSupported(.custom) }.map { ["id": $0.uniqueID, "label": $0.localizedName] })
+                }
             case "start":
+                let selected = (call.arguments as? [String: Any])?["cameraId"] as? String
                 AVCaptureDevice.requestAccess(for: .video) { granted in
                     self.queue.async {
-                        if granted { self.start(result) }
+                        if granted { self.start(selected, result) }
                         else { self.error(result, "Camera permission denied. Enable it in Settings.") }
                     }
                 }
@@ -93,9 +108,9 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         if let reply = completion { completion = nil; error(reply, "Capture interrupted.") }
         if session.isRunning { session.stopRunning() }
     }
-    private func start(_ reply: @escaping FlutterResult) {
+    private func start(_ selected: String?, _ reply: @escaping FlutterResult) {
         guard !closed, camera == nil,
-              let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let device = (selected == nil ? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) : cameras().first(where: { $0.uniqueID == selected })),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
             error(reply, "Rear camera unavailable."); return
@@ -111,15 +126,17 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             }) { output.maxPhotoDimensions = largest }
         }
         session.startRunning()
+        let pixel = output.availableRawPhotoPixelFormatTypes.first(where: {
+            AVCapturePhotoOutput.isBayerRAWPixelFormat($0)
+        })
         guard session.isRunning, device.isExposureModeSupported(.custom),
-              let pixel = output.availableRawPhotoPixelFormatTypes.first(where: {
-                  AVCapturePhotoOutput.isBayerRAWPixelFormat($0)
-              }), output.maxBracketedCapturePhotoCount >= 2 else {
+              (captureFormat == "dng" ? pixel != nil : output.availablePhotoCodecTypes.contains(.jpeg)),
+              output.maxBracketedCapturePhotoCount >= 1 else {
             stop()
-            error(reply, "Manual Bayer RAW capture unavailable. You can still import files."); return
+            error(reply, "Selected lens cannot capture the requested manual format. You can still import files."); return
         }
         camera = device
-        raw = pixel
+        raw = captureFormat == "dng" ? pixel : 0
         DispatchQueue.main.async { self.finder.setNeedsLayout() }
         let values: [String: Any] = [
             "minIso": Int(ceil(format.minISO)), "maxIso": Int(floor(format.maxISO)),
@@ -127,7 +144,16 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             "maxNs": Int64(floor(format.maxExposureDuration.seconds * 1e9)),
             "maxFrames": min(7, output.maxBracketedCapturePhotoCount),
             "focus": device.isLockingFocusWithCustomLensPositionSupported,
-            "camera": device.localizedName
+            "camera": device.localizedName,
+            "autoExposure": device.isExposureModeSupported(.continuousAutoExposure),
+            "evMin": Int(ceil(device.minExposureTargetBias * 10)),
+            "evMax": Int(floor(device.maxExposureTargetBias * 10)),
+            "evStep": 0.1,
+            "awbModes": [1],
+            "awbLock": device.isWhiteBalanceModeSupported(.locked),
+            "kelvin": device.isLockingWhiteBalanceWithCustomDeviceGainsSupported,
+            "apertures": [device.lensAperture],
+            "torch": device.hasTorch && device.isTorchModeSupported(.on)
         ]
         reply(values)
     }
@@ -147,23 +173,63 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             duration(value) <= device.activeFormat.maxExposureDuration
         }
         guard valid(ns) else { error(reply, "Invalid exposure."); return }
+        let automatic = args["autoExposure"] as? Bool ?? false
+        let bias = Float((args["evIndex"] as? NSNumber)?.intValue ?? 0) / 10
+        guard (!automatic || device.isExposureModeSupported(.continuousAutoExposure)),
+              bias >= device.minExposureTargetBias, bias <= device.maxExposureTargetBias,
+              automatic || bias == 0 else { error(reply, "Invalid automatic exposure configuration."); return }
+        let kelvin = (args["kelvin"] as? NSNumber)?.floatValue
+        let tint = (args["tint"] as? NSNumber)?.floatValue ?? 0
+        let wbLock = args["awbLock"] as? Bool ?? false
+        let torch = args["torch"] as? Bool ?? false
+        guard !torch || (device.hasTorch && device.isTorchAvailable && device.isTorchModeSupported(.on)),
+              !wbLock || device.isWhiteBalanceModeSupported(.locked) else {
+            error(reply, "Requested lock or torch is unavailable."); return
+        }
+        var gains: AVCaptureDevice.WhiteBalanceGains?
+        if let temp = kelvin {
+            guard device.isLockingWhiteBalanceWithCustomDeviceGainsSupported,
+                  temp.isFinite, tint.isFinite, (2500...10000).contains(temp), (-100...100).contains(tint) else {
+                error(reply, "Unsupported manual white balance."); return
+            }
+            let g = device.deviceWhiteBalanceGains(for: .init(temperature: temp, tint: tint))
+            guard [g.redGain, g.greenGain, g.blueGain].allSatisfy({ $0.isFinite && $0 >= 1 && $0 <= device.maxWhiteBalanceGain }) else {
+                error(reply, "Temperature/tint is outside the camera's gain range."); return
+            }
+            gains = g
+        }
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
-            if call.method == "adjust" {
+            if automatic {
+                device.exposureMode = .continuousAutoExposure
+                device.setExposureTargetBias(bias, completionHandler: nil)
+            } else {
                 device.setExposureModeCustom(duration: duration(ns), iso: iso, completionHandler: nil)
-                if let pos = args["focus"] as? NSNumber, device.isLockingFocusWithCustomLensPositionSupported {
-                    device.setFocusModeLocked(lensPosition: min(1, max(0, pos.floatValue)), completionHandler: nil)
-                } else if device.isFocusModeSupported(.continuousAutoFocus) {
-                    device.focusMode = .continuousAutoFocus
-                }
-                reply(nil)
-                return
             }
-            if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
-            if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
+            if let pos = args["focus"] as? NSNumber {
+                guard device.isLockingFocusWithCustomLensPositionSupported,
+                      (0...1).contains(pos.floatValue) else { error(reply, "Invalid manual focus."); return }
+                device.setFocusModeLocked(lensPosition: pos.floatValue, completionHandler: nil)
+            } else if call.method == "adjust", device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            } else if call.method == "capture", device.isFocusModeSupported(.locked) {
+                device.focusMode = .locked
+            }
+            if let g = gains {
+                device.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
+            } else if (wbLock || call.method == "capture") && device.isWhiteBalanceModeSupported(.locked) {
+                device.whiteBalanceMode = .locked
+            } else if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
+            if device.hasTorch && device.isTorchModeSupported(.off) {
+                device.torchMode = torch ? .on : .off
+            }
+            if call.method == "adjust" { reply(nil); return }
         } catch { self.error(reply, error.localizedDescription); return }
-        guard let times = args["times"] as? [NSNumber], times.count >= 2,
+        guard let times = args["times"] as? [NSNumber], times.count >= 1, (!automatic || times.count == 1),
+              (times.count == 1 || gains != nil || device.isWhiteBalanceModeSupported(.locked)),
               times.count <= output.maxBracketedCapturePhotoCount,
               times.allSatisfy({ valid($0.int64Value) }),
               let path = args["directory"] as? String,
@@ -174,12 +240,22 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
               documents.appendingPathComponent("captures").resolvingSymlinksInPath().path else {
             error(reply, "Invalid capture folder."); return
         }
-        let bracket: [AVCaptureBracketedStillImageSettings] = times.map {
-            AVCaptureManualExposureBracketedStillImageSettings.manualExposureSettings(
-                exposureDuration: duration($0.int64Value), iso: iso)
+        let isos = (args["isos"] as? [NSNumber])?.map { $0.floatValue } ?? Array(repeating: iso, count: times.count)
+        guard isos.count == times.count,
+              isos.allSatisfy({ $0 >= device.activeFormat.minISO && $0 <= device.activeFormat.maxISO }) else {
+            error(reply, "ISO sequence outside camera range."); return
         }
-        let settings = AVCapturePhotoBracketSettings(rawPixelFormatType: pixel,
-            processedFormat: nil, bracketedSettings: bracket)
+        let settings: AVCapturePhotoSettings
+        if automatic {
+            settings = captureFormat == "dng" ? AVCapturePhotoSettings(rawPixelFormatType: pixel) : AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+        } else {
+            let bracket: [AVCaptureBracketedStillImageSettings] = zip(times, isos).map { pair in
+                AVCaptureManualExposureBracketedStillImageSettings.manualExposureSettings(
+                    exposureDuration: duration(pair.0.int64Value), iso: pair.1)
+            }
+            settings = AVCapturePhotoBracketSettings(rawPixelFormatType: pixel,
+                processedFormat: captureFormat == "dng" ? nil : [AVVideoCodecKey: AVVideoCodecType.jpeg], bracketedSettings: bracket)
+        }
         if #available(iOS 16.0, *) {
             settings.maxPhotoDimensions = output.maxPhotoDimensions
         }
@@ -188,6 +264,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         }
         completion = reply
         expected = times.count
+        files.removeAll()
         folder = target
         output.capturePhoto(with: settings, delegate: self)
     }
@@ -196,12 +273,12 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                      error: Error?) {
         queue.async {
             guard let reply = self.completion, let dest = self.folder else { return }
-            guard error == nil, photo.isRawPhoto, let data = photo.fileDataRepresentation() else {
+            guard error == nil, photo.isRawPhoto == (self.captureFormat == "dng"), let data = photo.fileDataRepresentation(), !data.isEmpty else {
                 self.completion = nil
-                self.error(reply, error?.localizedDescription ?? "Missing Bayer RAW exposure.")
+                self.error(reply, error?.localizedDescription ?? "Missing requested photo output.")
                 return
             }
-            let url = dest.appendingPathComponent("frame-\(self.files.count + 1).dng")
+            let url = dest.appendingPathComponent("frame-\(self.files.count + 1).\(self.captureFormat)")
             do {
                 try data.write(to: url, options: .withoutOverwriting)
                 self.files.append(url.path)

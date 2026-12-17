@@ -467,29 +467,31 @@ class _StudioState extends State<Studio> {
   });
 
   Future<void> captureFromCamera({bool saved = false}) => task(() async {
-    if (!saved && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
     final remaining = 64 - _importedPhotos.length;
-    if (remaining < 2) { throw StateError('Maximum photo capacity (64) reached.'); }
+    if (remaining < 1) { throw StateError('Maximum photo capacity (64) reached.'); }
 
     FocusManager.instance.primaryFocus?.unfocus();
     final paths = await Navigator.of(context).push<List<String>>(MaterialPageRoute(
       fullscreenDialog: !saved,
-      builder: (_) => saved ? SavedCaptures(capacity: remaining) : ProCamera(settings: cameraSettings, stack: stack >= 0, remaining: remaining),
+      builder: (_) => saved ? SavedCaptures(capacity: remaining) : ProCamera(settings: cameraSettings, stack: stack >= 0, remaining: remaining,
+        requiredFormat: _importedPhotos.isNotEmpty ? (_importedPhotos.any((p) => supportedRawName(p.path)) ? 'dng' : 'jpg') : (!Engine.hasRaw() ? 'jpg' : null)),
     ));
     if (!mounted || paths == null || paths.isEmpty) { return; }
 
     validateImport(paths);
+    final isRaw = paths.any(supportedRawName);
+    if (isRaw && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
     final angle=nextAngle(_importedPhotos);
     final copies=await (await ensureWorkspace()).copySources(paths);
     if(!mounted)return;
     setState(() {
       invalidate();
-      method=2;
+      method=isRaw ? 2 : 1;
       for(final path in copies) {
         _importedPhotos.add(ImportedPhotoItem(path:path,angleLabel:angle,
           exposureLabel:'From metadata'));
       }
-      status = 'Added ${paths.length} RAW photo(s) from ${saved ? 'Saved captures' : 'Camera'}.';
+      status = 'Added ${paths.length} ${isRaw ? 'RAW' : 'JPEG'} photo(s) from ${saved ? 'Saved captures' : 'Camera'}.';
     });
   });
 
