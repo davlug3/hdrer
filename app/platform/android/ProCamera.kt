@@ -16,6 +16,7 @@ import io.flutter.plugin.common.*
 import io.flutter.plugin.platform.*
 import java.io.File
 import java.io.FileOutputStream
+import org.json.JSONObject
 
 private const val CAMERA = "hdrer/pro-camera"
 
@@ -425,6 +426,24 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 require(tmp.renameTo(output))
             }
             require(output.exists() && output.length() > 0L) { "Empty camera output." }
+            val sidecar = File(folder, "frame-${saved.size+1}.json")
+            val record = JSONObject()
+                .put("schema", 1)
+                .put("file", output.name)
+                .put("cameraId", selectedId)
+                .put("sensorTimestampNs", result.get(CaptureResult.SENSOR_TIMESTAMP))
+                .put("actualExposureNs", result.get(CaptureResult.SENSOR_EXPOSURE_TIME))
+                .put("actualIso", result.get(CaptureResult.SENSOR_SENSITIVITY))
+                .put("actualAperture", result.get(CaptureResult.LENS_APERTURE)?.toDouble())
+                .put("focusDiopters", result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.toDouble())
+                .put("requestedIso", if (autoExposure) JSONObject.NULL else sequenceIso[saved.size])
+                .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[saved.size])
+                .put("automaticExposure", autoExposure)
+            require(sidecar.createNewFile()) { "Capture metadata already exists." }
+            FileOutputStream(sidecar).use { stream ->
+                stream.write(record.toString().toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
             saved.add(output.canonicalPath)
             if (saved.size == sequence.size) {
                 pending?.success(saved.toList())

@@ -1,5 +1,6 @@
 import AVFoundation
 import UIKit
+import ImageIO
 
 private let proCameraID = "hdrer/pro-camera"
 
@@ -49,6 +50,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     private var files: [String] = []
     private var expected = 0
     private var captureFormat = "dng"
+    private var automaticExposure = false
     private func cameras() -> [AVCaptureDevice] {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
             mediaType: .video, position: .back).devices
@@ -264,6 +266,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         }
         completion = reply
         expected = times.count
+        automaticExposure = automatic
         files.removeAll()
         folder = target
         output.capturePhoto(with: settings, delegate: self)
@@ -281,6 +284,27 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             let url = dest.appendingPathComponent("frame-\(self.files.count + 1).\(self.captureFormat)")
             do {
                 try data.write(to: url, options: .withoutOverwriting)
+                var record: [String: Any] = [
+                    "schema": 1, "file": url.lastPathComponent,
+                    "automaticExposure": self.automaticExposure
+                ]
+                if let id = self.camera?.uniqueID { record["cameraId"] = id }
+                if let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+                    if let exposure = exif[kCGImagePropertyExifExposureTime as String] as? NSNumber {
+                        record["actualExposureSeconds"] = exposure
+                    }
+                    if let iso = exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber] {
+                        record["actualIsoRatings"] = iso
+                    }
+                    if let aperture = exif[kCGImagePropertyExifFNumber as String] as? NSNumber {
+                        record["actualAperture"] = aperture
+                    }
+                    if let timestamp = exif[kCGImagePropertyExifDateTimeOriginal as String] as? String {
+                        record["dateTimeOriginal"] = timestamp
+                    }
+                }
+                let meta = try JSONSerialization.data(withJSONObject: record)
+                try meta.write(to: url.deletingPathExtension().appendingPathExtension("json"), options: .withoutOverwriting)
                 self.files.append(url.path)
             } catch {
                 self.completion = nil
