@@ -268,3 +268,7 @@ HDR display/mastering workflow. Durand-style local mapping uses a coarse
 range-weighted base/detail approximation. Camera/input ICC and CLUT profiles,
 native HDR/wide-gamut display, complete EXIF tag coverage, large-image tiled display
 and real-device validation remain outstanding.
+
+### Handheld motion limits
+
+[Consensus deghost](docs/handheld-brackets.md) can suppress transient objects when the background has stronger support. Persistent subjects may remain. Repetitive patterns can leave local alignment dependent on the global transform. Real handheld and device performance checks for these changes remain pending.

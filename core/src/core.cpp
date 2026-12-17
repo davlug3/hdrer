@@ -87,9 +87,9 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         denominator+=weight;
     }
     // Only contested pixels need the extra consensus search. Keep the
-    // original reference when it belongs to the majority or evidence ties.
-    if(algorithm==1&&p.motion){
-        std::array<Observation,250> samples{};
+    // original reference on tied support or without a strict majority.
+    if(algorithm==1&&p.motion&&count>=3){
+        std::array<Observation,250> samples;
         for(size_t i=0;i<count;++i)samples[i]=observe(frames[i],lut,x,y);
         auto usable=[&](size_t i){return samples[i].good&&samples[i].well>12;};
         auto agree=[&](size_t i,size_t j){

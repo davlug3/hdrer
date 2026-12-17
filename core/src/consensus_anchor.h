@@ -1,23 +1,34 @@
 #pragma once
 #include <cstddef>
 namespace hdrer {
-// Select a real observation supported by a strict majority of usable frames.
-// Never invent a sample or switch an ambiguous two-frame disagreement.
+// Agreement is symmetric but not transitive. A marginal reference can
+// have a majority while a background observation has stronger support.
 template<class Valid,class Agree,class Quality>
 size_t majority_anchor(size_t n,size_t preferred,Valid valid,Agree agrees,Quality quality){
-    size_t usable=0,support=0;
-    for(size_t i=0;i<n;++i)if(valid(i)){
-        ++usable;if(i==preferred||agrees(preferred,i))++support;
-    }
-    if(usable<3||support>usable/2)return preferred;
-    size_t best=preferred,best_support=support;
+    // The native API accepts up to 250 frames. Keep scratch on the stack.
+    if(n<3||n>250||preferred>=n||!valid(preferred))return preferred;
+    unsigned char ids[250],votes[250];
+    size_t count=1;
+    ids[0]=static_cast<unsigned char>(preferred);
+    votes[0]=1;
     for(size_t i=0;i<n;++i)if(i!=preferred&&valid(i)){
-        size_t votes=0;
-        for(size_t j=0;j<n;++j)if(valid(j)&&(i==j||agrees(i,j)))++votes;
-        if(votes>best_support||(votes==best_support&&quality(i)>quality(best))){
-            best=i;best_support=votes;
-        }
+        ids[count]=static_cast<unsigned char>(i);
+        votes[count++]=1;
     }
-    return best_support>usable/2?best:preferred;
+    if(count<3)return preferred;
+    // Count each pair once. Preserve the fast path for static pixels.
+    for(size_t i=0;i<count;++i){
+        for(size_t j=i+1;j<count;++j)if(agrees(ids[i],ids[j])){
+            ++votes[i];
+            ++votes[j];
+        }
+        if(i==0&&votes[0]==count)return preferred;
+    }
+    size_t best=0;
+    for(size_t i=1;i<count;++i){
+        if(votes[i]>votes[best]||(best!=0&&votes[i]==votes[best]&&
+            quality(ids[i])>quality(ids[best])))best=i;
+    }
+    return votes[best]>count/2?ids[best]:preferred;
 }
 }

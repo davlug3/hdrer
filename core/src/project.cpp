@@ -1,3 +1,4 @@
+#include "match_peak.h"
 #include "consensus_anchor.h"
 #include "hdrer/project.h"
 #include "photo_edits.h"

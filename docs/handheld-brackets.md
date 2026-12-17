@@ -55,3 +55,9 @@ Versioned `brackets.v2` stores rows in group order and a single final display EV
 ### General image compositing
 
 Each angle can select a true HDR method or a display-composite method: average, majority, clean plate, additive sum, lighten, darken, median, well-exposed weighted blending, or screen. Average/majority/clean plate preserve their equal-exposure metadata requirement. New JPEG/PNG composite operators do not require exposure metadata, and do not claim radiance recovery. RAW composites require supported LibRaw inputs and a compatible measured camera profile. All retain verified registration and masks. The well-exposed blend is per-pixel weighting, not multiscale Mertens fusion. Additive float buffers can exceed 1; PNG/TIFF clamp explicitly at display exposure and float EXR preserves the sum. Composite panoramas rebuild every angle with its selected mode and stitch float buffers, then produce 16-bit PNG instead of a Radiance HDR master. Mixed true-HDR and display-composite angles are blocked from the same panorama. Per-angle display EV remains separate from panorama display EV. Real handheld validation remains pending.
+
+### Residual alignment and consensus limits
+
+Local bracket and panorama mesh matches must have an interior, distinct correlation peak in both directions. A competing peak outside the immediate 3×3 neighborhood within 0.045 of the maximum disqualifies the match. Repeated textures can therefore yield fewer local corrections.
+
+Consensus deghost compares each usable pair once. A stronger strict majority can replace even a partially supported reference. The preferred sample wins equal support when tied for first. Otherwise equal leading candidates use exposure quality. This operates on real observations before edits and cannot reconstruct an unseen background. A moving subject present in most frames may remain.
