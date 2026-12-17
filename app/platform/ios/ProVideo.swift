@@ -75,6 +75,7 @@ private final class ProVideoView: NSObject, FlutterPlatformView, AVCaptureFileOu
             let args = call.arguments as? [String: Any] ?? [:]
             let rotation = self.finder.rotation
             switch call.method {
+            case "monitor": reply(previewMonitorTelemetry())
             case "profiles":
                 self.queue.async {
                     self.profiles = self.discover()

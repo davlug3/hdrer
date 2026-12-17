@@ -151,6 +151,8 @@ Acceptance criteria:
 
 ## Phase 5 — Camera, video, monitoring
 
+**Checkpoint (partial):** Android photo/video standby: optional bounded 128-pixel SDR preview RGB readback (up to 2 Hz), RGB/luma histogram, luma waveform, RGB parade, vectorscope, false-color/zebra/edge maps, preview clipping and battery/storage/thermal telemetry. No extra camera output; polling pauses during capture/recording or when collapsed, pixel sampling suspends at severe Android thermal status. iOS reports battery/storage/thermal only, with explicit scope-unavailable reason. Scope values are approximate display-referred 8-bit codes, not RAW/HDR or calibrated sensor measurements. Maps are separate from viewfinder and never embedded. Device validation and further professional controls remain pending.
+
 **Goal:** Professional capture with full hardware control and monitoring overlays.
 
 Deliverables:

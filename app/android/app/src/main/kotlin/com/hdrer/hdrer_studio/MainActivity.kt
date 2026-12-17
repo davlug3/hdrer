@@ -68,6 +68,7 @@ class MainActivity : FlutterActivity() {
 private class RawCamera(val activity: MainActivity, context: Context, val channel: MethodChannel) :
     PlatformView, TextureView.SurfaceTextureListener {
     private val view = TextureView(context)
+    private val scopeSampler = PreviewScopeSampler(view)
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("HDRer RAW").apply { start() }
     private val worker = Handler(thread.looper)
@@ -141,6 +142,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         view.surfaceTextureListener = this
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "monitor" -> {
+                    if (closed) result.error("closed", "Camera closed.", null)
+                    else result.success(scopeSampler.read(call.argument<Boolean>("sample") == true))
+                }
                 "close" -> { shutdown(); result.success(null) }
                 "cameras" -> try {
                     val format = call.argument<String>("format") ?: "dng"
@@ -282,7 +287,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         fail("Preview interrupted. Reopen the camera.")
         return true
     }
-    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
+    override fun onSurfaceTextureUpdated(t: SurfaceTexture) { scopeSampler.updated() }
 
     @SuppressLint("MissingPermission")
     private fun openIfReady() {
@@ -466,5 +471,68 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 pending = null
             } else next()
         } catch (e: Exception) { tmp.delete(); fail(e.message ?: "Cannot save RAW exposure.") }
+    }
+}
+
+/** Optional bounded SDR preview readback. Does not add a camera output or touch originals. */
+internal class PreviewScopeSampler(private val view: TextureView) {
+    private var generation = 0L
+    private var delivered = -1L
+    fun updated() { generation++ }
+    fun read(sample: Boolean): Map<String,Any> {
+        val context = view.context
+        val result = mutableMapOf<String,Any>(
+            "scopeAvailable" to true, "storageBytes" to context.filesDir.usableSpace)
+        val power = context.getSystemService(PowerManager::class.java)
+        val battery = context.getSystemService(BatteryManager::class.java)
+        val charge = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (charge != null && charge in 0..100) result["batteryPercent"] = charge
+        var hot = false
+        if (Build.VERSION.SDK_INT >= 29 && power != null) {
+            val state = power.currentThermalStatus
+            result["thermal"] = when (state) {
+                PowerManager.THERMAL_STATUS_NONE -> "Nominal"
+                PowerManager.THERMAL_STATUS_LIGHT -> "Light"
+                PowerManager.THERMAL_STATUS_MODERATE -> "Moderate"
+                PowerManager.THERMAL_STATUS_SEVERE -> "Severe"
+                PowerManager.THERMAL_STATUS_CRITICAL -> "Critical"
+                PowerManager.THERMAL_STATUS_EMERGENCY -> "Emergency"
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "Shutdown"
+                else -> "Unknown"
+            }
+            hot = state >= PowerManager.THERMAL_STATUS_SEVERE
+        }
+        if (!sample) return result
+        if (hot) {
+            result["reason"] = "Preview scopes suspended by thermal status."
+            return result
+        }
+        if (!view.isAvailable || view.width <= 0 || view.height <= 0 || generation == 0L || generation == delivered) {
+            result["reason"] = "Waiting for a fresh camera preview."
+            return result
+        }
+        val scale = 128.0 / maxOf(view.width,view.height)
+        val w = maxOf(1,(view.width*scale).toInt())
+        val h = maxOf(1,(view.height*scale).toInt())
+        // A small bitmap, one RGB payload, at most one outstanding request.
+        val bitmap = try { view.getBitmap(w,h) } catch (_: Exception) { null }
+        if (bitmap == null) {
+            result["reason"] = "Preview readback unavailable on this device."
+            return result
+        }
+        try {
+            val pixels = IntArray(w*h)
+            bitmap.getPixels(pixels,0,w,0,0,w,h)
+            val rgb = ByteArray(w*h*3)
+            for (n in pixels.indices) {
+                rgb[3*n] = (pixels[n] shr 16).toByte()
+                rgb[3*n+1] = (pixels[n] shr 8).toByte()
+                rgb[3*n+2] = pixels[n].toByte()
+            }
+            result["width"] = w; result["height"] = h; result["rgb"] = rgb
+            result["signal"] = "preview-rgb8"
+            delivered = generation
+        } finally { bitmap.recycle() }
+        return result
     }
 }

@@ -71,6 +71,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             }
             let rotation = self.finder.rotation
             switch call.method {
+            case "monitor": result(previewMonitorTelemetry())
             case "cameras":
                 let format = (call.arguments as? [String: Any])?["format"] as? String ?? "dng"
                 self.queue.async {
@@ -324,4 +325,33 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             else { self.error(reply, error?.localizedDescription ?? "Incomplete RAW sequence.") }
         }
     }
+}
+
+/// Preview telemetry only. Do not attach an analysis stream to a still/movie session
+/// until that exact capture combination has been verified on hardware.
+func previewMonitorTelemetry() -> [String: Any] {
+    var result: [String: Any] = [
+        "scopeAvailable": false,
+        "reason": "Live pixel scopes require a verified iOS analysis-stream configuration."
+    ]
+    let device = UIDevice.current
+    let prior = device.isBatteryMonitoringEnabled
+    device.isBatteryMonitoringEnabled = true
+    let level = device.batteryLevel
+    if level >= 0 && level <= 1 { result["batteryPercent"] = Int((level*100).rounded()) }
+    device.isBatteryMonitoringEnabled = prior
+    let thermal: String
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal: thermal = "Nominal"
+    case .fair: thermal = "Fair"
+    case .serious: thermal = "Serious"
+    case .critical: thermal = "Critical"
+    @unknown default: thermal = "Unknown"
+    }
+    result["thermal"] = thermal
+    if let docs = FileManager.default.urls(for: .documentDirectory,in:.userDomainMask).first,
+       let bytes = try? docs.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity {
+        result["storageBytes"] = bytes
+    }
+    return result
 }

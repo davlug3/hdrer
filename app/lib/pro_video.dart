@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'widgets/preview_monitor.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -220,6 +221,7 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
         FilledButton(onPressed: chosen == null || busy ? null : open, child: const Text('Open recording profile')),
       ],
       if (p != null) ...[
+        if (channel != null) PreviewMonitor(channel: channel!, enabled: !busy && !closed && !recording),
         Text('${p.width} × ${p.height} · ${p.fps} fps target · ${p.container.toUpperCase()}'),
         if (p.bitrate != null) Text('Encoder target: ${(p.bitrate! / 1000000).toStringAsFixed(1)} Mbps'),
         DropdownButtonFormField<String>(

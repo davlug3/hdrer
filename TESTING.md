@@ -118,3 +118,9 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 - Flutter: 71/71 tests passed; analyzer reported no errors (lint/style and unused-binding warnings remain). Widget tests exercise actual-pixel and fit controls, metadata, comparison switching, linked zoom, and output transfer validation.
 - Python reference: 123 tests plus native/Python parity. Extended photo_parity project integration checks six PNG proofs, histogram/mask count, pixel values, ICC/PQ/EXR output, no overwrite and unchanged master; this OpenCV-enabled desktop test is added but not executed (desktop OpenCV 5.1 build remains blocked).
 - Real device HDR color accuracy, ICC compatibility with third-party software, visual local tone mapping quality, memory/time measurements and UI rendering on Android/iOS remain unverified.
+
+
+### Phase 5 preview monitoring
+
+- [H] `app/test/preview_signal_test.dart`: synthetic RGB/luma bins, waveform coordinates, vectorscope density, clipping, zebra, Sobel edge response and payload validation. CI pending at commit time.
+- [D] Compare Android scopes with known grayscale/color chart, confirm no saved overlays, verify portrait/landscape preview maps, measure viewfinder latency and memory with panel open, confirm no readback during capture/recording and thermal suspension. iOS: verify telemetry and explicit unsupported scope state. No physical validation yet.

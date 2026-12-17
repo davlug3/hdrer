@@ -25,7 +25,7 @@ Source of truth for what exists: `FEATURE_INVENTORY.md` (full per-section audit)
 - **Phase 4:** six tone operators, six output spaces, ICC matrix/TRC import/embedding, .cube LUTs, linear EXR and 16-bit TIFF with HLG/PQ signals; professional SDR proof viewer. Hardware HDR/wide-gamut display, input-profile handling, CLUT ICC and device validation remain pending.
 - Viewer: native proof and inspection controls implemented; hardware HDR/wide-gamut, full EXIF tags and tiled display remain outstanding.
 - Camera/video: aperture, metering, locks, zoom, lens selection, stabilization, CBR/VBR, HLG/PQ/Log, full audio controls missing.
-- Monitoring overlays: none.
+- Monitoring: partial. Android photo/video standby: optional bounded 128-pixel SDR preview RGB readback (up to 2 Hz), RGB/luma histogram, luma waveform, RGB parade, vectorscope, false-color/zebra/edge maps, preview clipping and battery/storage/thermal telemetry. No extra camera output; polling pauses during capture/recording or when collapsed, pixel sampling suspends at severe Android thermal status. iOS reports battery/storage/thermal only, with explicit scope-unavailable reason. Scope values are approximate display-referred 8-bit codes, not RAW/HDR or calibrated sensor measurements. Maps are separate from viewfinder and never embedded. Device validation and further professional controls remain pending.
 - File manager, media library, metadata (XMP/IPTC/sidebars): missing.
 - Projects: managed files only; referenced files, duplication/archiving/relocation/relinking missing.
 - Import/export: share sheets, project archives, batch export, custom naming, separate export presets missing.
@@ -33,7 +33,7 @@ Source of truth for what exists: `FEATURE_INVENTORY.md` (full per-section audit)
 
 ## Missing (not started)
 
-- §6 Monitoring overlays
+- §6 Remaining monitoring overlays (partial implementation)
 - §18 File management
 - §19 Media library
 - §30 Calibration and astro stacking

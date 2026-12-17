@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'widgets/preview_monitor.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -323,6 +324,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     } on ArgumentError { times = null; } on FormatException { times = null; }
     return ListView(padding: const EdgeInsets.all(16), children: [
       Text(status, style: Theme.of(context).textTheme.titleMedium),
+      if (channel != null) PreviewMonitor(channel: channel!, enabled: !busy && !closed),
       const SizedBox(height: 12),
       DropdownButtonFormField<String>(
         initialValue: mode,

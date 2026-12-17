@@ -3,7 +3,7 @@
 **Date:** Thu Dec 17 2026  
 **Repository:** /home/dave/hdrer  
 **Branch:** main (pushed to origin/main at commit 2a7466a)  
-**Status:** Phase 3 handoff blockers addressed; strict SPEC acceptance still partial. Phase 4 not started.
+**Status:** Phase 4 partial; Phase 5 monitoring started. Strict SPEC acceptance remains partial.
 
 ---
 
@@ -190,3 +190,10 @@ Do not commit the downloaded .deb files. This follow-up is recorded in Git histo
 - Viewer: native derived sRGB SDR proof, exposure, tone method, channels, display histogram, clipping, focus aid, physical-pixel zoom, linear RGB pixel inspection, project metadata, synchronized side-by-side and split comparison. Panorama can compare angle intermediates and originals.
 - Phase 4 remains partial against strict spec: no hardware HDR/wide-gamut surface, no camera/input ICC workflow or arbitrary ICC CLUT support, limited supported EXIF/LibRaw fields rather than all EXIF tags, no tiled Flutter image decoder; approximate local base/detail operator (not exact Durand bilateral). Device visual/performance validation deferred. Prior Phase 3 strict-spec gaps are unchanged.
 - Verification: 6/6 host CTests, 71/71 Flutter tests, 123/123 Python tests and native/Python parity passed; Android ARM64 OpenCV 5.1.0/LibRaw cross-build linked. Extended OpenCV photo_parity added but not executed on desktop. See TESTING.md.
+
+
+## Phase 5 monitoring checkpoint
+
+Android photo/video standby: optional bounded 128-pixel SDR preview RGB readback (up to 2 Hz), RGB/luma histogram, luma waveform, RGB parade, vectorscope, false-color/zebra/edge maps, preview clipping and battery/storage/thermal telemetry. No extra camera output; polling pauses during capture/recording or when collapsed, pixel sampling suspends at severe Android thermal status. iOS reports battery/storage/thermal only, with explicit scope-unavailable reason. Scope values are approximate display-referred 8-bit codes, not RAW/HDR or calibrated sensor measurements. Maps are separate from viewfinder and never embedded. Device validation and further professional controls remain pending.
+
+Synthetic Flutter scope tests added; CI and physical-device validation pending at commit time.

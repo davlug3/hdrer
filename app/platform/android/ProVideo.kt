@@ -40,6 +40,7 @@ internal class VideoCamera(
     }
     private val manager = context.getSystemService(CameraManager::class.java)!!
     private val view = TextureView(context)
+    private val scopeSampler = PreviewScopeSampler(view)
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("HDRer video").apply { start() }
     private val worker = Handler(thread.looper)
@@ -71,6 +72,7 @@ internal class VideoCamera(
                 return@setMethodCallHandler
             }
             when (call.method) {
+                "monitor" -> reply.success(scopeSampler.read(call.argument<Boolean>("sample") == true))
                 "profiles" -> worker.post {
                     try {
                         profiles = discover()
@@ -438,7 +440,7 @@ internal class VideoCamera(
         })
     }
     override fun onSurfaceTextureSizeChanged(t: SurfaceTexture,w: Int,h: Int) { transform() }
-    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
+    override fun onSurfaceTextureUpdated(t: SurfaceTexture) { scopeSampler.updated() }
     override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
         worker.post { closeOnWorker() }; return true
     }

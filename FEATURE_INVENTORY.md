@@ -58,7 +58,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §6 — RGB/luminance histogram, waveform, RGB parade, vectorscope, false color, zebra, focus peaking, focus magnification, clipping indicators, exposure meter, electronic level, horizon, composition grids, frame guides, safe-area overlays, preview LUTs, audio meters, remaining time, battery/storage/thermal | **Missing** | No monitoring overlays implemented in Flutter or native. Overlays-not-embedded rule not yet applicable. Color-space/transfer-function/range respect for scopes not applicable yet. |
+| §6 — RGB/luminance histogram, waveform, RGB parade, vectorscope, false color, zebra, focus peaking, focus magnification, clipping indicators, exposure meter, electronic level, horizon, composition grids, frame guides, safe-area overlays, preview LUTs, audio meters, remaining time, battery/storage/thermal | **Partial** | Android photo/video standby: optional bounded 128-pixel SDR preview RGB readback (up to 2 Hz), RGB/luma histogram, luma waveform, RGB parade, vectorscope, false-color/zebra/edge maps, preview clipping and battery/storage/thermal telemetry. No extra camera output; polling pauses during capture/recording or when collapsed, pixel sampling suspends at severe Android thermal status. iOS reports battery/storage/thermal only, with explicit scope-unavailable reason. Scope values are approximate display-referred 8-bit codes, not RAW/HDR or calibrated sensor measurements. Maps are separate from viewfinder and never embedded. Device validation and further professional controls remain pending. |
 
 ---
 
