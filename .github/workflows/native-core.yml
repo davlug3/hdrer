@@ -88,3 +88,12 @@ jobs:
           name: hdrer-core-ios-arm64
           path: build/ios/libhdrer_core.a
           if-no-files-found: error
+  vulkan-rank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslc
+      - run: cmake -S core -B build/vulkan -DHDRER_VULKAN_TEST=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/vulkan --target rank_test --parallel
+      - run: ctest --test-dir build/vulkan -R '^rank_test$' --output-on-failure --no-tests=error

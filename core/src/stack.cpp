@@ -1,3 +1,6 @@
+#ifdef HDRER_STACK_COMPUTE
+#include "stack_compute.h"
+#endif
 #include "hdrer/stack.h"
 #include <algorithm>
 #include <array>
@@ -23,6 +26,12 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
                           f.mask_stride>(max-width)/(height-1))))
             return HDRER_INVALID_ARGUMENT;
     }
+#ifdef HDRER_STACK_COMPUTE
+    if(width*rows>=8192 && count>=3 && count<=16 &&
+       (mode==HDRER_STACK_MEDIAN||mode==HDRER_STACK_LIGHTEN||mode==HDRER_STACK_DARKEN)&&
+       hdrer::compute_stack(frames,count,width,first_row,rows,mode,output,coverage))
+        return HDRER_OK;
+#endif
     auto agrees=[tolerance](const float *a,const float *b) {
         for(int c=0;c<3;++c)
             if(std::abs(double(a[c])-b[c])>tolerance) return false;

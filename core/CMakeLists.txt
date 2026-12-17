@@ -70,3 +70,34 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
   target_link_libraries(rotation_smoke PRIVATE hdrer_core)
   add_test(NAME rotation_smoke COMMAND rotation_smoke)
 endif()
+
+option(HDRER_VULKAN_TEST "Exercise Vulkan via a host ICD" OFF)
+if(ANDROID OR HDRER_VULKAN_TEST)
+  set(rank_dir "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/compute")
+  find_program(RANK_GLSLC glslc HINTS
+    "${CMAKE_ANDROID_NDK}/shader-tools/${CMAKE_HOST_SYSTEM_PROCESSOR}"
+    "${CMAKE_ANDROID_NDK}/shader-tools/linux-x86_64"
+    "${CMAKE_ANDROID_NDK}/shader-tools/darwin-x86_64"
+    "${CMAKE_ANDROID_NDK}/shader-tools/windows-x86_64"
+    NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+  set(rank_spv "${CMAKE_CURRENT_BINARY_DIR}/rank_spv.inc")
+  add_custom_command(OUTPUT "${rank_spv}"
+    COMMAND "${RANK_GLSLC}" --target-env=vulkan1.0 -O -mfmt=c
+      "${rank_dir}/rank.comp" -o "${rank_spv}"
+    DEPENDS "${rank_dir}/rank.comp" "${rank_dir}/rank.inc" VERBATIM)
+  target_sources(hdrer_core PRIVATE "${rank_dir}/rank_vk.cpp" "${rank_spv}")
+  target_include_directories(hdrer_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(hdrer_core PRIVATE HDRER_STACK_COMPUTE)
+  target_link_libraries(hdrer_core PRIVATE vulkan)
+  if(HDRER_VULKAN_TEST)
+    target_compile_definitions(hdrer_core PRIVATE HDRER_TEST_ICD)
+  endif()
+endif()
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+  add_executable(rank_test tests/rank_test.cpp)
+  target_link_libraries(rank_test PRIVATE hdrer_core)
+  if(HDRER_VULKAN_TEST)
+    target_compile_definitions(rank_test PRIVATE HDRER_TEST_ICD)
+  endif()
+  add_test(NAME rank_test COMMAND rank_test)
+endif()

@@ -52,7 +52,13 @@ Behaviors intentionally changed or not yet ported:
 
 ## 2026-12-18 — Execution and release decisions
 
-- Native Vulkan/Metal processing deferred by user; retain transient Flutter GPU inspection and authoritative CPU processing with OpenCV 5.1.
+- Native Vulkan/Metal processing was initially deferred. We retain transient Flutter GPU inspection and authoritative CPU processing with OpenCV 5.1.
 - Independent Android/iOS CI workflows and per-platform prereleases on successful main builds; retain Actions artifacts and existing signing policy.
 - Prefer direct GitHub changes and host/CI validation when Local Commander is offline. Hardware claims require physical testing.
 - Handheld consensus selects a real observation with stronger strict-majority support; preserve preferred reference on tied leading support. Reject ambiguous correlation peaks in both directions for overlap mesh matching. Never synthesize an unseen background or silently reduce master quality.
+
+## Native GPU stacking (2026-12-18)
+
+GPU work resumed for Median, Lighten and Darken through `hdrer_stack_rows`. Android uses Vulkan with NDK glslc and iOS uses Metal. Eligible strips have 3–16 inputs and at least 8,192 pixels. Each backend reuses one buffer of about 9 MiB and checks a small result against CPU before enabling each mode. The kernel orders nonnegative float bit patterns and returns observed endpoints. CPU code averages the median pair in double precision. Unsupported inputs, contention and dispatch failures use the full-resolution CPU implementation.
+
+HDR radiance reconstruction, RAW-specific merge loops, alignment and panorama blending remain on CPU. The existing exposure shader only affects inspection. Device execution and speed gains remain unverified.

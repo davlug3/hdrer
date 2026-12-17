@@ -165,3 +165,7 @@ Baseline: `08e4ed5a61dc6a208c86626fe58f1aea0c4d46a4`.
 - Portable native core #154: success (https://github.com/davlug3/hdrer/actions/runs/50175453186)
 
 [D] Still required: actual handheld unequal-EV RAW/JPEG brackets, repetitive texture, occlusion and moving subjects; compare alignment residuals, ghost artifacts, detail and radiance against baseline. Verify Android/iOS release assets, installation/signing, full-resolution outputs, peak RSS, elapsed time and thermal behavior. No hardware GPU execution or native compute acceleration claim.
+
+## Native GPU stacking (2026-12-18)
+
+The host rank_test compares the shared kernel against scalar rows for 3, 4, 9 and 16 inputs, padded strides, nonzero offsets, missing coverage, partial tiles and values above unity. It also checks invalid input handling. Host and ASan/UBSan runs passed with leak detection disabled. The Vulkan CI job requires actual shader dispatch through a host ICD. On Android and iOS compare output floats and coverage against CPU, check backend availability and record latency, peak RSS and thermal behavior. Device results pending.

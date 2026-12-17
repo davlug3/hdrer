@@ -233,7 +233,7 @@ Implementation baseline: `08e4ed5a61dc6a208c86626fe58f1aea0c4d46a4` on main. Wor
 - Unified non-destructive Develop controls: source edits, angle radiance gains, saved display recipe and temporary viewer offsets remain separate. Originals and float masters preserved.
 - Bounded inspection proxies, cached diagnostics, overlap-aware multiband skipping and Flutter live exposure shader implemented (d187e2f, 46ee9dc). Dart syntax fix 9cb1efd.
 - Android and iOS CI split (805126a); successful main builds publish independent prereleases (99056cc), retaining Actions artifacts. Android signed ARM64 APK and checksum when signing is configured, otherwise debug APK; iOS unsigned IPA requires personal signing. Release asset presence has not been independently checked.
-- Native Vulkan/Metal compute explicitly deferred by user. Existing GPU inspection shader retained; CPU merge/stitch remains authoritative. OpenCV 5.1.0 and LibRaw unchanged.
+- Native Vulkan/Metal compute was initially deferred. Existing GPU inspection shader retained; CPU merge/stitch remains authoritative. OpenCV 5.1.0 and LibRaw unchanged.
 - Handheld HDR priority selected: 08e4ed5 strengthens strict-majority deghost consensus and rejects ambiguous reverse overlap mesh matches. Pair comparisons counted once; bounded scratch for up to 250 frames. This is an incremental improvement, not complete optical-flow or depth-aware reconstruction. Persistent moving subjects and unseen backgrounds remain limitations.
 
 ### CI snapshot for implementation baseline
@@ -248,4 +248,10 @@ Host handheld regression and address/undefined-behavior sanitizer tests passed (
 
 ### Next work
 
-Continue CPU-based handheld alignment and moving-object removal: evaluate local alignment/optical-flow confidence, occlusion masks and robust reference selection on unequal-EV and imperfect handheld brackets. Then pursue depth-aware parallax and guided lateral capture with calibrated geometry and confidence checks. Add synthetic regression cases and real handheld datasets; preserve full-resolution float radiance and originals. Do not claim mirrorless-equivalent quality without measurements. Native GPU compute remains deferred until explicitly resumed.
+Continue CPU-based handheld alignment and moving-object removal: evaluate local alignment/optical-flow confidence, occlusion masks and robust reference selection on unequal-EV and imperfect handheld brackets. Then pursue depth-aware parallax and guided lateral capture with calibrated geometry and confidence checks. Add synthetic regression cases and real handheld datasets; preserve full-resolution float radiance and originals. Do not claim mirrorless-equivalent quality without measurements. GPU work resumed after this checkpoint.
+
+## Native GPU stacking (2026-12-18)
+
+GPU work resumed for Median, Lighten and Darken through `hdrer_stack_rows`. Android uses Vulkan with NDK glslc and iOS uses Metal. Eligible strips have 3–16 inputs and at least 8,192 pixels. Each backend reuses one buffer of about 9 MiB and checks a small result against CPU before enabling each mode. The kernel orders nonnegative float bit patterns and returns observed endpoints. CPU code averages the median pair in double precision. Unsupported inputs, contention and dispatch failures use the full-resolution CPU implementation.
+
+HDR radiance reconstruction, RAW-specific merge loops, alignment and panorama blending remain on CPU. The existing exposure shader only affects inspection. Device execution and speed gains remain unverified.

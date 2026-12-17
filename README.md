@@ -272,3 +272,9 @@ and real-device validation remain outstanding.
 ### Handheld motion limits
 
 [Consensus deghost](docs/handheld-brackets.md) can suppress transient objects when the background has stronger support. Persistent subjects may remain. Repetitive patterns can leave local alignment dependent on the global transform. Real handheld and device performance checks for these changes remain pending.
+
+## Native GPU stacking (2026-12-18)
+
+GPU work resumed for Median, Lighten and Darken through `hdrer_stack_rows`. Android uses Vulkan with NDK glslc and iOS uses Metal. Eligible strips have 3–16 inputs and at least 8,192 pixels. Each backend reuses one buffer of about 9 MiB and checks a small result against CPU before enabling each mode. The kernel orders nonnegative float bit patterns and returns observed endpoints. CPU code averages the median pair in double precision. Unsupported inputs, contention and dispatch failures use the full-resolution CPU implementation.
+
+HDR radiance reconstruction, RAW-specific merge loops, alignment and panorama blending remain on CPU. The existing exposure shader only affects inspection. Device execution and speed gains remain unverified.

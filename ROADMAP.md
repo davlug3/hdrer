@@ -277,4 +277,10 @@ Acceptance criteria:
 
 ## Current execution priority (2026-12-18)
 
-The phase roadmap above remains the long-term plan. Current approved work is CPU handheld HDR alignment and deghosting, followed by depth-aware parallax and guided capture. Native Vulkan/Metal compute is deferred; retain existing shader inspection. Continue GitHub/host-testable work without Local Commander. See `handoff.md` for implementation baseline and CI snapshot. Physical validation remains a separate acceptance gate.
+The phase roadmap above remains the long-term plan. Current approved work is CPU handheld HDR alignment and deghosting, followed by depth-aware parallax and guided capture. Native Vulkan/Metal stack acceleration has resumed. Please retain existing shader inspection. Continue GitHub/host-testable work without Local Commander. See `handoff.md` for implementation baseline and CI snapshot. Physical validation remains a separate acceptance gate.
+
+## Native GPU stacking (2026-12-18)
+
+GPU work resumed for Median, Lighten and Darken through `hdrer_stack_rows`. Android uses Vulkan with NDK glslc and iOS uses Metal. Eligible strips have 3–16 inputs and at least 8,192 pixels. Each backend reuses one buffer of about 9 MiB and checks a small result against CPU before enabling each mode. The kernel orders nonnegative float bit patterns and returns observed endpoints. CPU code averages the median pair in double precision. Unsupported inputs, contention and dispatch failures use the full-resolution CPU implementation.
+
+HDR radiance reconstruction, RAW-specific merge loops, alignment and panorama blending remain on CPU. The existing exposure shader only affects inspection. Device execution and speed gains remain unverified.
