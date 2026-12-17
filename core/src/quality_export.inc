@@ -60,7 +60,7 @@ void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t s
         emit(out,row);
     }
 }
-void write_tiff(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t w,uint32_t h,Crop crop,bool hdr){
+void write_tiff(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t w,uint32_t h,Crop crop,bool hdr,float ev=0){
     // Classic TIFF offsets are safe at the engine's 200 MP limit (1.6 GB).
     constexpr uint32_t entries=13, bits=8+2+entries*12+4, pixels=bits+8;
     uint32_t size=crop.w*crop.h*8;
@@ -78,10 +78,10 @@ void write_tiff(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t 
     Bytes row;row.reserve(size_t(crop.w)*8);
     for(uint32_t y=0;y<crop.h;++y){
         size_t start=size_t(y+crop.y)*w+crop.x;
-        if(hdr)check(hdrer_tone_u16(bgr+start*3,mask+start,crop.w,key,0,codes.data()));
+        if(hdr)check(hdrer_tone_u16(bgr+start*3,mask+start,crop.w,key,ev,codes.data()));
         else for(size_t j=0;j<size_t(crop.w)*3;++j){
             float v=bgr[start*3+j];require(std::isfinite(v));
-            v=std::clamp(v,0.f,1.f);
+            v=std::clamp(v*std::exp2(ev),0.f,1.f);
             codes[j]=uint16_t(std::lround(65535*(v<=.0031308f?12.92f*v:1.055f*std::pow(v,1.f/2.4f)-.055f)));
         }
         row.clear();

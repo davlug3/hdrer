@@ -250,10 +250,10 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       save(dir / "alignment.txt", std::to_string(stats.inliers) +
            " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
       BracketWarp residual;
-      if(c.best&&!c.direct){
+      if(c.best&&!c.direct&&(c.stack_mode<0||c.stack_tuned)&&c.local_strength>0){
         Map reference_flags(out / std::to_string(ref) / "mask.u8");
         cv::Mat reference(h,w,CV_8UC3,target->data), reference_ok(h,w,CV_8U,reference_flags.data);
-        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);
+        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);residual.strength=c.local_strength;
       }
       save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
       size_t covered = 0;
@@ -336,7 +336,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       clipped(out / "clipped.u8", area);
   size_t missing = 0, negative = 0, rejected = 0, protected_pixels=0;
   std::unique_ptr<Map> motion,expanded;
-  if(c.best&&!c.direct){
+  if(c.best&&!c.direct&&c.algorithm!=2){
     motion=std::make_unique<Map>(out/"motion.u8",area);
     expanded=std::make_unique<Map>(out/"motion-halo.u8",area);
     for(size_t j=0;j<area;++j){
@@ -350,7 +350,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto anchor=sample(best);
       for(size_t i=0;i<c.count;++i)if(i!=best&&masks[i]->ptr<uint8_t>()[j]){
         const double floor=.002/std::min(c.times[i],c.times[best]);
-        if(cv::norm(sample(i)-anchor)>.30*cv::norm(anchor)+floor){motion->ptr<uint8_t>()[j]=255;break;}
+        if(cv::norm(sample(i)-anchor)>.30*c.motion_tolerance*cv::norm(anchor)+floor){motion->ptr<uint8_t>()[j]=255;break;}
       }
     }
     cv::Mat source(s.h,s.w,CV_8U,motion->data),dest(s.h,s.w,CV_8U,expanded->data);
@@ -393,16 +393,37 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto p = colors[i]->ptr<float>() + 3 * j;
       return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
     };
+    if(c.algorithm==1&&(!expanded||expanded->ptr<uint8_t>()[j])){
+      auto usable=[&](size_t i){return masks[i]->ptr<uint8_t>()[j]!=0;};
+      auto agree=[&](size_t i,size_t k){
+        auto a=sample(i),b=sample(k);
+        return cv::norm(a-b)<=.30*c.motion_tolerance*std::min(cv::norm(a),cv::norm(b))+.002/std::min(c.times[i],c.times[k]);
+      };
+      best=hdrer::majority_anchor(c.count,best,usable,agree,[&](size_t i){return c.times[i];});
+    }
     auto anchor = sample(best);
+    // Keep the motion core sharp. Feather the two outer rings only among
+    // radiometrically consistent observations; incompatible frames cannot
+    // contribute to the transition.
+    float alpha=0;
+    if(expanded&&expanded->ptr<uint8_t>()[j]){
+      int x=int(j%s.w),y=int(j/s.w),distance=3;
+      for(int yy=std::max(0,y-2);yy<=std::min(int(s.h)-1,y+2);++yy)
+        for(int xx=std::max(0,x-2);xx<=std::min(int(s.w)-1,x+2);++xx)
+          if(motion->ptr<uint8_t>()[size_t(yy)*s.w+xx])
+            distance=std::min(distance,std::max(std::abs(xx-x),std::abs(yy-y)));
+      alpha=distance<=1||!c.feather?1.f:float(4-distance)/3.f;
+    }
     cv::Vec3d sum(0, 0, 0);
     double weight = 0;
     for (size_t i = 0; i < c.count; i++) {
       if (!masks[i]->ptr<uint8_t>()[j])
         continue;
       auto v = sample(i);
-      if(expanded&&expanded->ptr<uint8_t>()[j]&&i!=best){++rejected;continue;}
+      if(alpha>=1&&i!=best){++rejected;continue;}
       double floor = .002 / std::min(c.times[i], c.times[best]);
-      if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor) {
+      const double tolerance=(alpha>0?.12:.4)*c.motion_tolerance;
+      if (c.algorithm!=2 && cv::norm(v - anchor) > tolerance * cv::norm(anchor) + floor) {
         ++rejected;
         continue;
       }
@@ -411,9 +432,11 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       weight += c.times[i];
     }
     require(weight > 0);
-    if(expanded&&expanded->ptr<uint8_t>()[j])++protected_pixels;
+    if(alpha>0)++protected_pixels;
+    auto edited_anchor=anchor;
+    if(!c.edits.empty())c.edits[best].apply(edited_anchor.val,c.times[best]);
     for (int k = 0; k < 3; k++) {
-      double x = sum[k] / weight;
+      double x = (1-alpha)*sum[k] / weight + alpha*edited_anchor[k];
       negative += x < 0;
       require(std::isfinite(x) && x <= std::numeric_limits<float>::max());
       hdr.ptr<float>()[3 * j + k] = float(std::max(0., x));

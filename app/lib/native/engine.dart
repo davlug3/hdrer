@@ -123,7 +123,7 @@ class Engine {
           } else {
             code = lib.lookupFunction<_Create, int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf8>>, int, ffi.Pointer<ffi.Uint32>, int,int)>('hdrer_project_create_grouped')(r,p,paths.length,sizes,groups.length,method);
           }
-          if (code != 0 && (method==2 || method==4)) {
+          if (code != 0 && (method==2 || method==4 || method==6)) {
             throw StateError('RAW import failed. Check camera model, compression and sensor type. Use one RAW format with matching camera, ISO and aperture. Check shutter times for the selected workflow.');
           }
           if (code != 0) throw StateError('Project rejected (native status $code). Check photo metadata and grouping.');

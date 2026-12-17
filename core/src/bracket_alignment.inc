@@ -5,13 +5,13 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy&,const ProjectedProxy&,double
 
 struct BracketWarp {
     hdrer::WarpField field;
-    double sx=1,sy=1;
+    double sx=1,sy=1,strength=1;
     size_t controls=0;
     bool active() const {return !field.nodes.empty();}
     std::array<double,2> offset(double x,double y) const {
         if(!active())return {0,0};
         auto d=field.offset((x+.5)*sx-1,(y+.5)*sy-1);
-        return {d[0]/sx,d[1]/sy};
+        return {strength*d[0]/sx,strength*d[1]/sy};
     }
 };
 
@@ -40,8 +40,6 @@ cv::Matx33d proxy_scale(cv::Size original,cv::Size reduced){
 BracketWarp estimate_bracket_warp(const cv::Mat& source,const cv::Mat& reference,
     const cv::Matx33d& H,const cv::Mat& source_valid={},const cv::Mat& reference_valid={}){
     BracketWarp result;
-    // Keep patch memory bounded. For a very small image there is not enough
-    // room for reliable neighboring controls; retain the global transform.
     double scale=std::min(1.,1400./std::max({source.cols,source.rows,reference.cols,reference.rows}));
     auto dims=[&](cv::Size sz){return cv::Size(std::max(1,int(std::round(sz.width*scale))),
         std::max(1,int(std::round(sz.height*scale))));};
@@ -82,8 +80,7 @@ void bracket_geometry(const cv::Mat& mx,const cv::Mat& my,cv::Size source,cv::Ma
     }
 }
 
-// Match the existing conservative edge erosion, including strip halos. The
-// original source is sampled directly, never a previously resampled image.
+// Sample the original source once and preserve conservative strip-edge masks.
 void warp_bracket_u8(const cv::Mat& source,const cv::Matx33d& H,const BracketWarp& field,
     int width,int height,int first,int rows,uint8_t* color,uint8_t* valid){
     int top=std::max(0,first-1),bottom=std::min(height,first+rows+1);

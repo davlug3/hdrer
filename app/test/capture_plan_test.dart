@@ -13,6 +13,17 @@ void main() {
   test('stack frames have identical requested exposure', () {
     expect(plan(count:4,stack:true), List.filled(4,10000000));
   });
+  test('custom EV brackets retain order and unequal spacing', () {
+    expect(sensor.customExposures(100, 10000000, [1, -2, 0.5]), [20000000, 2500000, 14142136]);
+    expect(() => sensor.customExposures(100, 10000000, [0, 0]), throwsArgumentError);
+    expect(() => sensor.customExposures(100, 10000000, [double.nan]), throwsArgumentError);
+    expect(() => sensor.customExposures(100, 10000000, [10]), throwsArgumentError);
+  });
+  test('ISO bracket holds shutter constant and rejects invalid gains', () {
+    expect(sensor.isoSequence([100, 400, 200], 10000000), [10000000, 10000000, 10000000]);
+    expect(() => sensor.isoSequence([100, 100], 10000000), throwsArgumentError);
+    expect(() => sensor.isoSequence([100, 2000], 10000000), throwsArgumentError);
+  });
   test('never clips, drops, or duplicates an invalid bracket', () {
     for (final invalid in [
       () => plan(iso:49), () => plan(iso:1601),

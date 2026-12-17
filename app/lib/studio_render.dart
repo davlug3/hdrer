@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'diagnostic_log.dart';
+import 'merge_settings.dart';
 import 'native/engine.dart';
 import 'studio_validation.dart';
 import 'studio_workflow_models.dart';
@@ -42,6 +43,9 @@ class RenderPlan {
   final int method, projection, stack;
   final String? edits;
   final bool balance, level;
+  final MergeSettings settings;
+  final List<MergeSettings>? angleSettings;
+  List<MergeSettings> get bracketSettings => angleSettings ?? List.filled(groups.length, settings);
   final ValidatedProjectConfig config;
 
   RenderPlan(
@@ -53,6 +57,8 @@ class RenderPlan {
     bool calibrated = false,
     this.balance = false,
     this.level = false,
+    this.settings = const MergeSettings(),
+    this.angleSettings,
     String lens = '',
     String focal = '',
   }) : config = validateProjectCreation(
@@ -64,7 +70,14 @@ class RenderPlan {
          lensText: lens,
          focalText: focal,
        ),
-       edits = encodeEdits(groups, photos);
+       edits = encodeEdits(groups, photos) {
+    if ((method == 5 || method == 6) && (groups.length < 2 || bracketSettings.any((a) => a.algorithm.isHdr))) {
+      throw ArgumentError('Composite panoramas require non-HDR merge settings for every angle.');
+    }
+    if (angleSettings != null && angleSettings!.length != groups.length) {
+      throw ArgumentError('One settings row per angle is required.');
+    }
+  }
 
   // Source paths point at immutable, uniquely named workspace copies.
   Future<String> cached(Directory parent) async {
@@ -81,12 +94,22 @@ class RenderPlan {
       }
       sources.add(files);
     }
-    final registration = jsonEncode([2, sources, method, stack,
-      if (method == 2 && stack >= 0) edits]);
+    final useTuning = stack < 0 && method < 3;
+    final composite = method == 5 || method == 6;
+    String registrationFor(Object sources, int stack, List<MergeSettings> angles) => jsonEncode([stack >= 0 || composite ? 3 : 2, sources, method, stack,
+      if (stack >= 0 || composite) angles.map((a) => a.registrationKey).toList(),
+      if (stack < 0 && method < 3 && angles.any((a) => a.localStrength != 1))
+        angles.every((a) => a.localStrength == angles.first.localStrength)
+          ? angles.first.registrationKey : angles.map((a) => a.registrationKey).toList(),
+      if ((method == 2 && stack >= 0) || method == 6) edits]);
+    final registration = registrationFor(sources, stack, bracketSettings);
     final key = jsonEncode([registration, projection, config.focalRatio,
-      config.lensProfile, edits, 2, balance, level]);
+      config.lensProfile, edits, 2, balance, level,
+      if (useTuning) encodeBracketSettings(bracketSettings, settings.outputEv),
+      if (stack >= 0) encodeStackSettings(settings),
+      if (composite) encodeCompositeSettings(bracketSettings, settings.outputEv)]);
     final angles = <String, String>{};
-    final angleKeys = [for (final group in sources) jsonEncode([2,[group],method,-1])];
+    final angleKeys = [for (var i = 0; i < sources.length; i++) registrationFor([sources[i]], -1, [bracketSettings[i]])];
     Directory? seed;
     await for (final entry in parent.list(followLinks: false)) {
       if (entry is! Directory) continue;
@@ -108,7 +131,7 @@ class RenderPlan {
         if (data['key'] == key && done < 5 && done > 0) {
           for (var i = 0; i < groups.length; i++) {
             final dir = '${entry.path}/register${groups.length > 1 ? '/angle-$i' : ''}';
-            if (!await registrationReady(dir, groups[i].length, raw: method == 2 || method == 4)) {
+            if (!await registrationReady(dir, groups[i].length, raw: method == 2 || method == 4 || method == 6)) {
               throw const FormatException('Incomplete registration');
             }
           }
@@ -124,7 +147,7 @@ class RenderPlan {
           var valid = true;
           for (var i = 0; i < groups.length; i++) {
             final dir = '${entry.path}/register${groups.length > 1 ? '/angle-$i' : ''}';
-            if (!await registrationReady(dir, groups[i].length, raw: method == 2 || method == 4)) {
+            if (!await registrationReady(dir, groups[i].length, raw: method == 2 || method == 4 || method == 6)) {
               valid = false;
               break;
             }
@@ -177,6 +200,13 @@ class RenderPlan {
         profile: config.lensProfile,
       );
       await File('$path/quality.v1').writeAsString('1 ${balance ? 1 : 0} ${level ? 1 : 0}\n', flush: true);
+      if (stack < 0 && method < 3) {
+        await File('$path/brackets.v2').writeAsString(encodeBracketSettings(bracketSettings, settings.outputEv), flush: true);
+      }
+      if (stack >= 0) await File('$path/stack.v1').writeAsString(encodeStackSettings(settings), flush: true);
+      if (method == 5 || method == 6) {
+        await File('$path/composites.v1').writeAsString(encodeCompositeSettings(bracketSettings, settings.outputEv), flush: true);
+      }
       if (edits != null) {
         await File('$path/edits.v1').writeAsString(edits!, flush: true);
       }

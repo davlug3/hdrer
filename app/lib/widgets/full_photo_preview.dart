@@ -6,9 +6,10 @@ import '../raw_formats.dart';
 // Decode once per view, off the UI isolate. Remove the app-owned derivative
 // when the screen closes, even when the user leaves during decoding.
 class FullPhotoPreview extends StatefulWidget {
-  const FullPhotoPreview({super.key, required this.path, this.colorMatrix});
+  const FullPhotoPreview({super.key, required this.path, this.colorMatrix, this.interactive = true});
   final String path;
   final List<double>? colorMatrix;
+  final bool interactive;
 
   @override
   State<FullPhotoPreview> createState() => _FullPhotoPreviewState();
@@ -66,7 +67,7 @@ class _FullPhotoPreviewState extends State<FullPhotoPreview> {
       if (widget.colorMatrix != null) {
         image = ColorFiltered(colorFilter: ColorFilter.matrix(widget.colorMatrix!), child: image);
       }
-      return InteractiveViewer(maxScale: 16, child: image);
+      return widget.interactive ? InteractiveViewer(maxScale: 16, child: image) : image;
     },
   );
 }
