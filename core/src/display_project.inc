@@ -2,9 +2,31 @@
 // Coarse log-luminance grid gives bounded-memory local adaptation.
 // Durand-style base/detail is an approximation using range-weighted grid
 // interpolation, not a pixel-domain bilateral Durand reference port.
+struct Development {
+    bool saved=false;
+    float ev=0;
+    int tone=0;
+    double contrast=0,highlights=0,shadows=0,whites=0,blacks=0;
+    double luminance(double y) const {
+        const double t=std::max(0.,y)/(std::max(0.,y)+.18);
+        return y*std::exp2(contrast*(2*t-1)+highlights*t*t+shadows*(1-t)*(1-t)+whites*t+blacks*(1-t));
+    }
+};
+Development read_development(const std::filesystem::path& root,float legacy_ev){
+    Development d;d.ev=legacy_ev;
+    const auto path=root/"develop.v1";
+    if(!std::filesystem::exists(path))return d;
+    std::ifstream in(path);int version=0;
+    require(bool(in>>version>>d.ev>>d.tone>>d.contrast>>d.highlights>>d.shadows>>d.whites>>d.blacks)
+        &&version==1&&std::isfinite(d.ev)&&std::abs(d.ev)<=6&&d.tone>=0&&d.tone<=5);
+    for(double v:{d.contrast,d.highlights,d.shadows,d.whites,d.blacks})
+        require(std::isfinite(v)&&std::abs(v)<=1);
+    in>>std::ws;require(in.eof());d.saved=true;return d;
+}
 struct DisplayRender {
     const float* data;const uint8_t* mask;uint32_t w,h;
     bool hdr;int method,transfer;double scale=1,peak=1;
+    Development development;
     hdrer::display::Mat matrix;
     hdrer::display::Cube lut;
     std::unique_ptr<hdrer::display::IccMatrix> custom;
@@ -14,8 +36,8 @@ struct DisplayRender {
     using RGB=hdrer::display::RGB;
     RGB at(size_t i) const {auto p=data+i*3;return {p[2],p[1],p[0]};}
     DisplayRender(const float* pixels,const uint8_t* coverage,uint32_t width,uint32_t height,
-        bool isHdr,int tone,int colorSpace,int tr,float ev,const char* cube,const char* icc=nullptr):
-        data(pixels),mask(coverage),w(width),h(height),hdr(isHdr),method(tone),transfer(tr),
+        bool isHdr,int tone,int colorSpace,int tr,float ev,const char* cube,const char* icc=nullptr,Development d={}):
+        data(pixels),mask(coverage),w(width),h(height),hdr(isHdr),method(tone),transfer(tr),development(d),
         matrix(hdrer::display::conversion(0,colorSpace)),lut(cube) {
         if(icc&&*icc){custom=std::make_unique<hdrer::display::IccMatrix>(icc);matrix=custom->matrix;}
         float key=1;
@@ -26,13 +48,13 @@ struct DisplayRender {
             grid.assign(size_t(gw)*gh,0);std::vector<uint32_t> counts(grid.size());
             for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x){
                 size_t i=size_t(y)*w+x;if(!mask[i])continue;
-                const double l=hdrer::display::luma(at(i))*scale;require(std::isfinite(l));
+                const double l=development.luminance(hdrer::display::luma(at(i))*scale);require(std::isfinite(l));
                 size_t g=size_t(y/cell)*gw+x/cell;grid[g]+=std::log(std::max(1e-8,l));++counts[g];
             }
             for(size_t i=0;i<grid.size();++i)grid[i]=counts[i]?grid[i]/counts[i]:std::log(.18);
         }
         if(hdr&&method==1)for(size_t i=0;i<size_t(w)*h;++i)if(mask[i]){
-            double v=hdrer::display::luma(at(i))*scale;require(std::isfinite(v));peak=std::max(peak,v);
+            double v=development.luminance(hdrer::display::luma(at(i))*scale);require(std::isfinite(v));peak=std::max(peak,v);
         }
     }
     double local(uint32_t x,uint32_t y,double l) const {
@@ -51,7 +73,7 @@ struct DisplayRender {
     RGB pixel(uint32_t x,uint32_t y) const {
         size_t i=size_t(y)*w+x;if(!mask[i])return {0,0,0};
         auto rgb=at(i);for(double v:rgb)require(std::isfinite(v));
-        double y0=std::max(0.,hdrer::display::luma(rgb)),out=y0*scale;
+        double y0=std::max(0.,hdrer::display::luma(rgb)),out=development.luminance(y0*scale);
         if(hdr)out=hdrer::display::tone(out,peak,local(x,y,out),method);
         for(auto& v:rgb)v=y0>1e-12?v*out/y0:0;
         rgb=hdrer::display::gamut(hdrer::display::mul(matrix,rgb),out);

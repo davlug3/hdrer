@@ -139,3 +139,7 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 ### Verbose processing status
 
 [H] Native status format parsing, missing/corrupt-sidecar handling, checkpoint/operation tracking, monotonic estimated progress and cancellation state covered by Flutter tests. [D] Run a full-resolution multi-angle handheld stitch with limited storage; verify angle/row/tile counts, elapsed time, delayed-update notice, cancellation, diagnostic logs and unchanged master dimensions and quality. No physical-device performance or stall diagnosis established by this change.
+
+### Unified development controls
+
+[H] Flutter recipe serialization/validation, legacy EV precedence, preview snapshot freshness and angle gain render versus registration keys; native display smoke checks validated absolute EV and tone, non-neutral tonal rendering, invalid recipe rejection and unchanged scene-linear input/masks. [D] Verify source/angle/panorama Develop selection, reset, different scopes, TIFF versus developed PNG, no merge rerun after display edits, local diagnostics, angle radiance effect in stitched EXR, cache reuse, storage failures and legacy project migration. Real-device image quality and preview latency are unverified. CI pending at commit time.

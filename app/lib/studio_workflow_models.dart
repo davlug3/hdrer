@@ -1,4 +1,5 @@
 import 'merge_settings.dart';
+import 'development_settings.dart';
 
 class PhotoAdjustments {
   double exposureEv;
@@ -233,6 +234,7 @@ class AngleMergeGroup {
   String? projectPath;
   String? previousOutputPath;
   MergeSettings? settings;
+  DevelopmentSettings? development;
   String note;
 
   AngleMergeGroup({

@@ -3,13 +3,14 @@ import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 import 'diagnostic_log.dart';
 import 'widgets/global_status.dart';
-import 'widgets/resettable_slider.dart';
 import 'widgets/diagnostics_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
 import 'display_settings.dart';
+import 'development_settings.dart';
+import 'widgets/develop_dialog.dart';
 import 'studio_render.dart';
 import 'stage_manager.dart';
 import 'merge_settings.dart';
@@ -170,7 +171,7 @@ class _StudioState extends State<Studio> {
 
   bool balanceOverlap = false, levelHorizon = false;
   MergeSettings mergeSettings = const MergeSettings(algorithm: MergeAlgorithm.consensus);
-  double panoramaEv = 0;
+  DevelopmentSettings panoramaDevelopment = const DevelopmentSettings();
   bool calibrated = false, processing = false, busy = false;
   int tab = 0, projection = -1, stack = -1, method = 1, completed = 0, previewRevision = 0;
   int _formatFilter = 0;
@@ -284,11 +285,12 @@ class _StudioState extends State<Studio> {
           'project': w.relative(g.projectPath), 'note': g.note,
           'previous': w.relative(g.previousOutputPath),
           'settings': angleSettings(g).toJson(),
+          'development': angleDevelopment(g).toJson(),
         }],
         'method': method, 'stack': stack, 'projection': projection, 'mergeSelectionVersion': 1,
         'calibrated': calibrated, 'lens': lens.text, 'focal': focal.text,
         'balance': balanceOverlap, 'level': levelHorizon,
-        'mergeSettings': mergeSettings.toJson(), 'panoramaEv': panoramaEv,
+        'mergeSettings': mergeSettings.toJson(), 'panoramaDevelopment': panoramaDevelopment.toJson(),
         'source': _stitchSource.index, 'active': w.relative(root),
         'panorama': w.relative(stitchedOutputPath),
       });
@@ -310,6 +312,7 @@ class _StudioState extends State<Studio> {
       if (data['mergeSelectionVersion'] != 1 && data['stack'] is int && data['stack'] >= 0) {
         g.settings = g.settings!.copyWith(algorithm: MergeAlgorithm.fromStack(data['stack']));
       }
+      g.development = DevelopmentSettings.fromJson(row['development'], legacyEv: g.settings!.outputEv);
       final previous = resolve(row['previous']);
       if (previous != null && File(previous).existsSync()) {
         g.previousOutputPath = previous;
@@ -318,10 +321,13 @@ class _StudioState extends State<Studio> {
       final path = resolve(row['project']);
       if (path != null && await File('$path/project.txt').exists()) {
         g.projectPath = path;
+        final savedDevelopment = DevelopmentSettings.read(path);
+        if (savedDevelopment != null) g.development = savedDevelopment;
         final preview = '$path/preview/preview.png';
         final master = g.settings!.algorithm.isHdr ? 'panorama.hdr' : 'stack.png';
         g.merged = await Engine.completed(path) == 5 &&
           File(preview).existsSync() && File(preview).lengthSync() > 0 &&
+          (savedDevelopment == null || await savedDevelopment.previewMatches(path)) &&
           File('$path/master/$master').existsSync() && File('$path/master/$master').lengthSync() > 0;
         if (g.merged) g.mergedOutputPath = preview;
         g.note = g.merged ? row['note'] : 'Incomplete. Retry to resume.';
@@ -345,7 +351,7 @@ class _StudioState extends State<Studio> {
         stitchedOutputPath = panorama != null && File(panorama).existsSync() ? panorama : null;
         method = data['method']; stack = data['stack']; projection = data['projection'];
         mergeSettings = MergeSettings.fromJson(data['mergeSettings']);
-        panoramaEv = MergeSettings.fromJson({'outputEv': data['panoramaEv'] ?? mergeSettings.outputEv}).outputEv;
+        panoramaDevelopment = DevelopmentSettings.fromJson(data['panoramaDevelopment'], legacyEv: MergeSettings.fromJson({'outputEv': data['panoramaEv'] ?? mergeSettings.outputEv}).outputEv);
         balanceOverlap = data['balance'] == true; levelHorizon = data['level'] == true;
         calibrated = data['calibrated']; lens.text = data['lens']; focal.text = data['focal'];
         _stitchSource = StitchSourceMode.values[data['source']];
@@ -432,7 +438,7 @@ class _StudioState extends State<Studio> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       workspace=null;
-      projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; mergeSettings=const MergeSettings(algorithm: MergeAlgorithm.consensus); panoramaEv=0; lens.clear(); focal.clear();
+      projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; mergeSettings=const MergeSettings(algorithm: MergeAlgorithm.consensus); panoramaDevelopment=const DevelopmentSettings(); lens.clear(); focal.clear();
       _stitchSource=StitchSourceMode.mergedAngles;
       method=1; _formatFilter=0; stack=-1; root = null; completed = 0; _importedPhotos.clear(); _angleGroups.clear(); stitchedOutputPath = null; tab = 1;
       status = 'New project draft created. Import or capture photos.';
@@ -563,7 +569,7 @@ class _StudioState extends State<Studio> {
               for (final old in previousGroups) {
                 if (old.angleLabel == group.angleLabel && old.photoPaths.length == group.photoPaths.length &&
                     old.photoPaths.toSet().containsAll(group.photoPaths)) {
-                  group.settings = angleSettings(old); break;
+                  group.settings = angleSettings(old); group.development = angleDevelopment(old); break;
                 }
               }
             }
@@ -692,6 +698,7 @@ class _StudioState extends State<Studio> {
     setState(() {
       final previousProject = group.projectPath;
       final previousPanorama = stitchedOutputPath;
+      group.development ??= angleDevelopment(group);
       group.settings = draft;
       if (group.mergedOutputPath != null) group.previousOutputPath = group.mergedOutputPath;
       if (root == previousProject || (previousPanorama != null && root == File(previousPanorama).parent.parent.path)) {
@@ -710,20 +717,131 @@ class _StudioState extends State<Studio> {
     return true;
   }
 
-  Future<void> tunePanorama() async {
-    if (busy) return;
-    final draft = await showMergeSettings(context, mergeSettings.copyWith(outputEv: panoramaEv),
-      title: 'Panorama output exposure', panoramaOnly: true);
-    if (!mounted || draft == null || draft.outputEv == panoramaEv) return;
-    setState(() {
-      panoramaEv = draft.outputEv;
-      if (stitchedOutputPath != null && root == File(stitchedOutputPath!).parent.parent.path) {
-        root = null; completed = 0;
+  DevelopmentSettings angleDevelopment(AngleMergeGroup group) =>
+      group.development ?? DevelopmentSettings(ev: angleSettings(group).outputEv);
+
+  /// Only invalidate the derived preview checkpoint, never the scene-linear master.
+  Future<void> prepareDevelopment(String path, DevelopmentSettings settings) async {
+    await settings.write(path);
+    if (await Engine.completed(path) == 5 && !await settings.previewMatches(path)) {
+      await Engine.reset(path, 4);
+    }
+  }
+
+  Future<void> refreshDevelopment(String path, DevelopmentSettings settings, {AngleMergeGroup? group}) async {
+    await task(() async {
+      try {
+        await prepareDevelopment(path, settings);
+        if (await Engine.completed(path) == 4) {
+          _activity?.beginStage(5, 5, 'Develop preview');
+          await Engine.run(path, 4, (p) => _activity?.update(p), onDetail: (message) {
+            _activity?.describe(message);
+            DiagnosticLog.event('processing', message);
+          });
+        }
+        if (await Engine.completed(path) != 5) throw StateError('Finish the master before developing its preview.');
+        if (mounted) setState(() {
+          if (path == root) completed = 5;
+          if (group != null) {
+            group.merged = true;
+            group.mergedOutputPath = '$path/preview/preview.png';
+          }
+          previewRevision++;
+          status = 'Development applied. Linear master unchanged.';
+        });
+      } catch (_) {
+        final done = await Engine.completed(path).catchError((Object _) => 0);
+        if (mounted) setState(() {
+          if (path == root) completed = done;
+          if (group != null && done < 5) {
+            group.merged = false;
+            group.mergedOutputPath = null;
+            group.note = 'Preview incomplete. Resume to retry.';
+          }
+        });
+        rethrow;
       }
-      stitchedOutputPath = null;
-      status = 'Panorama exposure changed. Run Stitch again.';
+    }, label: 'Developing image');
+  }
+
+  Future<void> developAngle(int index) async {
+    if (busy) return;
+    final group = _angleGroups[index];
+    final prior = angleSettings(group);
+    final draft = await showDevelop(context, group.angleLabel, angleDevelopment(group), radianceEv: prior.radianceEv);
+    if (!mounted || draft == null) return;
+    final changedGain = draft.radianceEv != prior.radianceEv;
+    final changedDisplay = draft.settings.nativeRecipe != angleDevelopment(group).nativeRecipe;
+    if (!changedGain && !changedDisplay) return;
+    final path = group.projectPath;
+    final wasMerged = group.merged;
+    setState(() {
+      group.development = draft.settings;
+      if (changedGain) {
+        group.settings = prior.copyWith(radianceEv: draft.radianceEv);
+        if (group.mergedOutputPath != null) group.previousOutputPath = group.mergedOutputPath;
+        if (root == path || (stitchedOutputPath != null && root == File(stitchedOutputPath!).parent.parent.path)) {
+          root = null; completed = 0;
+        }
+        group.projectPath = null; group.merged = false; group.mergedOutputPath = null;
+        group.note = 'Radiance changed. Merge again.';
+        stitchedOutputPath = null;
+      }
     });
     await persist();
+    if (!mounted) return;
+    if (changedGain && wasMerged) {
+      await mergeAngleGroup(index);
+    } else if (!changedGain && wasMerged && path != null) {
+      await refreshDevelopment(path, draft.settings, group: group);
+    }
+  }
+
+  Future<void> tunePanorama() async {
+    if (busy) return;
+    final path = stitchedOutputPath == null ? null : File(stitchedOutputPath!).parent.parent.path;
+    final draft = await showDevelop(context, 'Panorama', panoramaDevelopment);
+    if (!mounted || draft == null || draft.settings.nativeRecipe == panoramaDevelopment.nativeRecipe) return;
+    setState(() => panoramaDevelopment = draft.settings);
+    await persist();
+    if (mounted && path != null) await refreshDevelopment(path, draft.settings);
+  }
+
+  Future<void> developActive() async {
+    if (busy || root == null) return;
+    final path = root!;
+    final index = _angleGroups.indexWhere((g) => g.projectPath == path);
+    if (index >= 0) { await developAngle(index); return; }
+    if (stitchedOutputPath != null && File(stitchedOutputPath!).parent.parent.path == path) {
+      await tunePanorama(); return;
+    }
+    final draft = await showDevelop(context, 'Current result', DevelopmentSettings.readOrLegacy(path));
+    if (mounted && draft != null) await refreshDevelopment(path, draft.settings);
+  }
+
+  Future<void> chooseDevelop() async {
+    if (busy) return;
+    final selection = await showDialog<String>(context: context, builder: (c) => SimpleDialog(
+      title: const Text('Develop · Select scope'),
+      children: [
+        for (var i = 0; i < _importedPhotos.length; i++)
+          SimpleDialogOption(onPressed: () => Navigator.pop(c, 'photo:$i'),
+            child: Text('Photo ${i+1} · ${_importedPhotos[i].fileName}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+        for (var i = 0; i < _angleGroups.length; i++)
+          SimpleDialogOption(onPressed: () => Navigator.pop(c, 'angle:$i'), child: Text(_angleGroups[i].angleLabel)),
+        SimpleDialogOption(onPressed: () => Navigator.pop(c, 'panorama'), child: const Text('Panorama')),
+        if (root != null && completed >= 4 && _angleGroups.every((g) => g.projectPath != root) && stitchedOutputPath == null)
+          SimpleDialogOption(onPressed: () => Navigator.pop(c, 'active'), child: const Text('Current result')),
+      ],
+    ));
+    if (!mounted || selection == null) return;
+    if (selection == 'panorama') { await tunePanorama(); }
+    else if (selection == 'active') { await developActive(); }
+    else {
+      final index = int.parse(selection.split(':').last);
+      if (selection.startsWith('photo:')) { await _editPhoto(index); }
+      else { await developAngle(index); }
+    }
   }
 
   Future<void> openAngleViewer(int index, {bool compare = false}) async {
@@ -737,18 +855,29 @@ class _StudioState extends State<Studio> {
           canTune: !busy, initialCompare: compare)));
       if (tune != true || !mounted) return;
       compare = true;
-      if (!await tuneMerge(angleIndex: index)) {
-        // Returning from a cancelled/unchanged settings dialog reopens the viewer.
-        if (!mounted) return;
-      }
+      await developAngle(index);
+    }
+  }
+
+  Future<void> openPanoramaViewer() async {
+    while (mounted && stitchedOutputPath != null) {
+      final preview = '${File(stitchedOutputPath!).parent.parent.path}/preview/preview.png';
+      if (!File(preview).existsSync()) return;
+      final develop = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => ResultViewer(path: preview, title: 'Panorama', canTune: !busy,
+          originals: _angleGroups.expand((g) => g.photoPaths).toList(),
+          intermediates: _angleGroups.map((g) => g.mergedOutputPath).whereType<String>().where((p) => File(p).existsSync()).toList())));
+      if (!mounted || develop != true) return;
+      await tunePanorama();
     }
   }
 
   Future<void> mergeAngleGroup(int index) => task(() async {
     final group=_angleGroups[index];
-    final settings=angleSettings(group);
+    final settings=angleSettings(group).copyWith(outputEv: 0);
     final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:settings.algorithm.stackMode,settings:settings);
     final path=await plan.cached((await ensureWorkspace()).folder);
+    await prepareDevelopment(path, angleDevelopment(group));
     await render(path,hdr:plan.stack<0,group:group,through:stepProcessing?0:null);
   }, label: 'Merging angle');
 
@@ -758,7 +887,9 @@ class _StudioState extends State<Studio> {
       if(singles.length<2 || singles.length>16) throw StateError('Select 2–16 views. Excluded photos are skipped.');
       final plan=RenderPlan(singles,_importedPhotos,method:method==2?4:3,
         projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon);
-      await render(await plan.cached((await ensureWorkspace()).folder),hdr:false,direct:true,panorama:true,through:stepProcessing?0:null);
+      final path = await plan.cached((await ensureWorkspace()).folder);
+      await prepareDevelopment(path, panoramaDevelopment);
+      await render(path,hdr:false,direct:true,panorama:true,through:stepProcessing?0:null);
       return;
     }
     if(sourceMode==StitchSourceMode.mergedAngles &&
@@ -779,9 +910,11 @@ class _StudioState extends State<Studio> {
     final hdr=choices.every((a)=>a.algorithm.isHdr);
     if(!hdr && choices.any((a)=>a.algorithm.isHdr)) throw StateError('Choose HDR for every angle or composite modes for every angle. Mixed radiance and display composites cannot be stitched as HDR.');
     final plan=RenderPlan(groups.map((g)=>g.photoPaths).toList(),_importedPhotos,
-      method:hdr?method:(method==2?6:5),projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon,settings:mergeSettings.copyWith(outputEv: panoramaEv),
+      method:hdr?method:(method==2?6:5),projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon,settings:mergeSettings.copyWith(outputEv: 0),
       angleSettings:choices);
-    await render(await plan.cached((await ensureWorkspace()).folder),hdr:hdr,direct:!hdr,panorama:true,through:stepProcessing?0:null);
+    final path = await plan.cached((await ensureWorkspace()).folder);
+    await prepareDevelopment(path, panoramaDevelopment);
+    await render(path,hdr:hdr,direct:!hdr,panorama:true,through:stepProcessing?0:null);
   }, label: 'Stitching panorama');
 
   Future<void> resume({int? through, bool rerun=false}) => task(() async {
@@ -791,6 +924,11 @@ class _StudioState extends State<Studio> {
     AngleMergeGroup? group;
     for (final g in _angleGroups) {
       if (g.projectPath == path) { group = g; break; }
+    }
+    if (group != null) {
+      await prepareDevelopment(path, angleDevelopment(group));
+    } else if (workspace != null && RegExp(r'^HDRER[245] ').hasMatch(data)) {
+      await prepareDevelopment(path, panoramaDevelopment);
     }
     await render(path,hdr:!data.startsWith('HDRER3 ')&&!direct,direct:direct,
       panorama:RegExp(r'^HDRER[245] ').hasMatch(data),
@@ -838,8 +976,6 @@ class _StudioState extends State<Studio> {
   bool cropExport = false;
   OutputSpace outputSpace = OutputSpace.srgb;
   OutputTransfer outputTransfer = OutputTransfer.srgb;
-  ToneOperator outputTone = ToneOperator.reinhard;
-  double outputEv = 0;
   String? outputLut, outputIcc;
 
   Future<void> exportQuality(int format) => task(() async {
@@ -854,8 +990,9 @@ class _StudioState extends State<Studio> {
       final file = File('${scratch.path}/export');
       DiagnosticLog.event('export', 'High bit depth format=$format crop=$cropExport');
       await Engine.exportColor(path, file.path, format, cropExport, outputSpace,
-        format == 0 ? OutputTransfer.linear : outputIcc != null ? OutputTransfer.srgb : outputTransfer, outputTone,
-        format == 0 ? 0 : outputEv, format == 0 ? null : outputLut, format == 0 ? null : outputIcc);
+        format == 0 ? OutputTransfer.linear : outputIcc != null ? OutputTransfer.srgb : outputTransfer,
+        format == 0 ? ToneOperator.reinhard : DevelopmentSettings.readOrLegacy(path).tone,
+        0, format == 0 ? null : outputLut, format == 0 ? null : outputIcc);
       await target.create(exclusive: true);
       try { await file.openRead().pipe(target.openWrite()); }
       catch (_) { await target.delete(); rethrow; }
@@ -995,7 +1132,7 @@ class _StudioState extends State<Studio> {
           trailing: Wrap(spacing: 4, children: [
             TextButton(onPressed: busy ? null : () => _viewPhoto(_importedPhotos[idx]), child: const Text('view')),
             TextButton(onPressed: busy ? null : () => _removePhoto(idx), child: const Text('remove')),
-            TextButton(onPressed: busy ? null : () => _editPhoto(idx), child: const Text('edit')),
+            TextButton(onPressed: busy ? null : () => _editPhoto(idx), child: const Text('Develop')),
           ]),
         )),
     const SizedBox(height: 14),
@@ -1036,6 +1173,7 @@ class _StudioState extends State<Studio> {
             FilledButton(onPressed: busy ? null : () => mergeAngleGroup(gIdx), child: const Text('Merge')),
             OutlinedButton.icon(onPressed: busy ? null : () => tuneMerge(angleIndex: gIdx),
               icon: const Icon(Icons.tune), label: const Text('Settings')),
+            OutlinedButton.icon(onPressed: busy ? null : () => developAngle(gIdx), icon: const Icon(Icons.exposure), label: const Text('Develop')),
             if (_angleGroups[gIdx].merged)
               OutlinedButton.icon(onPressed: busy ? null : () => openAngleViewer(gIdx, compare: true), icon: const Icon(Icons.compare), label: const Text('Compare')),
             if(_angleGroups[gIdx].merged)
@@ -1058,9 +1196,8 @@ class _StudioState extends State<Studio> {
       const Text('Use 2–16 overlapping photos, one per view. Use matching exposures for RAW. Exports 16-bit sRGB PNG. Values outside SDR range are clipped and counted.')
     else const Text('Rebuild angles from source photos using their individual settings. Use either all HDR or all composite algorithms. Reviewed angles must be merged first.'),
     const SizedBox(height: 12),
-    if (_stitchSource != StitchSourceMode.singlePhotos)
-      OutlinedButton.icon(onPressed: busy ? null : tunePanorama,
-        icon: const Icon(Icons.tune), label: const Text('Panorama output exposure')),
+    OutlinedButton.icon(onPressed: busy ? null : tunePanorama,
+        icon: const Icon(Icons.tune), label: const Text('Develop panorama')),
     const SizedBox(height: 8),
     DropdownButtonFormField<StitchSourceMode>(
       initialValue: _stitchSource,
@@ -1122,7 +1259,7 @@ class _StudioState extends State<Studio> {
       }), child: const Text('Export panorama')),
     ],
     if (preview != null && preview.existsSync())
-      InkWell(onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResultViewer(path: preview.path, title: 'Panorama', originals: _angleGroups.expand((g)=>g.photoPaths).toList(), intermediates: _angleGroups.map((g)=>g.mergedOutputPath).whereType<String>().where((p)=>File(p).existsSync()).toList()))), child: Image.file(preview, key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
+      InkWell(onTap: openPanoramaViewer, child: Image.file(preview, key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
     else if (stitchedOutputPath != null && File(stitchedOutputPath!).existsSync())
       Text('Stitched output ready: $stitchedOutputPath')
     else
@@ -1166,13 +1303,9 @@ class _StudioState extends State<Studio> {
           value: outputTransfer, items: [for(final transfer in outputSpace.transfers)
             DropdownMenuItem(value:transfer,child:Text(transfer.label))],
           onChanged: busy ? null : (v) { if(v!=null) setState(()=>outputTransfer=v); })),
-        ListTile(title: const Text('TIFF tone mapping'), trailing: DropdownButton<ToneOperator>(
-          value: outputTone,items:[for(final tone in ToneOperator.values)
-            DropdownMenuItem(value:tone,child:Text(tone.label))],
-          onChanged: busy ? null : (v) { if(v!=null) setState(()=>outputTone=v); })),
-        ListTile(title: Text('TIFF exposure '+outputEv.toStringAsFixed(1)+' EV'),
-          subtitle: ResettableSlider(value:outputEv,defaultValue:0,min:-6,max:6,divisions:48,
-            onChanged:busy?null:(v)=>setState(()=>outputEv=v))),
+        ListTile(title: const Text('Developed TIFF'),
+          subtitle: const Text('Uses the saved Develop settings. EXR ignores display development.'),
+          trailing: OutlinedButton(onPressed: busy || completed < 4 ? null : developActive, child: const Text('Develop'))),
         ListTile(title: const Text('TIFF display LUT (.cube)'),
           subtitle: Text(outputLut == null ? 'None' : File(outputLut!).uri.pathSegments.last),
           onTap: busy?null:() async {
@@ -1189,11 +1322,11 @@ class _StudioState extends State<Studio> {
           subtitle: const Text('Selected primaries/transfer, embedded ICC, coverage alpha. HDR tone mapped; SDR clamped.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(1), child: const Text('Export')))),
       ],
-      if (File('$root/preview/preview.png').existsSync())
-        Card(child: ListTile(title: const Text('Preview image (preview.png)'), subtitle: Text('$root/preview/preview.png'), trailing: FilledButton(onPressed: busy ? null : () => exportFile('preview/preview.png'), child: const Text('Export')))),
+      if (completed >= 5 && File('$root/preview/preview.png').existsSync())
+        Card(child: ListTile(title: const Text('Developed PNG (preview.png)'), subtitle: Text('$root/preview/preview.png'), trailing: FilledButton(onPressed: busy ? null : () => exportFile('preview/preview.png'), child: const Text('Export')))),
       for (final name in ['master/panorama.hdr', 'master/panorama.png', 'master/stack.png'])
         if (File('$root/$name').existsSync())
-          Card(child: ListTile(title: Text('Master output (${name.split('/').last})'), subtitle: Text('$root/$name'), trailing: FilledButton(onPressed: busy ? null : () => exportFile(name), child: const Text('Export')))),
+          Card(child: ListTile(title: Text('Original render master (${name.split('/').last})'), subtitle: Text('$root/$name'), trailing: FilledButton(onPressed: busy ? null : () => exportFile(name), child: const Text('Export')))),
       if (!File('$root/preview/preview.png').existsSync() && !File('$root/master/panorama.hdr').existsSync() && !File('$root/master/stack.png').existsSync() && !File('$root/master/panorama.png').existsSync())
         const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Run Merge or Stitch first to generate exportable outputs.'))),
     ],
@@ -1214,6 +1347,7 @@ class _StudioState extends State<Studio> {
           Text('HDRer · ${_windowTitles[tab]}'),
         ]),
         actions: [
+          IconButton(tooltip: 'Develop', icon: const Icon(Icons.tune), onPressed: busy ? null : chooseDevelop),
           IconButton(tooltip: 'Diagnostics', icon: const Icon(Icons.bug_report_outlined),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => const DiagnosticsScreen()))),

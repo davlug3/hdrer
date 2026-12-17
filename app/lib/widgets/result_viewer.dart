@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'resettable_slider.dart';
 import '../display_settings.dart';
+import '../development_settings.dart';
 import '../native/engine.dart';
 import 'full_photo_preview.dart';
 import 'global_status.dart';
@@ -47,6 +48,7 @@ class _ResultViewerState extends State<ResultViewer> {
   bool syncing = false, busy = false, histogram = false, inspect = false;
   double ev = 0, divider = .5;
   ToneOperator tone = ToneOperator.reinhard;
+  ToneOperator savedTone = ToneOperator.reinhard;
   String? lut, error, pixel;
   DisplayStats? stats;
   Size viewport = Size.zero;
@@ -71,6 +73,9 @@ class _ResultViewerState extends State<ResultViewer> {
   @override
   void initState() {
     super.initState();
+    try { savedTone = DevelopmentSettings.read(root)?.tone ?? ToneOperator.reinhard; }
+    catch (_) { /* Native render reports an invalid recipe. */ }
+    tone = savedTone;
     compare = widget.initialCompare && canCompare ? 1 : 0;
     if (hasPrevious) {
       selected = -1;
@@ -529,14 +534,14 @@ class _ResultViewerState extends State<ResultViewer> {
         ),
         Row(
           children: [
-            Expanded(child: Text('Exposure ' + ev.toStringAsFixed(1) + ' EV')),
+            Expanded(child: Text('Preview offset ' + ev.toStringAsFixed(1) + ' EV')),
             TextButton(
               onPressed: busy
                   ? null
                   : () {
                       setState(() {
                         ev = 0;
-                        tone = ToneOperator.reinhard;
+                        tone = savedTone;
                         channel = 0;
                         overlay = 0;
                         lut = null;
@@ -685,7 +690,7 @@ class _ResultViewerState extends State<ResultViewer> {
         actions: [
           if (widget.canTune)
             IconButton(
-              tooltip: 'HDR processing settings',
+              tooltip: 'Develop saved image',
               icon: const Icon(Icons.tune),
               onPressed: busy ? null : () => Navigator.pop(context, true),
             ),

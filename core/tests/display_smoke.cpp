@@ -72,6 +72,16 @@ int main(){
             }
         }
         require(image==unchanged);
+        require(!read_development(dir,2).saved&&read_development(dir,2).ev==2);
+        {std::ofstream f(dir/"develop.v1");f<<"1 -1 3 .2 -.4 .5 .1 -.2\n";}
+        const auto dev=read_development(dir,2);
+        require(dev.saved&&dev.ev==-1&&dev.tone==3);
+        DisplayRender base(image.data(),mask.data(),w,h,true,3,0,0,dev.ev,nullptr);
+        DisplayRender developed(image.data(),mask.data(),w,h,true,3,0,0,dev.ev,nullptr,nullptr,dev);
+        require(!near(base.pixel(20,20)[1],developed.pixel(20,20)[1]));
+        require(image==unchanged&&developed.pixel(0,0)==RGB{0,0,0});
+        {std::ofstream f(dir/"develop.v1");f<<"1 9 0 0 0 0 0 0\n";}
+        bool bad_recipe=false;try{read_development(dir,0);}catch(...){bad_recipe=true;}require(bad_recipe);
         // Real profile/TIFF/EXR writers, not just isolated matrix functions.
         auto be32=[](const Bytes& b,size_t i){return (uint32_t(b.at(i))<<24)|(uint32_t(b.at(i+1))<<16)|(uint32_t(b.at(i+2))<<8)|b.at(i+3);};
         for(int space=0;space<6;++space){

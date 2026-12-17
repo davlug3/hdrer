@@ -1066,3 +1066,7 @@ flowchart TD
 ```
 
 Treat this as the master specification rather than attempting every feature in a single development pass. Hardware-dependent features require capability detection and physical-device validation, particularly on Android and iOS.
+
+### Unified development controls (approved design)
+
+Capture ISO, shutter, compensation and exposure brackets remain hardware controls. Source-photo development, angle radiance correction and final display development are separate scopes accessible from Develop. Exposure normalization and overlap matching are technical operations, not artistic controls. Persist the display recipe independently of the merge cache; display changes must only regenerate preview/export derivatives, not modify scene-linear masters or EXR. Per-angle radiance gains must be applied before overlap matching and blending, with explicit invalidation of affected merge/stitch results. Temporary viewing offsets are not saved or exported. The developed PNG and default TIFF use the saved recipe and synchronized tone operator. Original render masters remain unchanged. Preserve legacy exposure settings on migration without applying them twice. Advanced color/detail/geometry controls remain source-level until implemented at appropriate developed-result scopes; live GPU previews and accurate native pre-merge proofs require separate validation.

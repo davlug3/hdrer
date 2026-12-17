@@ -169,7 +169,7 @@ struct Map{
 };
 using Photo=std::unique_ptr<hdrer_photo,decltype(&hdrer_photo_close)>;
 struct BracketTuning{float local=1.f,tolerance=1.f; bool feather=true; int algorithm=0,stack_mode=-1;};
-struct Config{bool direct=false,best=false,balance=false,level=false,feather=true,stack_tuned=false,composite=false; float local_strength=1.f,motion_tolerance=1.f,preview_ev=0.f; int algorithm=0;std::vector<BracketTuning> tuning;std::vector<hdrer::PhotoEdit> edits;size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
+struct Config{bool direct=false,best=false,balance=false,level=false,feather=true,stack_tuned=false,composite=false; float local_strength=1.f,motion_tolerance=1.f,preview_ev=0.f; int algorithm=0;std::vector<BracketTuning> tuning;std::vector<float> angle_gains;std::vector<hdrer::PhotoEdit> edits;size_t count;int method;std::vector<float> times;std::vector<size_t> groups;size_t offset=0;int stack_mode=-1;int projection=-1;double focal_ratio=0;std::vector<hdrer_rotation_camera> intrinsics;std::vector<hdrer_lens_distortion> distortion;};
 fs::path input(const fs::path& root,size_t i){return root/"input"/std::to_string(i);}
 Config config(const fs::path& root){
     std::ifstream in(root/"project.txt");std::string version;Config c{};
@@ -259,7 +259,29 @@ Config config(const fs::path& root){
             &&std::abs(c.preview_ev)<=3);
         in>>std::ws;require(in.eof());c.stack_tuned=true;
     }
+    const auto gains=root/"angle-gains.v1";
+    if(fs::exists(gains)){
+        std::ifstream in(gains);size_t count=0;
+        require(bool(in>>count)&&count==c.groups.size());
+        for(size_t i=0;i<count;++i){
+            float ev;require(bool(in>>ev)&&std::isfinite(ev)&&std::abs(ev)<=3);
+            c.angle_gains.push_back(ev);
+        }
+        in>>std::ws;require(in.eof());
+    }
     return c;
+}
+void apply_angle_gain(const fs::path& dir,float ev){
+    if(ev==0)return;
+    note("Applying angle radiance correction");
+    Map pixels(dir/"hdr.f32",0,true);
+    const double gain=std::exp2(double(ev));
+    for(size_t i=0;i<pixels.length/sizeof(float);++i){
+        const double v=pixels.ptr<float>()[i]*gain;
+        require(std::isfinite(v)&&std::abs(v)<=std::numeric_limits<float>::max());
+        pixels.ptr<float>()[i]=float(v);
+    }
+    pixels.sync();
 }
 Config angle(const Config& c,size_t i){
     Config a{};a.count=c.groups.at(i);a.method=c.method;a.direct=c.direct;a.best=c.best; a.local_strength=c.local_strength;a.motion_tolerance=c.motion_tolerance;a.feather=c.feather;a.preview_ev=c.preview_ev;a.algorithm=c.algorithm;
@@ -813,6 +835,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         auto a=angle(c,i);
         if(c.composite)merge_stack(angle_dir(root/"register",i),dir,a,s,group_tick,&gp);
         else merge(angle_dir(root/"register",i),root/"calibrate/response.f32",dir,a,s,group_tick,&gp);
+        if(!c.angle_gains.empty())apply_angle_gain(dir,c.angle_gains[i]);
         auto hdr=std::make_unique<Map>(dir/"hdr.f32",0,c.balance),mask=std::make_unique<Map>(dir/"mask.u8");
         size_t area=size_t(s.w)*s.h;
         require(hdr->length==area*3*sizeof(float)&&mask->length==area);
@@ -938,6 +961,38 @@ void master(const fs::path& root,const fs::path& out,Size s,hdrer_project_progre
 }
 #include "quality_export.inc"
 #include "display_project.inc"
+void developed_preview(const fs::path& root,const fs::path& out,Size s,bool hdr,
+    const Development& d,hdrer_project_progress cb,void* ctx){
+    Map data(root/"merge/hdr.f32"),mask(root/"merge/mask.u8");
+    const size_t area=size_t(s.w)*s.h;
+    require(data.length==area*12&&mask.length==area);
+    note("Preparing saved development settings");
+    DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,hdr,d.tone,0,0,d.ev,nullptr,nullptr,d);
+    {
+        Map mapped(out/"scratch.u16",area*6);
+        for(uint32_t y=0;y<s.h;++y){
+            if(y%32==0){
+                note(counter("Developing preview row",y+1,s.h),true);
+                tick(cb,ctx,y,s.h);
+            }
+            for(uint32_t x=0;x<s.w;++x){
+                const auto rgb=render.pixel(x,y);
+                const size_t i=(size_t(y)*s.w+x)*3;
+                for(int ch=0;ch<3;++ch)mapped.ptr<uint16_t>()[i+ch]=uint16_t(std::lround(hdrer::display::clamp(rgb[2-ch])*65535));
+            }
+        }
+        cv::Mat im(int(s.h),int(s.w),CV_16UC3,mapped.data);
+        note("Encoding developed 16-bit PNG");
+        require(cv::imwrite((out/"preview.png").string(),im));
+        const double scale=std::min(1.,1280./std::max(s.w,s.h));
+        cv::Mat small,thumbnail;
+        cv::resize(im,small,cv::Size(std::max(1,int(s.w*scale)),std::max(1,int(s.h*scale))),0,0,cv::INTER_AREA);
+        small.convertTo(thumbnail,CV_8UC3,1./257.);
+        require(cv::imwrite((out/"thumbnail.png").string(),thumbnail));
+    }
+    fs::remove(out/"scratch.u16");
+    fs::copy_file(root/"develop.v1",out/"development.snapshot");
+}
 void preview(const fs::path& root,const fs::path& out,Size s,float ev,hdrer_project_progress cb,void* ctx){
     Map hdr(root/"merge/hdr.f32"),mask(root/"merge/mask.u8");
     size_t area=size_t(s.w)*s.h;require(hdr.length==area*3*sizeof(float)&&mask.length==area);
@@ -1104,10 +1159,13 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
                 if(c.stack_mode>=0)merge_stack(registration,tmp,c,registered_size(registration,c),cb,ctx);
                 else if(grouped)compose_grouped(r,tmp,c,cb,ctx);
                 else merge(registration,r/"calibrate/response.f32",tmp,c,registered_size(registration,c),cb,ctx);
+                if(!grouped&&!c.angle_gains.empty())apply_angle_gain(tmp,c.angle_gains.front());
             }else{
                 note(stage==3?"Writing full-resolution master":"Generating display preview");
                 auto s=registered_size(grouped?r/"merge":registration,c);
-                if(c.stack_mode>=0||c.direct||c.composite)stack_png(r,tmp,s,stage==4,cb,ctx,c.direct||c.composite,c.preview_ev);
+                if(stage==4&&fs::exists(r/"develop.v1"))
+                    developed_preview(r,tmp,s,c.stack_mode<0&&!c.direct&&!c.composite,read_development(r,c.preview_ev),cb,ctx);
+                else if(c.stack_mode>=0||c.direct||c.composite)stack_png(r,tmp,s,stage==4,cb,ctx,c.direct||c.composite,c.preview_ev);
                 else{
                     if(stage==3)master(r,tmp,s,cb,ctx);
                     if(stage==4)preview(r,tmp,s,c.preview_ev,cb,ctx);
@@ -1197,8 +1255,9 @@ extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,
         auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
         Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
         size_t area=size_t(s.w)*s.h;require(data.length==area*12&&mask.length==area);
+        const auto d=read_development(r,c.preview_ev);
         DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,
-            c.stack_mode<0&&!c.direct&&!c.composite,tone,0,0,ev+c.preview_ev,lut);
+            c.stack_mode<0&&!c.direct&&!c.composite,tone,0,0,ev+d.ev,lut,nullptr,d);
         hdrer_view_stats report{};report.width=s.w;report.height=s.h;
         int fd=open(dest.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
         require(fd>=0);created=true;close(fd);
@@ -1247,7 +1306,8 @@ extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* pat
         std::ofstream out(dest,std::ios::binary|std::ios::trunc);require(bool(out));
         if(format==0)write_exr(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,region,space);
         else{
-            DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,c.stack_mode<0&&!c.direct&&!c.composite,tone,space,transfer,ev+c.preview_ev,lut,icc);
+            const auto d=read_development(r,c.preview_ev);
+            DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,c.stack_mode<0&&!c.direct&&!c.composite,tone,space,transfer,ev+d.ev,lut,icc,d);
             write_color_tiff(out,render,region,space,transfer);
         }
         out.close();require(bool(out));return HDRER_OK;

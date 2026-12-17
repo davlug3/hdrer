@@ -15,7 +15,10 @@ void main() {
     expect(MergeSettings.fromJson({'localStrength': 3}).localStrength, 1);
     expect(tuned.registrationKey, isNot(defaults.registrationKey));
     expect(tuned.copyWith(outputEv: 2).registrationKey, tuned.registrationKey);
-    expect(tuned.copyWith(outputEv: 2).renderKey, isNot(tuned.renderKey));
+    expect(tuned.copyWith(outputEv: 2).renderKey, tuned.renderKey);
+    expect(tuned.copyWith(radianceEv: 2).renderKey, isNot(tuned.renderKey));
+    expect(tuned.copyWith(radianceEv: 2).registrationKey, tuned.registrationKey);
+    expect(MergeSettings.fromJson(tuned.copyWith(radianceEv: 1.5).toJson()).radianceEv, 1.5);
   });
 
   test('each angle has independent algorithm and geometry; panorama EV is shared', () {
@@ -57,7 +60,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Apply settings'));
     await tester.pumpAndSettle();
-    expect(result?.nativeConfig, const MergeSettings().nativeConfig);
+    expect(result?.nativeConfig, const MergeSettings(outputEv: 2).nativeConfig);
   });
 
   testWidgets('comparison has two linked zoom controllers', (tester) async {

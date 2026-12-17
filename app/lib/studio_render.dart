@@ -109,6 +109,7 @@ class RenderPlan {
     final registration = registrationFor(sources, stack, bracketSettings);
     final key = jsonEncode([registration, projection, config.focalRatio,
       config.lensProfile, edits, 2, balance, level,
+      if (bracketSettings.any((a) => a.radianceEv != 0)) bracketSettings.map((a) => a.radianceEv).toList(),
       if (useTuning) encodeBracketSettings(bracketSettings, settings.outputEv),
       if (stack >= 0) encodeStackSettings(settings),
       if (composite) encodeCompositeSettings(bracketSettings, settings.outputEv)]);
@@ -211,6 +212,9 @@ class RenderPlan {
       if (stack >= 0) await File('$path/stack.v1').writeAsString(encodeStackSettings(settings), flush: true);
       if (method == 5 || method == 6) {
         await File('$path/composites.v1').writeAsString(encodeCompositeSettings(bracketSettings, settings.outputEv), flush: true);
+      }
+      if (bracketSettings.any((a) => a.radianceEv != 0)) {
+        await File('$path/angle-gains.v1').writeAsString('${bracketSettings.length}\n${bracketSettings.map((a) => a.radianceEv).join(' ')}\n', flush: true);
       }
       if (edits != null) {
         await File('$path/edits.v1').writeAsString(edits!, flush: true);
