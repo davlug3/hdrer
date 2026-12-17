@@ -190,6 +190,7 @@ private final class ProVideoView: NSObject, FlutterPlatformView, AVCaptureFileOu
             p.device.automaticallyAdjustsVideoHDREnabled = false
             if p.format.isVideoHDRSupported { p.device.isVideoHDREnabled = false }
             if p.device.isFocusModeSupported(.continuousAutoFocus) { p.device.focusMode = .continuousAutoFocus }
+            if p.device.isExposureModeSupported(.continuousAutoExposure) { p.device.exposureMode = .continuousAutoExposure }
             p.device.unlockForConfiguration()
         } catch {
             session.commitConfiguration(); self.error(reply, error.localizedDescription); return
@@ -217,8 +218,11 @@ private final class ProVideoView: NSObject, FlutterPlatformView, AVCaptureFileOu
     private func manualLimits(_ p: Profile) -> [String: Any] {
         guard p.device.isExposureModeSupported(.custom),
               p.device.isExposureModeSupported(.continuousAutoExposure) else { return [:] }
-        let minNs = Int64(ceil(p.format.minExposureDuration.seconds*1e9))
-        let maxNs = min(Int64(floor(p.format.maxExposureDuration.seconds*1e9)), 1_000_000_000/Int64(p.fps))
+        let minimum = p.format.minExposureDuration.seconds
+        let maximum = p.format.maxExposureDuration.seconds
+        guard minimum.isFinite, maximum.isFinite, minimum > 0, maximum < Double(Int64.max)/1e9 else { return [:] }
+        let minNs = Int64(ceil(minimum*1e9))
+        let maxNs = min(Int64(floor(maximum*1e9)), 1_000_000_000/Int64(p.fps))
         let minISO = Int(ceil(p.format.minISO)), maxISO = Int(floor(p.format.maxISO))
         guard minNs > 0, maxNs >= minNs, minISO > 0, maxISO >= minISO else { return [:] }
         return ["minIso":minISO,"maxIso":maxISO,"minNs":minNs,"maxNs":maxNs]
@@ -284,7 +288,11 @@ private final class ProVideoView: NSObject, FlutterPlatformView, AVCaptureFileOu
             session.removeInput(input); audioInput = nil
             session.commitConfiguration()
         }
-        guard p.device.activeFormat == p.format, let conn = movie.connection(with: .video),
+        let frameDuration = CMTime(value: 1, timescale: CMTimeScale(p.fps))
+        guard p.device.activeFormat == p.format,
+              p.device.activeVideoMinFrameDuration == frameDuration,
+              p.device.activeVideoMaxFrameDuration == frameDuration,
+              let conn = movie.connection(with: .video),
               movie.availableVideoCodecTypes.contains(requested),
               movie.supportedOutputSettingsKeys(for: conn).contains(AVVideoCodecKey),
               !wantsStabilize || conn.isVideoStabilizationSupported else {

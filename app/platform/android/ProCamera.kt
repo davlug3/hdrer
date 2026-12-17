@@ -184,7 +184,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             awbLock = call.argument<Boolean>("awbLock") ?: false
                             require(!awbLock || info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true)
                             aperture = call.argument<Number>("aperture")?.toFloat()
-                            aperture?.let { require(it in (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: floatArrayOf())) }
+                            aperture?.let { requested ->
+                                require((info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: floatArrayOf()).any { candidate -> candidate == requested })
+                            }
                             val quality = call.argument<Number>("quality")?.toInt() ?: 100
                             require(quality in 1..100)
                             jpegQuality = quality.toByte()
