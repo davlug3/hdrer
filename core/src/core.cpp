@@ -245,12 +245,6 @@ extern "C" hdrer_status hdrer_estimate_dynamic_range(const float* bgr,
     float* range_stops){
     if(!bgr||!min_stops||!max_stops||!range_stops||!pixels||
         pixels>4194304)return HDRER_INVALID_ARGUMENT;
-    if(coverage){
-        for(size_t i=0;i<pixels;++i){
-            if(!std::isfinite(min_stops[i])||!std::isfinite(max_stops[i])||
-                !std::isfinite(range_stops[i]))return HDRER_NUMERIC_ERROR;
-        }
-    }
     try{
         float lo=std::numeric_limits<float>::max(),hi=-std::numeric_limits<float>::max();
         size_t n=0;
@@ -291,9 +285,8 @@ extern "C" hdrer_status hdrer_merge_rows_extended(const hdrer_frame* frames,
     for(size_t i=0;i<count;++i){
         const auto& f=frames[i];
         if(!f.bgr||!f.mask||!std::isfinite(f.seconds)||f.seconds<=0||
-           f.bgr_stride<size_t(width)*3||f.mask_stride<width||
-           (height>1&&(f.bgr_stride>(SIZE_MAX-size_t(width)*3)/(height-1)&&
-                        f.mask_stride>(SIZE_MAX-width)/(height-1))))
+           !valid_stride(f.bgr_stride,size_t(width)*3,height)||
+           !valid_stride(f.mask_stride,width,height))
             return HDRER_INVALID_ARGUMENT;
     }
     try{
