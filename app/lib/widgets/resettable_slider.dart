@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 /// Preserves Flutter's normal slider semantics, keyboard control and dragging.
 /// Observe the pointer rather than compete with Slider in the gesture arena.
