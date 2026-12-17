@@ -78,42 +78,44 @@ class PhotoAdjustments {
     this.rotate = 0.0,
   });
 
-  PhotoAdjustments copy() => PhotoAdjustments(
-    exposureEv: exposureEv,
-    contrast: contrast,
-    highlights: highlights,
-    shadows: shadows,
-    whites: whites,
-    blacks: blacks,
-    temperature: temperature,
-    tint: tint,
-    vibrance: vibrance,
-    saturation: saturation,
-    clarity: clarity,
-    dehaze: dehaze,
-    sharpness: sharpness,
-    texture: texture,
-    luminanceNr: luminanceNr,
-    chrominanceNr: chrominanceNr,
-    lensDistortion: lensDistortion,
-    lensVignette: lensVignette,
-    warmth: warmth,
-    rgbCurveR: rgbCurveR,
-    rgbCurveG: rgbCurveG,
-    rgbCurveB: rgbCurveB,
-    hslHue: hslHue,
-    hslSaturation: hslSaturation,
-    hslLightness: hslLightness,
-    levelsBlack: levelsBlack,
-    levelsGamma: levelsGamma,
-    levelsWhite: levelsWhite,
-    cropEnabled: cropEnabled,
-    cropX: cropX,
-    cropY: cropY,
-    cropWidth: cropWidth,
-    cropHeight: cropHeight,
-    rotate: rotate,
-  );
+  /// Shared native/workspace row format. Keep existing field order stable.
+  List<double> get values => [
+    exposureEv, contrast, highlights, shadows, whites, blacks,
+    temperature, tint, vibrance, saturation, clarity, dehaze, sharpness,
+    texture, luminanceNr, chrominanceNr, lensDistortion, lensVignette,
+    warmth, rgbCurveR, rgbCurveG, rgbCurveB, hslHue, hslSaturation,
+    hslLightness, levelsBlack, levelsGamma, levelsWhite,
+    cropEnabled ? 1.0 : 0.0, cropX, cropY, cropWidth, cropHeight, rotate,
+  ];
+
+  factory PhotoAdjustments.fromValues(List<num> source) {
+    var v = source.map((x) => x.toDouble()).toList();
+    if (v.length == 6) {
+      final old = v;
+      v = List<double>.filled(19, 0);
+      v.setRange(0, 4, old);
+      v[18] = old[4];
+      v[9] = old[5];
+    }
+    double get(int i, double fallback) => i < v.length ? v[i] : fallback;
+    return PhotoAdjustments(
+      exposureEv: get(0, 0), contrast: get(1, 0), highlights: get(2, 0),
+      shadows: get(3, 0), whites: get(4, 0), blacks: get(5, 0),
+      temperature: get(6, 0), tint: get(7, 0), vibrance: get(8, 0),
+      saturation: get(9, 0), clarity: get(10, 0), dehaze: get(11, 0),
+      sharpness: get(12, 0), texture: get(13, 0),
+      luminanceNr: get(14, 0), chrominanceNr: get(15, 0),
+      lensDistortion: get(16, 0), lensVignette: get(17, 0), warmth: get(18, 0),
+      rgbCurveR: get(19, 0), rgbCurveG: get(20, 0), rgbCurveB: get(21, 0),
+      hslHue: get(22, 0), hslSaturation: get(23, 0), hslLightness: get(24, 0),
+      levelsBlack: get(25, 0), levelsGamma: get(26, 1),
+      levelsWhite: get(27, 1), cropEnabled: get(28, 0) == 1,
+      cropX: get(29, 0), cropY: get(30, 0), cropWidth: get(31, 1),
+      cropHeight: get(32, 1), rotate: get(33, 0),
+    );
+  }
+
+  PhotoAdjustments copy() => PhotoAdjustments.fromValues(values);
 
   bool get isModified =>
       exposureEv.abs() > 0.001 ||
@@ -194,13 +196,28 @@ class ImportedPhotoItem {
   String angleLabel;
   String exposureLabel;
   final PhotoAdjustments adjustments;
+  final List<PhotoAdjustments> adjustmentHistory;
 
   ImportedPhotoItem({
     required this.path,
     required this.angleLabel,
     required this.exposureLabel,
     PhotoAdjustments? adjustments,
-  }) : adjustments = adjustments ?? PhotoAdjustments();
+    List<PhotoAdjustments> adjustmentHistory = const [],
+  }) : adjustments = adjustments ?? PhotoAdjustments(),
+       adjustmentHistory = adjustmentHistory.map((a) => a.copy()).toList();
+
+  ImportedPhotoItem copy() => ImportedPhotoItem(
+    path: path, angleLabel: angleLabel, exposureLabel: exposureLabel,
+    adjustments: adjustments.copy(), adjustmentHistory: adjustmentHistory,
+  );
+
+  ImportedPhotoItem withAdjustments(PhotoAdjustments next) {
+    final history = [...adjustmentHistory, adjustments.copy()];
+    return ImportedPhotoItem(path: path, angleLabel: angleLabel,
+      exposureLabel: exposureLabel, adjustments: next.copy(),
+      adjustmentHistory: history.skip(history.length > 20 ? history.length - 20 : 0).toList());
+  }
 
   String get fileName {
     final normalized = path.replaceAll('\\', '/');
@@ -347,43 +364,6 @@ String? encodeEdits(List<List<String>> groups, List<ImportedPhotoItem> photos) {
       .map((path) => lookup[path]!)
       .toList();
   if (!ordered.any((a) => a.isModified)) return null;
-  final rows = ordered.map(
-    (a) => [
-      a.exposureEv,
-      a.contrast,
-      a.highlights,
-      a.shadows,
-      a.whites,
-      a.blacks,
-      a.temperature,
-      a.tint,
-      a.vibrance,
-      a.saturation,
-      a.clarity,
-      a.dehaze,
-      a.sharpness,
-      a.texture,
-      a.luminanceNr,
-      a.chrominanceNr,
-      a.lensDistortion,
-      a.lensVignette,
-      a.warmth,
-      a.rgbCurveR,
-      a.rgbCurveG,
-      a.rgbCurveB,
-      a.hslHue,
-      a.hslSaturation,
-      a.hslLightness,
-      a.levelsBlack,
-      a.levelsGamma,
-      a.levelsWhite,
-      a.cropEnabled ? 1.0 : 0.0,
-      a.cropX,
-      a.cropY,
-      a.cropWidth,
-      a.cropHeight,
-      a.rotate,
-    ].join(' '),
-  );
+  final rows = ordered.map((a) => a.values.join(' '));
   return '${ordered.length}\n${rows.join('\n')}\n';
 }

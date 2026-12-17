@@ -514,16 +514,12 @@ class _StudioState extends State<Studio> {
   Future<void> _editPhoto(int index) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final updated = await Navigator.of(context).push<PhotoAdjustments>(MaterialPageRoute(builder: (_) => PhotoEditView(photo: _importedPhotos[index])));
-    if (updated != null && mounted) {
+    if (updated != null && mounted &&
+        updated.values.join(' ') != _importedPhotos[index].adjustments.values.join(' ')) {
       setState(() {
         invalidate(regroup:false,changed:_importedPhotos[index].path);
-        _importedPhotos[index].adjustments
-          ..exposureEv = updated.exposureEv
-          ..contrast = updated.contrast
-          ..highlights = updated.highlights
-          ..shadows = updated.shadows
-          ..warmth = updated.warmth
-          ..saturation = updated.saturation;
+        final photo = _importedPhotos[index];
+        _importedPhotos[index] = photo.withAdjustments(updated);
         status = 'Updated pre-process settings for ${_importedPhotos[index].fileName}.';
       });
       await persist();
@@ -531,9 +527,7 @@ class _StudioState extends State<Studio> {
   }
 
   Future<void> analyzeImported() => task(() async {
-    final draft=_importedPhotos.map((p)=>ImportedPhotoItem(path:p.path,
-        angleLabel:p.angleLabel,exposureLabel:p.exposureLabel,
-        adjustments:p.adjustments.copy())).toList();
+    final draft=_importedPhotos.map((p)=>p.copy()).toList();
     final message=await detectGroups(draft);
     if(!mounted) return;
     setState((){
@@ -573,7 +567,14 @@ class _StudioState extends State<Studio> {
       ),
     ));
   }
-  Future<void> render(String path,{required bool hdr, bool direct=false, bool panorama=false, AngleMergeGroup? group}) async {
+  bool stepProcessing = false;
+  static const checkpointNames = [
+    'Register / align', 'Calibrate response', 'Merge / stitch',
+    'Write master', 'Generate preview',
+  ];
+
+  Future<void> render(String path,{required bool hdr, bool direct=false,
+      bool panorama=false, AngleMergeGroup? group, int? through, bool rerun=false}) async {
     final flag=File('$path/.flutter-cancel');
     if(await flag.exists()) await flag.delete();
     if(!mounted) return;
@@ -594,8 +595,25 @@ class _StudioState extends State<Studio> {
     });
     try {
       await persist();
-      final isRaw = _importedPhotos.any((p) => supportedRawName(p.path));
+      final project = await File('$path/project.txt').readAsString();
+      final kind = project.split(' ')[2];
+      final isRaw = ['2', '4', '6'].contains(kind);
       final pipeline = StagePipeline(path, isPanorama: panorama, isRaw: isRaw);
+      if (through != null) {
+        if (rerun) { pipeline.invalidateCheckpoint(through); }
+        await pipeline.runCheckpoint(through, (p) {
+          if (mounted) setState(() => progress = p);
+        });
+        final done = await Engine.completed(path);
+        if (done < 5) {
+          if (mounted) setState(() {
+            completed = done;
+            status = '${checkpointNames[done - 1]} completed.';
+            if (group != null) group.note = 'Checkpoint $done of 5 completed.';
+          });
+          return;
+        }
+      }
       final preview=await finishRender(path,(p){
         if(mounted) setState(()=>progress=p);
       },hdr:hdr,direct:direct,pipeline:pipeline);
@@ -619,7 +637,7 @@ class _StudioState extends State<Studio> {
     } finally {
       if(mounted) { setState((){
         processing=false;
-        if(group!=null && !group.merged)group.note='Incomplete. Retry to resume.';
+        if(group!=null && !group.merged && through == null)group.note='Incomplete. Retry to resume.';
       }); }
       if(await flag.exists()) await flag.delete();
       await refresh();
@@ -696,7 +714,7 @@ class _StudioState extends State<Studio> {
     final settings=angleSettings(group);
     final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:settings.algorithm.stackMode,settings:settings);
     final path=await plan.cached((await ensureWorkspace()).folder);
-    await render(path,hdr:plan.stack<0,group:group);
+    await render(path,hdr:plan.stack<0,group:group,through:stepProcessing?0:null);
   });
 
   Future<void> runStitch({required StitchSourceMode sourceMode}) => task(() async {
@@ -705,7 +723,7 @@ class _StudioState extends State<Studio> {
       if(singles.length<2 || singles.length>16) throw StateError('Select 2–16 views. Excluded photos are skipped.');
       final plan=RenderPlan(singles,_importedPhotos,method:method==2?4:3,
         projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon);
-      await render(await plan.cached((await ensureWorkspace()).folder),hdr:false,direct:true,panorama:true);
+      await render(await plan.cached((await ensureWorkspace()).folder),hdr:false,direct:true,panorama:true,through:stepProcessing?0:null);
       return;
     }
     if(sourceMode==StitchSourceMode.mergedAngles &&
@@ -728,16 +746,59 @@ class _StudioState extends State<Studio> {
     final plan=RenderPlan(groups.map((g)=>g.photoPaths).toList(),_importedPhotos,
       method:hdr?method:(method==2?6:5),projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon,settings:mergeSettings.copyWith(outputEv: panoramaEv),
       angleSettings:choices);
-    await render(await plan.cached((await ensureWorkspace()).folder),hdr:hdr,direct:!hdr,panorama:true);
+    await render(await plan.cached((await ensureWorkspace()).folder),hdr:hdr,direct:!hdr,panorama:true,through:stepProcessing?0:null);
   });
 
-  Future<void> resume() => task(() async {
+  Future<void> resume({int? through, bool rerun=false}) => task(() async {
     final path=root!;
     final data=await File('$path/project.txt').readAsString();
     final direct=['3','4','5','6'].contains(data.split(' ')[2]);
+    AngleMergeGroup? group;
+    for (final g in _angleGroups) {
+      if (g.projectPath == path) { group = g; break; }
+    }
     await render(path,hdr:!data.startsWith('HDRER3 ')&&!direct,direct:direct,
-      panorama:RegExp(r'^HDRER[245] ').hasMatch(data));
+      panorama:RegExp(r'^HDRER[245] ').hasMatch(data),
+      group:group, through:through,rerun:rerun);
   });
+
+  Future<void> _rerunCheckpoint(int checkpoint) async {
+    final yes = await showDialog<bool>(context: context, builder: (context) =>
+      AlertDialog(title: const Text('Rerun checkpoint?'),
+        content: const Text('This replaces generated results from this checkpoint onward. Original photos are preserved.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Rerun')),
+        ]));
+    if (yes == true && mounted) {
+      await resume(through:checkpoint,rerun:true);
+    }
+  }
+
+  Widget _checkpointControls() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SwitchListTile(title: const Text('Process one checkpoint at a time'),
+        subtitle: const Text('Start with registration; then run the remaining steps individually.'),
+        value: stepProcessing,
+        onChanged: busy ? null : (v) => setState(() => stepProcessing = v)),
+      if (root != null && !processing) ...[
+        for (var i=0; i<checkpointNames.length; i++)
+          ListTile(
+            dense: true,
+            leading: Icon(i<completed?Icons.check_circle_outline:Icons.radio_button_unchecked),
+            title: Text(checkpointNames[i]),
+            trailing: TextButton(
+              onPressed: busy ? null : i<completed ? () => _rerunCheckpoint(i)
+                  : i==completed ? () => resume(through:i) : null,
+              child: Text(i<completed?'Rerun':'Run'),
+            ),
+          ),
+        if(completed<5)
+          OutlinedButton(onPressed:busy?null:()=>resume(),child:const Text('Resume all')),
+      ],
+    ],
+  );
 
   bool cropExport = false;
 
@@ -905,6 +966,7 @@ class _StudioState extends State<Studio> {
     Text('Merge', style: Theme.of(context).textTheme.titleLarge),
     const SizedBox(height: 12),
     const Text('Choose HDR or a composite algorithm for each angle.'),
+    _checkpointControls(),
     if(processing && root!=null)
       OutlinedButton(onPressed:()=>File('$root/.flutter-cancel').writeAsString('cancel'),child:const Text('Cancel')),
     if(root!=null && completed<5 && _angleGroups.isEmpty)
@@ -949,6 +1011,7 @@ class _StudioState extends State<Studio> {
 
   Widget _buildStitchWindow(File? preview) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Text('Stitch', style: Theme.of(context).textTheme.titleLarge),
+    _checkpointControls(),
     if (_stitchSource == StitchSourceMode.singlePhotos)
       const Text('Use 2–16 overlapping photos, one per view. Use matching exposures for RAW. Exports 16-bit sRGB PNG. Values outside SDR range are clipped and counted.')
     else const Text('Rebuild angles from source photos using their individual settings. Use either all HDR or all composite algorithms. Reviewed angles must be merged first.'),

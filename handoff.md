@@ -3,7 +3,7 @@
 **Date:** Thu Dec 17 2026  
 **Repository:** /home/dave/hdrer  
 **Branch:** main (pushed to origin/main at commit 2a7466a)  
-**Status:** Phase 3 (Processing Workflow & Editor) substantially complete; Phase 4 not started
+**Status:** Phase 3 handoff blockers addressed; strict SPEC acceptance still partial. Phase 4 not started.
 
 ---
 
@@ -167,3 +167,18 @@ cd /home/dave/hdrer/app && dart run ffigen --config ffigen.yaml
 - The ffigen-generated bindings require `libclang.so` at `/usr/lib/llvm-21/lib/libclang.so` (installed manually via .deb extraction).
 - `DESIGN.md`, `SPECIFICATION.md`, `UI.md`, `UX.md` were pre-existing and manually modified — committed in `2a7466a`.
 - Python/Termux code in root is legacy reference only — not a deployment target per SPEC §1.6.
+
+---
+
+## Follow-up — Phase 3 handoff checkpoint (2026-12-17)
+
+The work below supersedes the old immediate-blocker list above:
+
+- Fixed cross-language 34-field edit serialization (also reads 6/19-field legacy rows), all-field Apply, and HDR-safe curves/HSL/levels.
+- Render uses five real native transactional checkpoints in order, resumes from validated disk markers, caches compatible registration/calibration, and supports checkpoint-by-checkpoint UI, confirmed rerun and cancel. The 13 spec stages are **not** separately executable yet; required native operations cannot be skipped.
+- Native rotation/crop coverage masks/manual radial lens correction/vignette and bounded local detail/noise reduction work on generated data, not originals. Presets, copy/paste, undo/redo and persistent bounded history implemented. Preview is approximate.
+- OpenCV 5.1 Android SDK build initially exposed missing AKAZE and video linkage. Retain ABI symbol with explicit invalid/unsupported response for AKAZE; auto selection uses SIFT/ORB and verified fallback; link video explicitly. No OpenCV downgrade.
+- Tests: 69 Flutter, 5 CTest and 123 legacy Python passed. Android ARM64 OpenCV 5.1 + LibRaw build passes. Host full photo module parity and physical device validation pending; desktop OpenCV source build is blocked by WSL CMake resolving Windows MinGW codec headers. Generated FFI analyzer warnings and existing lint diagnostics remain.
+- Remaining SPEC gaps: separate native operations for all applicable stages, native WYSIWYG preview, local/gradient/brush masks, color wheels, perspective/upright, Lensfun and named virtual-copy comparisons. See ROADMAP.md for accurate acceptance state.
+
+Do not commit the downloaded .deb files. This follow-up is recorded in Git history with the implementation and test updates.

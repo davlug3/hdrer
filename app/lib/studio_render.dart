@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'diagnostic_log.dart';
 import 'merge_settings.dart';
 import 'native/engine.dart';
 import 'stage_manager.dart';
@@ -97,12 +96,16 @@ class RenderPlan {
     }
     final useTuning = stack < 0 && method < 3;
     final composite = method == 5 || method == 6;
-    String registrationFor(Object sources, int stack, List<MergeSettings> angles) => jsonEncode([stack >= 0 || composite ? 3 : 2, sources, method, stack,
+    final geometry = edits?.trim().split('\n').skip(1).map((row) =>
+        [double.parse(row.split(' ')[16]), ...row.split(' ').skip(28).map(double.parse)]).toList();
+    final hasGeometry = geometry?.any((row) => row[0] != 0 || row[1] == 1 || row.last != 0) ?? false;
+    String registrationFor(Object sources, int stack, List<MergeSettings> angles) => jsonEncode([5, sources, method, stack,
+      if (hasGeometry) geometry,
       if (stack >= 0 || composite) angles.map((a) => a.registrationKey).toList(),
       if (stack < 0 && method < 3 && angles.any((a) => a.localStrength != 1))
         angles.every((a) => a.localStrength == angles.first.localStrength)
           ? angles.first.registrationKey : angles.map((a) => a.registrationKey).toList(),
-      if ((method == 2 && stack >= 0) || method == 6) edits]);
+      ]);
     final registration = registrationFor(sources, stack, bracketSettings);
     final key = jsonEncode([registration, projection, config.focalRatio,
       config.lensProfile, edits, 2, balance, level,
@@ -112,6 +115,7 @@ class RenderPlan {
     final angles = <String, String>{};
     final angleKeys = [for (var i = 0; i < sources.length; i++) registrationFor([sources[i]], -1, [bracketSettings[i]])];
     Directory? seed;
+    int seedDone = 0;
     await for (final entry in parent.list(followLinks: false)) {
       if (entry is! Directory) continue;
       final marker = File('${entry.path}/cache.json');
@@ -119,7 +123,7 @@ class RenderPlan {
       try {
         final data = jsonDecode(await marker.readAsString());
         if (data['registration'] != registration) {
-          if (groups.length > 1 && method < 3) {
+          if (groups.length > 1 && method < 3 && edits == null) {
             final index = angleKeys.indexOf(data['registration'] as String);
             if (index >= 0 && await Engine.completed(entry.path) >= 2 &&
                 await registrationReady('${entry.path}/register', groups[index].length, raw: method == 2)) {
@@ -144,7 +148,7 @@ class RenderPlan {
             return entry.path;
           }
         }
-        if (done >= 2) {
+        if (done >= 1) {
           var valid = true;
           for (var i = 0; i < groups.length; i++) {
             final dir = '${entry.path}/register${groups.length > 1 ? '/angle-$i' : ''}';
@@ -153,7 +157,7 @@ class RenderPlan {
               break;
             }
           }
-          if (valid) seed = entry;
+          if (valid && done > seedDone) { seed = entry; seedDone = done; }
         }
       } catch (_) {
         // A damaged cache entry must not prevent processing the originals.
@@ -162,10 +166,10 @@ class RenderPlan {
     final path = await create(parent);
     try {
       if (seed != null) {
-        for (final stage in ['register', 'calibrate']) {
+        for (final stage in ['register', if (seedDone >= 2) 'calibrate']) {
           await _copyStage('${seed.path}/$stage', '$path/$stage');
         }
-      } else if (angleKeys.every(angles.containsKey)) {
+      } else if (edits == null && angleKeys.every(angles.containsKey)) {
         // Group registration is independent per view. Reuse only the first
         // response since the native grouped pipeline calibrates from view 0.
         for (var i = 0; i < groups.length; i++) {

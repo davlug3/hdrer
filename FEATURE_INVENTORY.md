@@ -122,7 +122,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §14 — 13 stages (import/capture, metadata analysis, grouping, RAW prep, alignment, merging, NR, panorama registration, seam optimization, stitch/blend, color dev, tone map, export); execute/rerun/skip/cancel/resume; dependency tracking/invalidation; intermediate caching | Partial | 5 stages implemented (register, calibrate, merge, master, preview) with run/rerun/resume/cancel/reset, completion tracking, checkpoint caching. Missing: metadata analysis, grouping, NR, panorama registration/seam optimization as separate stages, color development, tone mapping as separate stages. Dependency invalidation partial (settings change invalidates affected angle + panorama). |
+| §14 — 13 stages (import/capture, metadata analysis, grouping, RAW prep, alignment, merging, NR, panorama registration, seam optimization, stitch/blend, color dev, tone map, export); execute/rerun/skip/cancel/resume; dependency tracking/invalidation; intermediate caching | Partial | Five real native checkpoints exposed in Merge/Stitch: run, confirmed rerun, cancel, resume; reuse verified registration/calibration with geometry-aware cache keys. Import/grouping and export are separate application actions. The remaining spec stages are grouped atomically; they cannot be independently run, skipped or cached yet. |
 
 ---
 
@@ -130,7 +130,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §15 — exposure/contrast/highlights/shadows/whites/blacks/WB/temp/tint/saturation/vibrance/RGB curves/levels/color wheels/HSL/local contrast/clarity/texture/dehaze/sharpening/luma/chroma NR/lens correction/crop/rotate/perspective/vignette/local/gradient/brush masks; presets, copy, undo/redo, version history | Partial | `PhotoEditView`: exposure, contrast, highlights, shadows, warmth, saturation only. Stored per input in `edits.v1`; approximate bitmap preview; linear-light full-res render; originals unchanged; changes invalidate drafts. Missing: whites/blacks, temp/tint, vibrance, RGB curves, levels, color wheels, HSL, local contrast, clarity, texture, dehaze, sharpening, luma/chroma NR, lens correction, rotation, perspective, vignette, local/gradient/brush masks, presets, undo/redo, version history. |
+| §15 — exposure/contrast/highlights/shadows/whites/blacks/WB/temp/tint/saturation/vibrance/RGB curves/levels/color wheels/HSL/local contrast/clarity/texture/dehaze/sharpening/luma/chroma NR/lens correction/crop/rotate/perspective/vignette/local/gradient/brush masks; presets, copy, undo/redo, version history | Partial | Shared 34-field format; native exposure/color, curves, HSL, levels, bounded local contrast/detail, luminance/chroma NR, manual radial lens distortion/vignette, per-frame crop mask, rotate. Originals unchanged. Presets, copy/paste, undo/redo, saved adjustment history. Preview approximate; color wheels, perspective, local/gradient/brush masks pending. |
 
 ---
 

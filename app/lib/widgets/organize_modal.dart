@@ -39,6 +39,7 @@ class _OrganizeModalState extends State<OrganizeModal> {
             angleLabel: p.angleLabel,
             exposureLabel: p.exposureLabel,
             adjustments: p.adjustments.copy(),
+            adjustmentHistory: p.adjustmentHistory,
           ),
         )
         .toList();

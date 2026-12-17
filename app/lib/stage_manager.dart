@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'native/engine.dart';
 
@@ -120,7 +120,7 @@ String stageName(ProcessingStage stage) {
 }
 
 /// One-line description of what the stage does.
-stageDescription(ProcessingStage stage) {
+String stageDescription(ProcessingStage stage) {
   switch (stage) {
     case ProcessingStage.importCapture:
       return 'Copy or capture source media into the project workspace.';
@@ -179,7 +179,7 @@ String _hashString(String input) {
   var hash = 0;
   for (var i = 0; i < input.length; i++) {
     hash = ((hash << 5) - hash) + input.codeUnitAt(i);
-    hash = hash & hash; // Convert to 32bit integer
+    hash = hash & 0xffffffff;
   }
   return hash.toRadixString(16).padLeft(8, '0');
 }
@@ -211,7 +211,7 @@ class StageTracker {
     final deps = _upstreamStages(stage);
     for (final dep in deps) {
       final ds = _status[dep]!;
-      if (ds == StageStatus.notRun || ds == StageStatus.failed) return false;
+      if (ds != StageStatus.complete && ds != StageStatus.skipped) return false;
     }
     return true;
   }
@@ -246,6 +246,11 @@ class StageTracker {
       }
     }
     return result.toList();
+  }
+
+  void start(ProcessingStage stage) {
+    _status[stage] = StageStatus.running;
+    _error.remove(stage);
   }
 
   /// Mark [stage] as complete with the given settings.
@@ -337,15 +342,22 @@ class StageTracker {
   Map<String, dynamic> toJson() {
     return {
       'status': _status.entries.map((e) => '${e.key.index}=${e.value.index}').join(','),
-      'settings': _settings.entries.map((e) =>
-          '${e.key.index}=${e.value.hash()}').join(','),
-      'lastRun': _lastRun.entries.map((e) =>
-          '${e.key.index}=${e.value?.millisecondsSinceEpoch ?? 0}').join(','),
+      'settings': {for (final e in _settings.entries) '${e.key.index}': {
+        'values': e.value.values,
+        'upstream': {for (final u in e.value.upstreamHashes.entries)
+          '${u.key.index}': u.value},
+      }},
+      'lastRun': {for (final e in _lastRun.entries)
+          '${e.key.index}': e.value?.millisecondsSinceEpoch},
+      'errors': {for (final e in _error.entries) '${e.key.index}': e.value},
     };
   }
 
   /// Restore from JSON.
   void fromJson(Map<String, dynamic> data) {
+    for (final s in ProcessingStage.values) {
+      reset(s);
+    }
     final statusStr = data['status'] as String?;
     if (statusStr != null) {
       for (final pair in statusStr.split(',')) {
@@ -353,9 +365,54 @@ class StageTracker {
         if (parts.length == 2) {
           final idx = int.tryParse(parts[0]);
           final val = int.tryParse(parts[1]);
-          if (idx != null && val != null && idx < ProcessingStage.values.length) {
-            _status[ProcessingStage.values[idx]] = StageStatus.values[val];
+          if (idx != null && val != null && idx >= 0 && val >= 0 &&
+              idx < ProcessingStage.values.length && val < StageStatus.values.length) {
+            final status = StageStatus.values[val];
+            _status[ProcessingStage.values[idx]] =
+                status == StageStatus.running || status == StageStatus.queued
+                    ? StageStatus.stale : status;
           }
+        }
+      }
+    }
+    ProcessingStage? stageFor(dynamic key) {
+      final i = int.tryParse(key.toString());
+      return i != null && i >= 0 && i < ProcessingStage.values.length
+          ? ProcessingStage.values[i] : null;
+    }
+    final settings = data['settings'];
+    if (settings is Map) {
+      for (final entry in settings.entries) {
+        final stage = stageFor(entry.key);
+        final row = entry.value;
+        if (stage == null || row is! Map || row['values'] is! Map) continue;
+        final upstream = row['upstream'];
+        _settings[stage] = StageSettings(
+          values: Map<String, dynamic>.from(row['values'] as Map),
+          upstreamHashes: {
+            if (upstream is Map)
+              for (final u in upstream.entries)
+                if (stageFor(u.key) != null && u.value is String)
+                  stageFor(u.key)!: u.value as String,
+          },
+        );
+      }
+    }
+    final lastRun = data['lastRun'];
+    if (lastRun is Map) {
+      for (final entry in lastRun.entries) {
+        final stage = stageFor(entry.key);
+        if (stage != null && entry.value is int) {
+          _lastRun[stage] = DateTime.fromMillisecondsSinceEpoch(entry.value as int);
+        }
+      }
+    }
+    final errors = data['errors'];
+    if (errors is Map) {
+      for (final entry in errors.entries) {
+        final stage = stageFor(entry.key);
+        if (stage != null && entry.value is String) {
+          _error[stage] = entry.value as String;
         }
       }
     }
@@ -394,113 +451,172 @@ int specStageToNative(ProcessingStage stage) {
     case ProcessingStage.panoramaRegistration: return 2;
     case ProcessingStage.seamOptimization: return 2;
     case ProcessingStage.stitchingBlending: return 3;
-    case ProcessingStage.colorDevelopment: return 4;
+    case ProcessingStage.colorDevelopment: return 2;
     case ProcessingStage.toneMapping: return 4;
     case ProcessingStage.export: return 4;
   }
 }
 
-/// Manages the 13-stage processing pipeline with dependency tracking.
-///
-/// Each stage can be executed, rerun, skipped, canceled, or resumed
-/// independently. Changing a stage's settings marks all downstream stages
-/// stale so only affected results are recomputed.
+/// Adapts the spec stages to the engine's five transactional checkpoints.
+/// Shared native operations are atomic: they cannot honestly be run/skipped
+/// separately. Import/grouping happen before project creation; export is an
+/// explicit destination-based operation outside the render pipeline.
 class StagePipeline {
   final String path;
   final StageTracker tracker = StageTracker();
   final bool isPanorama;
   final bool isRaw;
+  bool _running = false;
+  int? _resetFrom;
 
   StagePipeline(this.path, {this.isPanorama = false, this.isRaw = false}) {
-    // Initialize applicable stages as notRun; non-applicable as skipped.
     for (final stage in ProcessingStage.values) {
-      if (stageApplicable(stage, isPanorama, isRaw)) {
-        tracker.status(stage); // ensure notRun
-      } else {
+      if (!stageApplicable(stage, isPanorama, isRaw) ||
+          stage == ProcessingStage.export) {
         tracker.skip(stage);
       }
     }
   }
 
-  /// Run a single spec stage, applying dependency tracking.
+  bool _applicable(ProcessingStage stage) =>
+      stage != ProcessingStage.export &&
+      stageApplicable(stage, isPanorama, isRaw);
+
+  bool get _canceled => File('$path/.flutter-cancel').existsSync();
+
+  void _reconcile(int done) {
+    for (final stage in ProcessingStage.values) {
+      if (!_applicable(stage)) continue;
+      if (specStageToNative(stage) < done) {
+        if (!tracker.isComplete(stage)) {
+          tracker.complete(stage, tracker.settings(stage));
+        }
+      } else if (tracker.isComplete(stage)) {
+        tracker.invalidate(stage);
+      }
+    }
+  }
+
+  Future<void> _executeThrough(
+    int target,
+    void Function(double) onProgress, {
+    required Future<int> Function(String) completed,
+    required Future<void> Function(String, int, void Function(double)) run,
+    required Future<void> Function(String, int) reset,
+  }) async {
+    if (_running) throw StateError('Processing is already running.');
+    _running = true;
+    try {
+      if (_canceled) throw StateError('Cancelled.');
+      var done = await completed(path);
+      if (done < 0 || done > 5) throw StateError('Invalid native checkpoint.');
+      if (_resetFrom != null) {
+        if (done > _resetFrom!) {
+          await reset(path, _resetFrom!);
+          done = await completed(path);
+          if (done != _resetFrom) throw StateError('Native reset failed.');
+        }
+        _resetFrom = null;
+      }
+      _reconcile(done);
+      onProgress(done / 5);
+      while (done <= target) {
+        if (_canceled) throw StateError('Cancelled.');
+        final stage = done;
+        final covered = ProcessingStage.values.where(
+          (s) => _applicable(s) && specStageToNative(s) == stage,
+        ).toList();
+        for (final s in covered) {
+          tracker.start(s);
+        }
+        try {
+          await run(path, stage, (p) {
+            onProgress((stage + p.clamp(0.0, 1.0)) / 5);
+          });
+          done = await completed(path);
+          if (done != stage + 1) {
+            throw StateError('Native stage ${stage + 1} did not complete.');
+          }
+          _reconcile(done);
+          onProgress(done / 5);
+        } catch (error) {
+          for (final s in covered) {
+            if (_canceled) {
+              tracker.cancel(s);
+            } else {
+              tracker.fail(s, error.toString());
+            }
+          }
+          rethrow;
+        }
+      }
+    } finally {
+      _running = false;
+    }
+  }
+
+  /// Execute the selected checkpoint and any missing prerequisites.
   Future<void> runStage(
     ProcessingStage stage,
     void Function(double) onProgress, {
     Future<int> Function(String) completed = Engine.completed,
     Future<void> Function(String, int, void Function(double)) run = Engine.run,
+    Future<void> Function(String, int) reset = Engine.reset,
   }) async {
-    if (!tracker.canRun(stage)) {
-      throw StateError('Cannot run ${stageName(stage)}: dependencies not met or already running.');
-    }
-
-    final nativeStage = specStageToNative(stage);
-
-    final clock = Stopwatch()..start();
-
-    try {
-      // Run the corresponding native stage
-      await run(path, nativeStage, (value) {
-        // Map native progress (0-1) to spec stage progress band
-        final stageIndex = ProcessingStage.values.indexOf(stage);
-        final total = ProcessingStage.values.length;
-        final bandStart = stageIndex / total;
-        final bandEnd = (stageIndex + 1) / total;
-        onProgress(bandStart + value.clamp(0, 1) * (bandEnd - bandStart));
-      });
-
-      // Verify native stage completed
-      final done = await completed(path);
-      final nativeComplete = done >= nativeStage + 1;
-
-      if (!nativeComplete) {
-        throw StateError('Native stage ${nativeStage + 1} did not complete.');
+    if (!_applicable(stage)) {
+      if (stage == ProcessingStage.export) {
+        throw StateError('Export requires a destination.');
       }
+      return;
+    }
+    await _executeThrough(specStageToNative(stage), onProgress,
+        completed: completed, run: run, reset: reset);
+  }
 
-      tracker.complete(stage, StageSettings());
-    } catch (error) {
-      tracker.fail(stage, error.toString());
-      rethrow;
-    } finally {
-      clock.stop();
+  /// Execute one native checkpoint (or missing prerequisites). Required
+  /// calibration is a separate native checkpoint with no spec-stage alias.
+  Future<void> runCheckpoint(
+    int checkpoint, void Function(double) onProgress, {
+    Future<int> Function(String) completed = Engine.completed,
+    Future<void> Function(String, int, void Function(double)) run = Engine.run,
+    Future<void> Function(String, int) reset = Engine.reset,
+  }) {
+    if (checkpoint < 0 || checkpoint >= 5) {
+      throw RangeError.range(checkpoint, 0, 4);
+    }
+    return _executeThrough(checkpoint, onProgress,
+        completed: completed, run: run, reset: reset);
+  }
+
+  void invalidateCheckpoint(int checkpoint) {
+    if (checkpoint < 0 || checkpoint >= 5) {
+      throw RangeError.range(checkpoint, 0, 4);
+    }
+    if (_running) throw StateError('Cannot invalidate a running pipeline.');
+    if (_resetFrom == null || checkpoint < _resetFrom!) _resetFrom = checkpoint;
+    for (final s in ProcessingStage.values) {
+      if (_applicable(s) && specStageToNative(s) >= checkpoint) {
+        tracker.invalidate(s);
+      }
     }
   }
 
-  /// Run all incomplete applicable stages in dependency order.
+  /// Resume from actual disk checkpoints, including calibration and master.
   Future<void> runAll(
     void Function(double) onProgress, {
     Future<int> Function(String) completed = Engine.completed,
     Future<void> Function(String, int, void Function(double)) run = Engine.run,
-  }) async {
-    final ordered = ProcessingStage.values.toList()
-      ..sort((a, b) => a.index.compareTo(b.index));
+    Future<void> Function(String, int) reset = Engine.reset,
+  }) => _executeThrough(4, onProgress,
+      completed: completed, run: run, reset: reset);
 
-    for (final stage in ordered) {
-      if (!stageApplicable(stage, isPanorama, isRaw)) continue;
-      if (!tracker.canRun(stage)) continue;
-      final st = tracker.status(stage);
-      if (st == StageStatus.complete) continue;
-
-      await runStage(stage, (value) {
-        final stageIndex = ProcessingStage.values.indexOf(stage);
-        final total = ProcessingStage.values.length;
-        onProgress(stageIndex / total + value / total);
-      }, completed: completed, run: run);
-    }
-  }
-
-  /// Mark [stage] and all downstream stages as stale (settings changed).
+  /// Invalidate the entire native checkpoint and subsequent checkpoints.
+  /// A plan with changed input/settings must be recreated by RenderPlan.
   void invalidateStage(ProcessingStage stage) {
-    tracker.invalidate(stage);
+    if (_running) throw StateError('Cannot invalidate a running pipeline.');
+    if (!_applicable(stage)) return;
+    invalidateCheckpoint(specStageToNative(stage));
   }
 
-  /// Settings hash for [stage], used to detect changes.
-  StageSettings stageSettings(ProcessingStage stage) =>
-      tracker.settings(stage);
-
-  /// Update settings for [stage]; marks downstream stale if changed.
-  void updateStageSettings(ProcessingStage stage, StageSettings settings) {
-    tracker.updateSettings(stage, settings);
-  }
+  StageSettings stageSettings(ProcessingStage stage) => tracker.settings(stage);
 }
-
-

@@ -64,6 +64,7 @@ hdrer_status hdrer_register_pair_orb(const uint8_t* source,uint32_t sw,uint32_t 
 /* AKAZE feature-based registration on reduced proxies. Nonlinear scale space
  * with diffusion-based features, robust to blur and compression artifacts.
  * Same output contract as hdrer_register_pair. */
+/* AKAZE is unavailable in the pinned OpenCV 5.1 SDK; this ABI entry returns HDRER_INVALID_ARGUMENT rather than substituting another detector. */
 hdrer_status hdrer_register_pair_akaze(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
     const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
     double* transform,hdrer_registration_info* info);

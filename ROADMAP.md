@@ -101,25 +101,24 @@ Acceptance criteria:
 
 **Goal:** Independently executable, cacheable processing stages and a usable non-destructive editor.
 
-**Completed:**
-- 13-stage processing pipeline (SPEC §14) implemented with `StageTracker` (dependency-aware invalidation, stale/skip/cancel/fail states, JSON persistence) and `StagePipeline` (individual stage execution, `runAll`, spec-to-native stage mapping). Stages: importCapture, metadataAnalysis, imageGrouping, rawPreparation, alignment, merging, noiseReduction, panoramaRegistration, seamOptimization, stitchingBlending, colorDevelopment, toneMapping, export. Native engine stages 0-4 mapped to spec stages.
-- Editor: exposure/contrast/highlights/shadows/whites/blacks/temperature/tint/vibrance/saturation/clarity/dehaze/sharpness/texture/luminance NR/chrominance NR/lens distortion/lens vignette/warmth sliders in `PhotoEditView` with Basic/Color/Detail/Noise Reduction/Lens tool groups.
-- `PhotoAdjustments` expanded to 19 fields with `isModified`, `copy()`, `reset()`.
-- `encodeEdits()` outputs 19 values per photo matching C++ `PhotoEdit::read()` field order.
-- C++ `PhotoEdit` struct extended with white balance gains, vibrance, clarity, dehaze, sharpness, texture, luminance/chrominance NR, lens distortion/vignette.
-- Core library builds successfully with all 4 tests passing.
-- 26 Dart unit tests for stage manager (dependency tracking, invalidation, skip/cancel/fail/reset, JSON round-trip).
+**Handoff follow-up completed (2026-12-17):**
+- Render pipeline uses the five real native transactional checkpoints exactly once, including calibration and master generation. Existing project checkpoints resume from disk; explicit reruns invalidate the selected checkpoint and downstream results.
+- Merge/Stitch UI exposes step-by-step processing, checkpoint status, confirmed rerun, resume-all and cancellation. Required native operations cannot be skipped independently. Export remains an explicit destination-based operation, not a fake completed render stage.
+- Render cache keys distinguish geometry from color edits, reuse verified registration/calibration checkpoints across compatible render plans, reject truncated registration data, and invalidate the old cache schema.
+- The editor persists all 34 fields in one shared serialization order. Native parser validates each row and preserves compatibility with prior 6- and 19-field projects. Curves, HSL, levels, warmth/tint, exposure, local contrast/detail, noise reduction, manual radial distortion, vignette, crop masks and rotation run on actual image data. Detail adjustments use bounded, mask-aware neighborhood samples. Crop is per-frame coverage exclusion on an unchanged canvas; requested rotation/distortion performs one resample.
+- Editor presets, in-session copy/paste and undo/redo, and durable bounded adjustment history with restore are available. Originals remain immutable; the bitmap editor preview is approximate rather than a full native development preview.
+- Validation: 69 Flutter tests, 5 host C++ smoke tests, 123 legacy Python tests; Android ARM64 native compilation/link with OpenCV 5.1.0 and LibRaw 0.22.3 succeeds. The geometry end-to-end parity test is added but needs execution with the host photo module or hardware. Desktop OpenCV source build failed due to WSL CMake resolving Windows MinGW codec headers. Static analysis still reports pre-existing generated-binding warnings and style diagnostics.
 
-**Remaining:**
-- StagePipeline wired into main.dart render() flow — finishRender() accepts optional StagePipeline parameter; all 13 spec stages run through dependency-aware pipeline.
-- Editor: RGB curves, levels, color wheels, HSL, local contrast, texture, luminance/chroma noise reduction, lens correction, crop, rotate, perspective, vignette (§15).
-- Local masks: gradient, brush-based; presets; undo/redo; adjustment version history (§15, §33).
-- Lens profiles via Lensfun integration matched by EXIF camera/lens (§33.1); automatic upright (§33.2); virtual copies/snapshots (§33.6).
+**Remaining for strict SPEC §14/15/33 acceptance (do not mark complete):**
+- Split grouped native checkpoints into individually executable/cached spec stages (including standalone NR, panorama registration, seams, blending, color development, and tone mapping). Only five real checkpoints are independently actionable today.
+- Full-resolution native editor preview, per-tone color wheels, manual perspective and automatic upright.
+- Editable local/gradient/brush masks, Lensfun profile database and chromatic aberration correction; named virtual copies/snapshot comparisons.
+- Full host photo-module parity, real-data regression and Android/iOS physical-device verification. Cross-compilation does not validate runtime quality.
 
 Dependencies: Phase 2.
 
 Acceptance criteria:
-- Every stage individually runnable, rerunnable, skippable, cancelable, resumable.
+- Every applicable stage individually runnable, rerunnable, skippable, cancelable, resumable.
 - Changing a setting invalidates only downstream stages; cached intermediates reused where valid.
 - Editor applies adjustments in linear light; originals never modified.
 

@@ -25,6 +25,9 @@ extern "C" int hdrer_raw_version_v1(){
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#if CV_VERSION_MAJOR >= 5
+#include <opencv2/geometry/2d.hpp>
+#endif
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -284,6 +287,78 @@ void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer
     }
     throw Failure("No complete verified reference");
 }
+// Geometry is an explicit edit of registered observations, not a mutation
+// of source files. Rotation preserves canvas dimensions and crop is a validity
+// mask, so other bracket frames may still contribute outside this crop.
+void apply_registered_geometry(const fs::path& root,const Config& c,
+    hdrer_project_progress cb,void* ctx){
+    if(c.edits.empty()) return;
+    const auto s=registered_size(root,c);
+    const size_t area=size_t(s.w)*s.h;
+    for(size_t i=0;i<c.count;++i){
+        const auto& e=c.edits[i];
+        if(!e.cropEnabled && e.rotate==0 && e.lensDistortion==0) continue;
+        const auto dir=root/std::to_string(i);
+        const auto rotation=cv::getRotationMatrix2D(
+            cv::Point2f((s.w-1)*.5f,(s.h-1)*.5f), e.rotate,1.);
+        for(const auto& item:std::array<std::pair<const char*,int>,4>{{
+            {"bgr.u8",CV_8UC3},{"linear.f32",CV_32FC3},
+            {"mask.u8",CV_8U},{"coverage.u8",CV_8U}}}){
+            const auto path=dir/item.first;
+            if(!fs::exists(path)) continue;
+            const bool mask=item.second==CV_8U;
+            if(e.rotate==0 && e.lensDistortion==0 && !mask) continue;
+            const auto temp=dir/(std::string(item.first)+".geometry");
+            const size_t pixel=CV_ELEM_SIZE(item.second);
+            {
+                Map input(path),output(temp,area*pixel);
+                require(input.length==area*pixel);
+                cv::Mat src(s.h,s.w,item.second,input.data);
+                for(uint32_t y=0;y<s.h;y+=32){
+                    const auto rows=std::min(32u,s.h-y);
+                    cv::Mat dst(rows,s.w,item.second,
+                        output.ptr<uint8_t>()+size_t(y)*s.w*pixel);
+                    if(e.lensDistortion!=0){
+                        const double cx=(s.w-1)*.5,cy=(s.h-1)*.5;
+                        const double norm=std::max(s.w,s.h)*.5;
+                        const double rad=e.rotate*std::acos(-1.)/180;
+                        const double co=std::cos(rad),si=std::sin(rad);
+                        cv::Mat mx(rows,s.w,CV_32F),my(rows,s.w,CV_32F);
+                        for(uint32_t j=0;j<rows;++j)for(uint32_t x=0;x<s.w;++x){
+                            const double xx=x-cx,yy=y+j-cy;
+                            const double rx=co*xx-si*yy,ry=si*xx+co*yy;
+                            const double factor=1+.25*e.lensDistortion*(rx*rx+ry*ry)/(norm*norm);
+                            mx.at<float>(j,x)=float(cx+rx*factor);
+                            my.at<float>(j,x)=float(cy+ry*factor);
+                        }
+                        cv::remap(src,dst,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+                        if(mask) cv::compare(dst,255,dst,cv::CMP_EQ);
+                    }else if(e.rotate!=0){
+                        auto T=rotation.clone();
+                        T.at<double>(1,2)-=y;
+                        cv::warpAffine(src,dst,T,dst.size(),cv::INTER_LINEAR,
+                            cv::BORDER_CONSTANT);
+                        if(mask) cv::compare(dst,255,dst,cv::CMP_EQ);
+                    }else src.rowRange(y,y+rows).copyTo(dst);
+                    if(mask && e.cropEnabled){
+                        for(uint32_t j=0;j<rows;++j){
+                            auto* data=dst.ptr<uint8_t>(j);
+                            const double yy=(y+j+.5)/s.h;
+                            for(uint32_t x=0;x<s.w;++x){
+                                const double xx=(x+.5)/s.w;
+                                if(xx<e.cropX || xx>=e.cropX+e.cropWidth ||
+                                   yy<e.cropY || yy>=e.cropY+e.cropHeight) data[x]=0;
+                            }
+                        }
+                    }
+                    tick(cb,ctx,y+rows,s.h);
+                }
+                output.sync();
+            }
+            fs::rename(temp,path);
+        }
+    }
+}
 struct Aligned{
     std::vector<std::unique_ptr<Map>> storage;
     std::vector<hdrer_frame> frames;
@@ -328,7 +403,16 @@ void merge(const fs::path& directory,const fs::path& response_path,const fs::pat
                     double x=code/255.;
                     v[k]=x<=.04045?x/12.92:std::pow((x+.055)/1.055,2.4);
                 }
-                if(!c.edits.empty())c.edits.front().apply(v,1.f);
+                if(!c.edits.empty())c.edits.front().develop(v,1.,j%s.w,j/s.w,s.w,s.h,
+                    [&](int x,int y,std::array<double,3>& p){
+                        const size_t n=size_t(y)*s.w+x;
+                        if(!f.mask[n])return false;
+                        for(int k=0;k<3;++k){
+                            const double z=f.bgr[n*3+k]/255.;
+                            p[k]=z<=.04045?z/12.92:std::pow((z+.055)/1.055,2.4);
+                        }
+                        return true;
+                    });
                 for(int k=0;k<3;++k)hdr.ptr<float>()[j*3+k]=float(v[k]);
                 mask.ptr<uint8_t>()[j]=f.mask[j];
                 covered+=f.mask[j]!=0;
@@ -353,6 +437,27 @@ void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,S
             colors.emplace_back(new Map(dir/"linear.f32"));
             masks.emplace_back(new Map(dir/"coverage.u8"));
             require(colors.back()->length==area*12&&masks.back()->length==area);
+            if(!c.edits.empty() && c.edits[i].active){
+                const auto temp=out/("edited-"+std::to_string(i)+".f32");
+                auto edited=std::make_unique<Map>(temp,area*12);
+                auto* src=colors.back()->ptr<float>();
+                for(size_t j=0;j<area;++j){
+                    auto* dst=edited->ptr<float>()+j*3;
+                    std::copy_n(src+j*3,3,dst);
+                    c.edits[i].develop(dst,1.,j%s.w,j/s.w,s.w,s.h,
+                        [&](int x,int y,std::array<double,3>& p){
+                            const auto n=size_t(y)*s.w+x;
+                            if(!masks.back()->ptr<uint8_t>()[n])return false;
+                            for(int k=0;k<3;++k)p[k]=src[n*3+k];
+                            return true;
+                        });
+                    for(int k=0;k<3;++k)dst[k]=std::clamp(dst[k],0.f,1.f);
+                    if(j%(size_t(s.w)*32)==0)tick(cb,ctx,j/s.w,s.h);
+                }
+                edited->sync();
+                fs::remove(temp);
+                colors.back()=std::move(edited);
+            }
             frames.push_back({colors.back()->ptr<float>(),masks.back()->ptr<uint8_t>(),size_t(s.w)*3,s.w});
         }
         Map linear(out/"hdr.f32",area*12),mask(out/"mask.u8",area);
@@ -379,7 +484,13 @@ void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,S
             for(size_t j=0;j<n*3;++j)buf[j]=lut[src[j]];
             if(!c.edits.empty())for(size_t j=0;j<n;j++){
                 auto pixel=buf.data()+3*j;
-                c.edits[i].apply(pixel);
+                c.edits[i].develop(pixel,1.,(offset+j)%s.w,(offset+j)/s.w,s.w,s.h,
+                    [&](int x,int y,std::array<double,3>& p){
+                        const auto n=size_t(y)*s.w+x;
+                        if(!a.frames[i].mask[n])return false;
+                        for(int k=0;k<3;++k)p[k]=lut[a.frames[i].bgr[n*3+k]];
+                        return true;
+                    });
                 for(int k=0;k<3;k++)pixel[k]=std::clamp(pixel[k],0.f,1.f);
             }
             frames[i]={buf.data(),a.frames[i].mask+offset,size_t(s.w)*3,s.w};
@@ -436,6 +547,7 @@ void register_grouped(const fs::path& root,const fs::path& out,const Config& c,h
         auto dir=angle_dir(out,i);fs::create_directory(dir);
         GroupProgress gp{cb,ctx,uint32_t(i),uint32_t(c.groups.size())};
         register_all(root,dir,angle(c,i),group_tick,&gp);
+        apply_registered_geometry(dir,angle(c,i),group_tick,&gp);
     }
 }
 #include "overlap_quality.inc"
@@ -872,7 +984,7 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
             auto registration=r/"register";
             if(stage==0){
                 if(grouped)register_grouped(r,tmp,c,cb,ctx);
-                else register_all(r,tmp,c,cb,ctx);
+                else {register_all(r,tmp,c,cb,ctx);apply_registered_geometry(tmp,c,cb,ctx);}
             }else if(stage==1){
                 auto a=angle(c,0);auto dir=grouped?angle_dir(registration,0):registration;
                 calibrate(dir,tmp,a,registered_size(dir,a));

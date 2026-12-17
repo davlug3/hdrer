@@ -300,8 +300,6 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
     if (c.stack_mode >= 0) {
       // SDR stacks retain measured saturated pixels. Bound display gamut
       // explicitly and keep the original clipping mask for diagnostics.
-      if(!c.edits.empty())for(size_t j=0;j<area;j++)
-        c.edits[i].apply(color.ptr<float>()+3*j);
       size_t adjusted = 0;
       for (size_t j = 0; j < area * 3; j++) {
         float &value = color.ptr<float>()[j];
@@ -360,12 +358,18 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
     if (j % (32 * s.w) == 0)
       tick(cb, ctx, (expanded?s.h:0)+j / s.w, (expanded?2:1)*s.h);
     if (c.direct) {
-      bool saturated = !masks[0]->ptr<uint8_t>()[j];
+      bool saturated = coverage.front()->ptr<uint8_t>()[j] && !masks[0]->ptr<uint8_t>()[j];
       missing += saturated;
       clipped.ptr<uint8_t>()[j] = saturated ? 255 : 0;
       auto dst = hdr.ptr<float>() + 3*j;
       std::copy_n(colors[0]->ptr<float>() + 3*j, 3, dst);
-      if (!c.edits.empty()) c.edits.front().apply(dst);
+      if (!c.edits.empty()) c.edits.front().develop(dst,1.,j%s.w,j/s.w,s.w,s.h,
+          [&](int x,int y,std::array<double,3>& p){
+              const auto n=size_t(y)*s.w+x;
+              if(!coverage.front()->ptr<uint8_t>()[n])return false;
+              for(int k=0;k<3;++k)p[k]=colors[0]->ptr<float>()[3*n+k];
+              return true;
+          });
       for(int k=0;k<3;++k) {
         require(std::isfinite(dst[k]));
         if(dst[k]<0){++negative;dst[k]=0;}
@@ -402,6 +406,16 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       best=hdrer::majority_anchor(c.count,best,usable,agree,[&](size_t i){return c.times[i];});
     }
     auto anchor = sample(best);
+    auto develop=[&](size_t i,cv::Vec3d& v){
+        if(c.edits.empty())return;
+        c.edits[i].develop(v.val,c.times[i],j%s.w,j/s.w,s.w,s.h,
+            [&](int x,int y,std::array<double,3>& p){
+                const auto n=size_t(y)*s.w+x;
+                if(!masks[i]->ptr<uint8_t>()[n])return false;
+                for(int k=0;k<3;++k)p[k]=colors[i]->ptr<float>()[3*n+k]/double(c.times[i]);
+                return true;
+            });
+    };
     // Keep the motion core sharp. Feather the two outer rings only among
     // radiometrically consistent observations; incompatible frames cannot
     // contribute to the transition.
@@ -427,14 +441,14 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
         ++rejected;
         continue;
       }
-      if(!c.edits.empty()) c.edits[i].apply(v.val,c.times[i]);
+      develop(i,v);
       sum += v * c.times[i];
       weight += c.times[i];
     }
     require(weight > 0);
     if(alpha>0)++protected_pixels;
     auto edited_anchor=anchor;
-    if(!c.edits.empty())c.edits[best].apply(edited_anchor.val,c.times[best]);
+    develop(best,edited_anchor);
     for (int k = 0; k < 3; k++) {
       double x = (1-alpha)*sum[k] / weight + alpha*edited_anchor[k];
       negative += x < 0;

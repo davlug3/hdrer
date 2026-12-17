@@ -34,39 +34,21 @@ class StudioWorkspace {
     }
   }
 
-  Map<String, dynamic> photo(ImportedPhotoItem p) {
-    final a = p.adjustments;
-    return {'path': relative(p.path), 'angle': p.angleLabel,
-      'exposure': p.exposureLabel, 'values': [a.exposureEv, a.contrast,
-      a.highlights, a.shadows, a.whites, a.blacks, a.temperature, a.tint,
-      a.vibrance, a.saturation, a.clarity, a.dehaze, a.sharpness, a.texture,
-      a.luminanceNr, a.chrominanceNr, a.lensDistortion, a.lensVignette,
-      a.warmth, a.rgbCurveR, a.rgbCurveG, a.rgbCurveB, a.hslHue,
-      a.hslSaturation, a.hslLightness, a.levelsBlack, a.levelsGamma,
-      a.levelsWhite, a.cropEnabled ? 1.0 : 0.0, a.cropX, a.cropY,
-      a.cropWidth, a.cropHeight, a.rotate]};
-  }
+  Map<String, dynamic> photo(ImportedPhotoItem p) => {
+    'path': relative(p.path), 'angle': p.angleLabel,
+    'exposure': p.exposureLabel, 'values': p.adjustments.values,
+    'adjustmentHistory': p.adjustmentHistory.map((a) => a.values).toList(),
+  };
 
-  ImportedPhotoItem decodePhoto(dynamic row) {
-    final v = (row['values'] as List).cast<num>().map((x) => x.toDouble()).toList();
-    double get(int i, double def) => i < v.length ? v[i].toDouble() : def;
-    return ImportedPhotoItem(path: resolve(row['path']), angleLabel: row['angle'],
-      exposureLabel: row['exposure'], adjustments: PhotoAdjustments(
-        exposureEv: get(0, 0), contrast: get(1, 0), highlights: get(2, 0),
-        shadows: get(3, 0), whites: get(4, 0), blacks: get(5, 0),
-        temperature: get(6, 0), tint: get(7, 0), vibrance: get(8, 0),
-        saturation: get(9, 0), clarity: get(10, 0), dehaze: get(11, 0),
-        sharpness: get(12, 0), texture: get(13, 0),
-        luminanceNr: get(14, 0), chrominanceNr: get(15, 0),
-        lensDistortion: get(16, 0), lensVignette: get(17, 0), warmth: get(18, 0),
-        rgbCurveR: get(19, 0), rgbCurveG: get(20, 0), rgbCurveB: get(21, 0),
-        hslHue: get(22, 0), hslSaturation: get(23, 0), hslLightness: get(24, 0),
-        levelsBlack: get(25, 0), levelsGamma: get(26, 1.0),
-        levelsWhite: get(27, 1.0),
-        cropEnabled: get(28, 0) == 1.0,
-        cropX: get(29, 0), cropY: get(30, 0), cropWidth: get(31, 1.0),
-        cropHeight: get(32, 1.0), rotate: get(33, 0)));
-  }
+  ImportedPhotoItem decodePhoto(dynamic row) => ImportedPhotoItem(
+    path: resolve(row['path']), angleLabel: row['angle'],
+    exposureLabel: row['exposure'],
+    adjustments: PhotoAdjustments.fromValues((row['values'] as List).cast<num>()),
+    adjustmentHistory: [
+      for (final v in (row['adjustmentHistory'] as List? ?? []))
+        PhotoAdjustments.fromValues((v as List).cast<num>()),
+    ],
+  );
 
   Future<void> _pending = Future.value();
   Future<void> save(Map<String, dynamic> data) {

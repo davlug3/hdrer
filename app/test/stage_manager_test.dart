@@ -2,6 +2,65 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/stage_manager.dart';
 
 void main() {
+  group('native checkpoint pipeline', () {
+    test('all five checkpoints run exactly once, then reuse on resume', () async {
+      final p = StagePipeline('/not-a-real-project');
+      var done = 0;
+      final calls = <int>[];
+      final progress = <double>[];
+      Future<void> execute(String path, int stage, void Function(double) report) async {
+        expect(stage, done);
+        calls.add(stage);
+        report(.5);
+        done++;
+      }
+      await p.runAll(progress.add, completed: (_) async => done, run: execute);
+      expect(calls, [0, 1, 2, 3, 4]);
+      expect(progress.last, 1);
+      expect(progress, orderedEquals([...progress]..sort()));
+      expect(p.tracker.status(ProcessingStage.export), StageStatus.skipped);
+      await StagePipeline(p.path).runAll((_) {}, completed: (_) async => done, run: execute);
+      expect(calls, [0, 1, 2, 3, 4]);
+    });
+
+    test('resume, rerun and invalidate only affected native checkpoints', () async {
+      final p = StagePipeline('/not-a-real-project', isPanorama: true);
+      var done = 2;
+      final calls = <int>[];
+      final resets = <int>[];
+      Future<void> execute(String path, int stage, void Function(double) report) async {
+        expect(stage, done);
+        calls.add(stage);
+        done++;
+      }
+      Future<void> reset(String path, int stage) async {
+        resets.add(stage);
+        done = stage;
+      }
+      await p.runStage(ProcessingStage.merging, (_) {},
+          completed: (_) async => done, run: execute, reset: reset);
+      expect(calls, [2]);
+      await p.runAll((_) {}, completed: (_) async => done, run: execute, reset: reset);
+      expect(calls, [2, 3, 4]);
+      p.invalidateStage(ProcessingStage.toneMapping);
+      await p.runAll((_) {}, completed: (_) async => done, run: execute, reset: reset);
+      expect(resets, [4]);
+      expect(calls, [2, 3, 4, 4]);
+    });
+
+    test('failed native step stops without falsely marking success', () async {
+      final p = StagePipeline('/not-a-real-project');
+      var done = 0;
+      await expectLater(p.runAll((_) {}, completed: (_) async => done,
+        run: (_, stage, _) async {
+          if (stage == 2) throw StateError('merge failed');
+          done++;
+        }), throwsStateError);
+      expect(done, 2);
+      expect(p.tracker.status(ProcessingStage.merging), StageStatus.failed);
+    });
+  });
+
   group('StageTracker dependency tracking', () {
     test('new tracker has all stages as notRun', () {
       final t = StageTracker();
@@ -201,6 +260,7 @@ void main() {
       expect(t2.status(ProcessingStage.importCapture), StageStatus.complete);
       expect(t2.status(ProcessingStage.metadataAnalysis), StageStatus.complete);
       expect(t2.status(ProcessingStage.imageGrouping), StageStatus.notRun);
+      expect(t2.settings(ProcessingStage.importCapture).values, {'x': 1});
     });
   });
 

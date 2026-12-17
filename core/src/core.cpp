@@ -38,13 +38,23 @@ Observation observe(const hdrer_frame& f,const float* lut,uint32_t x,uint32_t y)
 }
 
 Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
-                  size_t reference,uint32_t x,uint32_t y,float stops,const hdrer::PhotoEdit* edits,int algorithm) {
+                  size_t reference,uint32_t x,uint32_t y,uint32_t width,uint32_t height,float stops,const hdrer::PhotoEdit* edits,int algorithm) {
     Pixel p{};
     Color fallback{},numerator{},originalAnchor{};
     std::array<bool,3> recoverable{};
     float fallback_score=-1,denominator=0;
     size_t anchor_index=reference;
     bool coherent=false;
+    auto develop=[&](size_t i,Color& value){
+        if(!edits)return;
+        edits[i].develop(value.data(),frames[i].seconds,x,y,width,height,
+            [&](int xx,int yy,std::array<double,3>& v){
+                auto n=observe(frames[i],lut,xx,yy);
+                if(!n.good)return false;
+                for(int k=0;k<3;++k)v[k]=n.value[k];
+                return true;
+            });
+    };
     // Stable reference-first ordering, exactly like radiance.py.
     auto index=[&](size_t k){return k==0?reference:k<=reference?k-1:k;};
     for(size_t k=0;k<count;++k){
@@ -55,7 +65,7 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         coherent|=o.good;
         float quality=float(o.well)+(i==reference&&o.well>12?128.f:0.f);
         const Color original=o.value;
-        if(edits) edits[i].apply(o.value.data(),frames[i].seconds);
+        develop(i,o.value);
         if(o.good&&quality>p.anchor_score){originalAnchor=original;p.anchor=o.value;p.anchor_score=quality;anchor_index=i;}
         float score=float(o.count*128+o.well)+(i==reference?.01f:0.f);
         if(o.valid&&score>fallback_score){fallback=o.value;fallback_score=score;}
@@ -67,7 +77,7 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         float weight=float(o.well)/127.f;
         weight*=weight;
         const Color original=o.value;
-        if(edits) edits[i].apply(o.value.data(),frames[i].seconds);
+        develop(i,o.value);
         for(size_t c=0;c<3;++c){
             float v=std::max(o.value[c],epsilon);
             if(o.well>12&&p.anchor_score>12&&
@@ -93,7 +103,7 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
                 [&](size_t i){return samples[i].well;});
             if(best!=anchor_index){
                 p.anchor=samples[best].value;
-                if(edits)edits[best].apply(p.anchor.data(),frames[best].seconds);
+                develop(best,p.anchor);
                 p.anchor_score=float(samples[best].well);
             }
         }
@@ -143,7 +153,7 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
         std::vector<Pixel> pixels(size_t(bottom-top)*width);
         for(uint32_t y=top;y<bottom;++y)
             for(uint32_t x=0;x<width;++x)
-                pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,stops,edits,algorithm);
+                pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,width,height,stops,edits,algorithm);
         // Separable 7x7 dilation; use only the strip plus halo, not a full-frame mask.
         std::vector<uint8_t> horizontal(pixels.size());
         for(uint32_t y=top;y<bottom;++y)
@@ -293,11 +303,11 @@ extern "C" hdrer_status hdrer_merge_rows_extended(const hdrer_frame* frames,
             for(uint32_t x=0;x<width;++x){
                 if(algorithm==3)
                     pixels[size_t(y-top)*width+x]=reconstruct(
-                        frames,count,lut,reference,x,y,ghost_stops,nullptr,
+                        frames,count,lut,reference,x,y,width,height,ghost_stops,nullptr,
                         algorithm);
                 else
                     pixels[size_t(y-top)*width+x]=reconstruct(
-                        frames,count,lut,reference,x,y,ghost_stops,nullptr,
+                        frames,count,lut,reference,x,y,width,height,ghost_stops,nullptr,
                         algorithm);
             }
         // Separable 7x7 dilation for motion halo.

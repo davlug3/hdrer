@@ -34,11 +34,18 @@ void main() {
     await source.delete();
     final p = ImportedPhotoItem(path: paths.single, angleLabel: 'Angle 2',
       exposureLabel: '-1 EV', adjustments: PhotoAdjustments(warmth: 0.2));
-    await Future.wait([w.save({'photo': null}), w.save({'photo': w.photo(p)})]);
+    final edited = p.withAdjustments(PhotoAdjustments(warmth: .2,
+        rgbCurveB: .3, levelsGamma: 2.2, cropEnabled: true, cropWidth: .7));
+    await Future.wait([w.save({'photo': null}), w.save({'photo': w.photo(edited)})]);
     final moved = StudioWorkspace(await w.folder.rename('${parent.path}/new'));
     final restored = moved.decodePhoto((await moved.read())['photo']);
     expect(restored.angleLabel, 'Angle 2');
     expect(restored.adjustments.warmth, 0.2);
+    expect(restored.adjustments.rgbCurveB, .3);
+    expect(restored.adjustments.levelsGamma, 2.2);
+    expect(restored.adjustments.cropEnabled, true);
+    expect(restored.adjustments.cropWidth, .7);
+    expect(restored.adjustmentHistory.single.values, p.adjustments.values);
     expect(await File(restored.path).readAsString(), 'sensor');
     expect(() => moved.resolve('../other'), throwsFormatException);
   });
@@ -118,8 +125,18 @@ void main() {
     final plan = RenderPlan(groups, inputs, method: 2);
     expect(plan.stack, -1);
     expect(plan.projection, -1);
-    expect(plan.edits!.split('\n')[2], '1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1.0 0.0 0.0 0.0 1.0 1.0 0.0');
-    expect(plan.edits!.split('\n')[3], '0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1.0 0.0 0.0 0.0 1.0 1.0 0.0');
+    final rows = plan.edits!.trim().split('\n').skip(1)
+        .map((row) => row.split(' ').map(double.parse).toList()).toList();
+    final identity = List<double>.filled(34, 0);
+    for (final index in [26, 27, 31, 32]) {
+      identity[index] = 1;
+    }
+    expect(rows, [
+      identity,
+      [...identity]..[0] = 1,
+      [...identity]..[18] = .5,
+      identity,
+    ]);
     expect(
       () => RenderPlan(groups, inputs, method: 1, stack: 0),
       throwsFormatException,
@@ -145,7 +162,7 @@ void main() {
         pipeline: StagePipeline(temp.path),
       );
       await expectLater(run(), throwsStateError);
-      expect(calls, [0, 0, 0, 0, 2, 2, 4, 4, 4]);
+      expect(calls, [1, 2, 3, 4]);
       final preview = File('${temp.path}/preview/preview.png');
       await preview.create(recursive: true);
       await preview.writeAsBytes([1]);
@@ -169,7 +186,7 @@ void main() {
         ),
         throwsStateError,
       );
-      expect(calls, [0, 0, 0, 0, 2, 2, 4, 4, 4]);
+      expect(calls, [2]);
       await File('${temp.path}/.flutter-cancel').create();
       await expectLater(run(), throwsStateError);
     },

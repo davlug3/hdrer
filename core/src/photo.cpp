@@ -44,7 +44,7 @@ void rootsift(cv::Mat& d){
 std::vector<int> ratio_matches(const cv::Mat& a,const cv::Mat& b){
     std::vector<int> result(a.rows,-1);
     std::vector<std::vector<cv::DMatch>> matches;
-    cv::BFMatcher(cv::NORM_L2).knnMatch(a,b,matches,2);
+    cv::BFMatcher(a.depth()==CV_8U?cv::NORM_HAMMING:cv::NORM_L2).knnMatch(a,b,matches,2);
     for(const auto& m:matches)if(m.size()==2&&m[0].distance<.78f*m[1].distance)
         result[m[0].queryIdx]=m[0].trainIdx;
     return result;
@@ -204,7 +204,7 @@ static hdrer_status feature_register(const cv::Mat& a,const cv::Mat& b,
         if(H.empty()||mask.empty())continue;
         H.convertTo(H,CV_64F);
         if(model<3){cv::Mat full=cv::Mat::eye(3,3,CV_64F);H.copyTo(full.rowRange(0,2));H=full;}
-        if(!geometry_ok(H,a.size(),b.size()))continue;
+        if(!geometry_ok(H,ga.size(),gb.size()))continue;
         std::vector<cv::Point2f> in_a,in_b,pred;
         cv::perspectiveTransform(src,pred,H);
         double cost=0;std::vector<float> errors;
@@ -214,7 +214,7 @@ static hdrer_status feature_register(const cv::Mat& a,const cv::Mat& b,
         }
         if(in_a.size()<14||in_a.size()*2<src.size())continue;
         std::vector<cv::Point2f> hull_a,hull_b;cv::convexHull(in_a,hull_a);cv::convexHull(in_b,hull_b);
-        double coverage=std::min(cv::contourArea(hull_a)/double(a.total()),cv::contourArea(hull_b)/double(b.total()));
+        double coverage=std::min(cv::contourArea(hull_a)/double(ga.total()),cv::contourArea(hull_b)/double(gb.total()));
         if(coverage<.06)continue;
         cost=cost/src.size()+.1*(model-1);
         if(cost<bestcost){
@@ -234,7 +234,7 @@ extern "C" hdrer_status hdrer_register_pair_orb(const uint8_t* source,uint32_t s
     const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,double* transform,hdrer_registration_info* info){
     if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
     try{
-        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
+        cv::Mat a=view(source,sw,sh,ss),b=view(target,tw,th,ts);
         auto orb=cv::ORB::create(4000,1.2f,8,31,0,2,cv::ORB::HARRIS_SCORE,31,20);
         return feature_register(a,b,orb,transform,info);
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
@@ -244,12 +244,19 @@ extern "C" hdrer_status hdrer_register_pair_orb(const uint8_t* source,uint32_t s
 extern "C" hdrer_status hdrer_register_pair_akaze(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
     const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,double* transform,hdrer_registration_info* info){
     if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+#if CV_VERSION_MAJOR >= 5
+    // AKAZE is absent in the pinned 5.1 SDK. Keep the ABI symbol; report
+    // unsupported rather than silently switching algorithms.
+    (void)info;
+    return HDRER_INVALID_ARGUMENT;
+#else
     try{
-        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
+        cv::Mat a=view(source,sw,sh,ss),b=view(target,tw,th,ts);
         auto akaze=cv::AKAZE::create();
         return feature_register(a,b,akaze,transform,info);
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_NUMERIC_ERROR;}
+#endif
 }
 
 extern "C" hdrer_status hdrer_register_ecc(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
@@ -345,32 +352,34 @@ extern "C" hdrer_status hdrer_register_auto(const uint8_t* source,uint32_t sw,ui
     double* transform,hdrer_registration_info* info){
     if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
     try{
-        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
+        cv::Mat a=view(source,sw,sh,ss),b=view(target,tw,th,ts);
         auto sift=cv::SIFT::create(4000,3,.025);
         hdrer_registration_info chosen{};double bestcost=std::numeric_limits<double>::infinity();
-        auto try_method=[&](const char* name,const cv::Ptr<cv::Feature2D>& det,
-            int model)->bool{
+        auto try_method=[&](const cv::Ptr<cv::Feature2D>& det)->bool{
             hdrer_registration_info inf{};double t[9]={};
             if(feature_register(a,b,det,t,&inf)!=HDRER_OK)return false;
             double cost=0;if(inf.median_error_proxy_px>0)cost=double(inf.median_error_proxy_px);
-            if(cost<bestcost){bestcost=cost;chosen=inf;chosen.model=uint32_t(model);}
+            if(cost<bestcost){bestcost=cost;chosen=inf;std::copy_n(t,9,transform);}
             return true;
         };
-        try_method("sift",sift,3);
+        try_method(sift);
         auto orb=cv::ORB::create(4000,1.2f,8,31,0,2,cv::ORB::HARRIS_SCORE,31,20);
-        try_method("orb",orb,3);
+        try_method(orb);
+#if CV_VERSION_MAJOR < 5
         auto akaze=cv::AKAZE::create();
-        try_method("akaze",akaze,3);
+        try_method(akaze);
+#endif
         if(bestcost==std::numeric_limits<double>::infinity()){
             double t[9]={};hdrer_registration_info inf{};
             if(hdrer_register_ecc(source,sw,sh,ss,target,tw,th,ts,3,50,1e-6,t,&inf)==HDRER_OK){
-                chosen=inf;chosen.model=3;
+                chosen=inf;
             }else{
                 // hdrer_register_pair already handles phase fallback internally
                 if(hdrer_register_pair(source,sw,sh,ss,target,tw,th,ts,t,&inf)!=HDRER_OK)
                     return HDRER_NUMERIC_ERROR;
                 chosen=inf;
             }
+            std::copy_n(t,9,transform);
         }
         // All registration methods above already return full-resolution
         // transforms (proxy-to-full conversion is done internally), so the

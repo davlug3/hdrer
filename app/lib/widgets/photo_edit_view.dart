@@ -13,6 +13,35 @@ class PhotoEditView extends StatefulWidget {
 
 class _PhotoEditViewState extends State<PhotoEditView> {
   late PhotoAdjustments _adj;
+  static PhotoAdjustments? _copied;
+  static final _presets = <String, PhotoAdjustments>{
+    'Neutral': PhotoAdjustments(),
+    'Natural contrast': PhotoAdjustments(contrast: .2, highlights: -.15, shadows: .1),
+    'Warm': PhotoAdjustments(temperature: .2, vibrance: .15),
+    'Monochrome': PhotoAdjustments(saturation: -1),
+    'Low-light detail': PhotoAdjustments(luminanceNr: .35, chrominanceNr: .5, sharpness: .15),
+  };
+
+  void _replace(PhotoAdjustments next) => setState(() {
+    _remember();
+    _adj = next.copy();
+  });
+  final _undo = <PhotoAdjustments>[];
+  final _redo = <PhotoAdjustments>[];
+
+  void _remember() {
+    _undo.add(_adj.copy());
+    if (_undo.length > 50) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  void _restore(List<PhotoAdjustments> from, List<PhotoAdjustments> to) {
+    if (from.isEmpty) return;
+    setState(() {
+      to.add(_adj.copy());
+      _adj = from.removeLast();
+    });
+  }
 
   @override
   void initState() {
@@ -65,7 +94,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
           children: [
             Text(label),
             Text(
-              '${formatted}${unitText}',
+              '$formatted$unitText',
               style: const TextStyle(
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
@@ -76,6 +105,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
           value: value.clamp(min, max),
           min: min,
           max: max,
+          onChangeStart: (_) => setState(_remember),
           onChanged: onChanged,
         ),
       ],
@@ -108,8 +138,12 @@ class _PhotoEditViewState extends State<PhotoEditView> {
       appBar: AppBar(
         title: Text('Edit · ${widget.photo.fileName}'),
         actions: [
+          IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo),
+            onPressed: _undo.isEmpty ? null : () => _restore(_undo, _redo)),
+          IconButton(tooltip: 'Redo', icon: const Icon(Icons.redo),
+            onPressed: _redo.isEmpty ? null : () => _restore(_redo, _undo)),
           TextButton(
-            onPressed: () => setState(() => _adj.reset()),
+            onPressed: () => setState(() { _remember(); _adj.reset(); }),
             child: const Text('Reset'),
           ),
           FilledButton(
@@ -136,6 +170,30 @@ class _PhotoEditViewState extends State<PhotoEditView> {
             'Preview is approximate. The master uses full-resolution linear adjustments.',
             style: TextStyle(fontSize: 12, color: Colors.grey),
           ),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            PopupMenuButton<String>(
+              tooltip: 'Apply processing preset',
+              onSelected: (name) => _replace(_presets[name]!),
+              itemBuilder: (_) => [for (final name in _presets.keys)
+                PopupMenuItem(value: name, child: Text(name))],
+              child: const Chip(label: Text('Presets')),
+            ),
+            OutlinedButton(onPressed: () {
+              setState(() => _copied = _adj.copy());
+            }, child: const Text('Copy settings')),
+            OutlinedButton(onPressed: _copied == null ? null :
+              () => _replace(_copied!), child: const Text('Paste settings')),
+            if (widget.photo.adjustmentHistory.isNotEmpty)
+              PopupMenuButton<int>(
+                tooltip: 'Restore saved adjustment version',
+                onSelected: (i) => _replace(widget.photo.adjustmentHistory[i]),
+                itemBuilder: (_) => [
+                  for (var i=widget.photo.adjustmentHistory.length-1;i>=0;i--)
+                    PopupMenuItem(value:i,child:Text('Version ${i+1}')),
+                ],
+                child: const Chip(label: Text('Versions')),
+              ),
+          ]),
           _toolGroup('Basic', [
             _sliderRow(
               'Exposure (EV)',
@@ -241,6 +299,16 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               onChanged: (v) => setState(() => _adj.sharpness = v),
             ),
           ]),
+          _toolGroup('Noise reduction and lens', [
+            _sliderRow('Luminance noise reduction', _adj.luminanceNr, 0, 1,
+              onChanged: (v) => setState(() => _adj.luminanceNr = v)),
+            _sliderRow('Color noise reduction', _adj.chrominanceNr, 0, 1,
+              onChanged: (v) => setState(() => _adj.chrominanceNr = v)),
+            _sliderRow('Lens distortion', _adj.lensDistortion, -1, 1,
+              onChanged: (v) => setState(() => _adj.lensDistortion = v)),
+            _sliderRow('Vignette correction', _adj.lensVignette, -1, 1,
+              onChanged: (v) => setState(() => _adj.lensVignette = v)),
+          ]),
           _toolGroup('RGB Curves', [
             _sliderRow(
               'Red Curve',
@@ -293,7 +361,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               _adj.levelsBlack,
               0.0,
               1.0,
-              onChanged: (v) => setState(() => _adj.levelsBlack = v),
+              onChanged: (v) => setState(() => _adj.levelsBlack = v.clamp(0.0, _adj.levelsWhite - .01)),
             ),
             _sliderRow(
               'Gamma',
@@ -307,10 +375,16 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               _adj.levelsWhite,
               0.0,
               1.0,
-              onChanged: (v) => setState(() => _adj.levelsWhite = v),
+              onChanged: (v) => setState(() => _adj.levelsWhite = v.clamp(_adj.levelsBlack + .01, 1.0)),
             ),
           ]),
           _toolGroup('Geometry', [
+            SwitchListTile(
+              title: const Text('Enable crop mask'),
+              subtitle: const Text('Crop excludes this frame outside the selected rectangle.'),
+              value: _adj.cropEnabled,
+              onChanged: (v) => setState(() { _remember(); _adj.cropEnabled = v; }),
+            ),
             _sliderRow(
               'Rotate (deg)',
               _adj.rotate,
@@ -323,28 +397,28 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               _adj.cropX,
               0.0,
               1.0,
-              onChanged: (v) => setState(() => _adj.cropX = v),
+              onChanged: (v) => setState(() => _adj.cropX = v.clamp(0.0, 1 - _adj.cropWidth)),
             ),
             _sliderRow(
               'Crop Y',
               _adj.cropY,
               0.0,
               1.0,
-              onChanged: (v) => setState(() => _adj.cropY = v),
+              onChanged: (v) => setState(() => _adj.cropY = v.clamp(0.0, 1 - _adj.cropHeight)),
             ),
             _sliderRow(
               'Crop Width',
               _adj.cropWidth,
               0.1,
               1.0,
-              onChanged: (v) => setState(() => _adj.cropWidth = v),
+              onChanged: (v) => setState(() => _adj.cropWidth = v.clamp(0.1, 1 - _adj.cropX)),
             ),
             _sliderRow(
               'Crop Height',
               _adj.cropHeight,
               0.1,
               1.0,
-              onChanged: (v) => setState(() => _adj.cropHeight = v),
+              onChanged: (v) => setState(() => _adj.cropHeight = v.clamp(0.1, 1 - _adj.cropY)),
             ),
           ]),
         ],

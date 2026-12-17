@@ -100,3 +100,13 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 - Every imaging change adds synthetic and real-data regression coverage (AGENTS.md).
 - Peak memory and elapsed time are measured on real Android hardware before claiming Termux/Android compatibility or performance (AGENTS.md).
 - Known defects and limitations are documented in `README.md` (AGENTS.md).
+
+## Phase 3 handoff follow-up — 2026-12-17
+
+- [H] Flutter test suite: 69 passed, including native-checkpoint order/cache reuse, failed stage behavior, serialization and saved adjustment history.
+- [H] CTest portable host build: 5/5 passed, including the new edit parser, HDR headroom, curve channel selection, HSL hue, gamma and local-denoise regression.
+- [H] Legacy Python reference suite: 123 passed using cached NumPy/OpenCV Python packages. Portable native/Python numerical parity passed (RGBE, exposure response, motion halo, masks, clipping and display exposures).
+- Cross-build: Android ARM64, API 26, NDK 28.2.13676358, OpenCV 5.1.0 official SDK, bundled LibRaw 0.22.3, native shared library compiles and links. Does not establish device compatibility/performance.
+- [H] New photo parity fixture checks 34-field crop/rotation on registered observations and preservation of frozen originals. Pending execution against host OpenCV 5.1 photo module.
+- [D] Editor visual quality, camera, memory usage and hardware behavior pending.
+- Desktop OpenCV 5.1 source build was attempted; the WSL CMake cache selected Windows MinGW OpenEXR/OpenJPEG headers, causing the imgcodecs compilation to fail. Portable CTest and the pinned Android SDK build are unaffected.

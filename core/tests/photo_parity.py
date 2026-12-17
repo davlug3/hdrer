@@ -93,6 +93,13 @@ def run(path):
     transform=np.zeros((3,3),np.float64);info=Registration()
     assert lib.hdrer_register_pair(ptr(source,U8),w,h,w*3,ptr(target,U8),w,h,w*3,ptr(transform,D),C.byref(info))==0
     np.testing.assert_allclose(transform[:2,2],[-9,6],atol=1.5)
+    for name in ("hdrer_register_pair_orb","hdrer_register_auto"):
+        method=getattr(lib,name)
+        method.argtypes=lib.hdrer_register_pair.argtypes
+        transform.fill(np.nan)
+        assert method(ptr(source,U8),w,h,w*3,ptr(target,U8),w,h,w*3,ptr(transform,D),C.byref(info))==0
+        assert np.isfinite(transform).all()
+        np.testing.assert_allclose(transform[:2,2],[-9,6],atol=1.5)
     assert info.inliers>=14 and info.feature_coverage>=.06
     # Use an integer transform for exact interpolation/mask parity.
     transform=np.array([[1.,0,-9],[0,1.,6],[0,0,1.]],np.float64)
@@ -264,6 +271,28 @@ def project_test(lib):
             assert lib.hdrer_project_run(r,stage,progress,None)==0
         adjusted = rgbe.read(root/"master/panorama.hdr")
         np.testing.assert_allclose(adjusted,hdr*2,rtol=.01,atol=.01)
+        assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+        # Full editor schema: rotate the registered observations by 180 degrees
+        # and mask the right half. Reference color/mask are exact at 180 degrees.
+        ref=int((root/"register/size.txt").read_text().split()[2])
+        before=np.fromfile(root/f"register/{ref}/bgr.u8",np.uint8).reshape(base.shape)
+        assert lib.hdrer_project_reset(r,0)==0
+        values=[0.0]*34
+        values[26]=values[27]=1.0
+        values[28]=1.0
+        values[31]=.5;values[32]=1.0;values[33]=180.0
+        row=" ".join(map(str,values))
+        edits.write_text("2\n"+row+"\n"+row+"\n")
+        assert lib.hdrer_project_run(r,0,progress,None)==0
+        ref2=int((root/"register/size.txt").read_text().split()[2])
+        assert ref2==ref
+        after=np.fromfile(root/f"register/{ref}/bgr.u8",np.uint8).reshape(base.shape)
+        mask=np.fromfile(root/f"register/{ref}/mask.u8",np.uint8).reshape(base.shape[:2])
+        np.testing.assert_array_equal(after,before[::-1,::-1])
+        assert np.all(mask[:,:mask.shape[1]//2]==255)
+        assert np.all(mask[:,mask.shape[1]//2:]==0)
+        assert lib.hdrer_project_run(r,1,progress,None)==0
+        assert lib.hdrer_project_run(r,2,progress,None)==0
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
     local_bracket_project_test(lib,progress)
     stack_project_test(lib,progress,cancel)
