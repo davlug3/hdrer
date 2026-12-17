@@ -322,9 +322,15 @@ private final class ProVideoView: NSObject, FlutterPlatformView, AVCaptureFileOu
     private func inspect(_ url: URL, _ p: Profile, _ codec: AVVideoCodecType) throws -> [String: Any] {
         let asset = AVURLAsset(url: url)
         guard let video = asset.tracks(withMediaType: .video).first,
-              let desc = video.formatDescriptions.first as? CMFormatDescription else {
+              let rawDescription = video.formatDescriptions.first else {
             throw NSError(domain: "HDRer", code: 1, userInfo: [NSLocalizedDescriptionKey: "No video track."])
         }
+        // AVAssetTrack provides CMFormatDescription objects in this array.
+        // Check the CF type before casting; Swift rejects conditional CF downcasts.
+        guard CFGetTypeID(rawDescription as CFTypeRef) == CMFormatDescriptionGetTypeID() else {
+            throw NSError(domain: "HDRer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid video format description."])
+        }
+        let desc = rawDescription as! CMFormatDescription
         let format = CMFormatDescriptionGetMediaSubType(desc)
         let fourcc = String(bytes: [UInt8((format >> 24) & 255), UInt8((format >> 16) & 255),
             UInt8((format >> 8) & 255), UInt8(format & 255)], encoding: .ascii) ?? ""
