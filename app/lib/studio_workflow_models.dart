@@ -10,6 +10,7 @@ class PhotoAdjustments {
   double temperature;
   double tint;
   double vibrance;
+  double saturation;
   double clarity;
   double dehaze;
   double sharpness;
@@ -19,7 +20,26 @@ class PhotoAdjustments {
   double lensDistortion;
   double lensVignette;
   double warmth;
-  double saturation;
+  // RGB curves: per-channel curve strength (simplified Bezier-like control)
+  double rgbCurveR;
+  double rgbCurveG;
+  double rgbCurveB;
+  // HSL adjustments (global)
+  double hslHue;
+  double hslSaturation;
+  double hslLightness;
+  // Levels: input black, gamma, input white
+  double levelsBlack;
+  double levelsGamma;
+  double levelsWhite;
+  // Crop: enabled + normalized rect
+  bool cropEnabled;
+  double cropX;
+  double cropY;
+  double cropWidth;
+  double cropHeight;
+  // Rotate: degrees
+  double rotate;
 
   PhotoAdjustments({
     this.exposureEv = 0.0,
@@ -41,6 +61,21 @@ class PhotoAdjustments {
     this.lensDistortion = 0.0,
     this.lensVignette = 0.0,
     this.warmth = 0.0,
+    this.rgbCurveR = 0.0,
+    this.rgbCurveG = 0.0,
+    this.rgbCurveB = 0.0,
+    this.hslHue = 0.0,
+    this.hslSaturation = 0.0,
+    this.hslLightness = 0.0,
+    this.levelsBlack = 0.0,
+    this.levelsGamma = 1.0,
+    this.levelsWhite = 1.0,
+    this.cropEnabled = false,
+    this.cropX = 0.0,
+    this.cropY = 0.0,
+    this.cropWidth = 1.0,
+    this.cropHeight = 1.0,
+    this.rotate = 0.0,
   });
 
   PhotoAdjustments copy() => PhotoAdjustments(
@@ -63,6 +98,21 @@ class PhotoAdjustments {
     lensDistortion: lensDistortion,
     lensVignette: lensVignette,
     warmth: warmth,
+    rgbCurveR: rgbCurveR,
+    rgbCurveG: rgbCurveG,
+    rgbCurveB: rgbCurveB,
+    hslHue: hslHue,
+    hslSaturation: hslSaturation,
+    hslLightness: hslLightness,
+    levelsBlack: levelsBlack,
+    levelsGamma: levelsGamma,
+    levelsWhite: levelsWhite,
+    cropEnabled: cropEnabled,
+    cropX: cropX,
+    cropY: cropY,
+    cropWidth: cropWidth,
+    cropHeight: cropHeight,
+    rotate: rotate,
   );
 
   bool get isModified =>
@@ -84,7 +134,22 @@ class PhotoAdjustments {
       chrominanceNr.abs() > 0.001 ||
       lensDistortion.abs() > 0.001 ||
       lensVignette.abs() > 0.001 ||
-      warmth.abs() > 0.001;
+      warmth.abs() > 0.001 ||
+      rgbCurveR.abs() > 0.001 ||
+      rgbCurveG.abs() > 0.001 ||
+      rgbCurveB.abs() > 0.001 ||
+      hslHue.abs() > 0.001 ||
+      hslSaturation.abs() > 0.001 ||
+      hslLightness.abs() > 0.001 ||
+      levelsBlack.abs() > 0.001 ||
+      (levelsGamma - 1.0).abs() > 0.001 ||
+      (levelsWhite - 1.0).abs() > 0.001 ||
+      cropEnabled ||
+      cropX.abs() > 0.001 ||
+      cropY.abs() > 0.001 ||
+      (cropWidth - 1.0).abs() > 0.001 ||
+      (cropHeight - 1.0).abs() > 0.001 ||
+      rotate.abs() > 0.001;
 
   void reset() {
     exposureEv = 0.0;
@@ -106,6 +171,21 @@ class PhotoAdjustments {
     lensDistortion = 0.0;
     lensVignette = 0.0;
     warmth = 0.0;
+    rgbCurveR = 0.0;
+    rgbCurveG = 0.0;
+    rgbCurveB = 0.0;
+    hslHue = 0.0;
+    hslSaturation = 0.0;
+    hslLightness = 0.0;
+    levelsBlack = 0.0;
+    levelsGamma = 1.0;
+    levelsWhite = 1.0;
+    cropEnabled = false;
+    cropX = 0.0;
+    cropY = 0.0;
+    cropWidth = 1.0;
+    cropHeight = 1.0;
+    rotate = 0.0;
   }
 }
 
@@ -288,6 +368,21 @@ String? encodeEdits(List<List<String>> groups, List<ImportedPhotoItem> photos) {
       a.lensDistortion,
       a.lensVignette,
       a.warmth,
+      a.rgbCurveR,
+      a.rgbCurveG,
+      a.rgbCurveB,
+      a.hslHue,
+      a.hslSaturation,
+      a.hslLightness,
+      a.levelsBlack,
+      a.levelsGamma,
+      a.levelsWhite,
+      a.cropEnabled ? 1.0 : 0.0,
+      a.cropX,
+      a.cropY,
+      a.cropWidth,
+      a.cropHeight,
+      a.rotate,
     ].join(' '),
   );
   return '${ordered.length}\n${rows.join('\n')}\n';

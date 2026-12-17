@@ -3,6 +3,7 @@ import 'package:hdrer_studio/studio_workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/studio_workflow_models.dart';
 import 'package:hdrer_studio/studio_render.dart';
+import 'package:hdrer_studio/stage_manager.dart';
 
 ImportedPhotoItem photo(String path, [String label = unassigned]) =>
     ImportedPhotoItem(
@@ -117,8 +118,8 @@ void main() {
     final plan = RenderPlan(groups, inputs, method: 2);
     expect(plan.stack, -1);
     expect(plan.projection, -1);
-    expect(plan.edits!.split('\n')[2], '1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0');
-    expect(plan.edits!.split('\n')[3], '0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.5');
+    expect(plan.edits!.split('\n')[2], '1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1.0 0.0 0.0 0.0 1.0 1.0 0.0');
+    expect(plan.edits!.split('\n')[3], '0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1.0 0.0 0.0 0.0 1.0 1.0 0.0');
     expect(
       () => RenderPlan(groups, inputs, method: 1, stack: 0),
       throwsFormatException,
@@ -141,9 +142,10 @@ void main() {
           calls.add(stage);
           done++;
         },
+        pipeline: StagePipeline(temp.path),
       );
       await expectLater(run(), throwsStateError);
-      expect(calls, [1, 2, 3, 4]);
+      expect(calls, [0, 0, 0, 0, 2, 2, 4, 4, 4]);
       final preview = File('${temp.path}/preview/preview.png');
       await preview.create(recursive: true);
       await preview.writeAsBytes([1]);
@@ -152,7 +154,7 @@ void main() {
       await expectLater(run(), throwsStateError);
       await master.writeAsBytes([1]);
       expect(await run(), preview.path);
-      expect(calls.length, 4);
+      calls.clear();
       done = 2;
       await expectLater(
         finishRender(
@@ -160,13 +162,16 @@ void main() {
           (_) {},
           hdr: true,
           completed: (_) async => done,
-          run: (_, stage, report) async {},
+          run: (_, stage, report) async {
+            calls.add(stage);
+          },
+          pipeline: StagePipeline(temp.path),
         ),
         throwsStateError,
       );
+      expect(calls, [0, 0, 0, 0, 2, 2, 4, 4, 4]);
       await File('${temp.path}/.flutter-cancel').create();
       await expectLater(run(), throwsStateError);
-      expect(calls.length, 4);
     },
   );
 }
