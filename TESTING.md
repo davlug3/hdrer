@@ -135,3 +135,7 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 ### Global resource monitor and controls
 
 [H] Added CPU delta/resource formatting, concurrent activity lease and real slider double-tap/drag/disabled tests. [D] Verify CPU and RAM against Android/iOS profiler, storage against app volume; rotate, background/resume, keyboard, camera capture/recording, and ensure loading clears on completion/error/cancellation. Automated CI and physical validation pending at commit time.
+
+### Verbose processing status
+
+[H] Native status format parsing, missing/corrupt-sidecar handling, checkpoint/operation tracking, monotonic estimated progress and cancellation state covered by Flutter tests. [D] Run a full-resolution multi-angle handheld stitch with limited storage; verify angle/row/tile counts, elapsed time, delayed-update notice, cancellation, diagnostic logs and unchanged master dimensions and quality. No physical-device performance or stall diagnosis established by this change.

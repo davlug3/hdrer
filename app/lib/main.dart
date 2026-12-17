@@ -583,6 +583,20 @@ class _StudioState extends State<Studio> {
     'Write master', 'Generate preview',
   ];
 
+  Future<void> requestCancel() async {
+    final path = root;
+    if (path == null || !processing) return;
+    try {
+      await File('$path/.flutter-cancel').writeAsString('cancel');
+      if (mounted && processing && root == path) {
+        _activity?.requestCancellation();
+        setState(() => status = 'Cancellation requested. Waiting for the engine.');
+      }
+    } catch (error) {
+      if (mounted) setState(() => status = 'Cannot request cancellation: $error');
+    }
+  }
+
   Future<void> render(String path,{required bool hdr, bool direct=false,
       bool panorama=false, AngleMergeGroup? group, int? through, bool rerun=false}) async {
     final flag=File('$path/.flutter-cancel');
@@ -609,12 +623,21 @@ class _StudioState extends State<Studio> {
       final kind = project.split(' ')[2];
       final isRaw = ['2', '4', '6'].contains(kind);
       final pipeline = StagePipeline(path, isPanorama: panorama, isRaw: isRaw);
+      Future<void> runVerbose(String projectRoot, int stage, void Function(double) report) async {
+        final name = checkpointNames[stage];
+        _activity?.beginStage(stage + 1, checkpointNames.length, name);
+        DiagnosticLog.event('processing', 'Checkpoint ${stage + 1}/5: $name');
+        await Engine.run(projectRoot, stage, report, onDetail: (message) {
+          _activity?.describe(message);
+          DiagnosticLog.event('processing', message);
+        });
+      }
       if (through != null) {
         if (rerun) { pipeline.invalidateCheckpoint(through); }
         await pipeline.runCheckpoint(through, (p) {
           if (mounted) setState(() => progress = p);
           _activity?.update(p);
-        });
+        }, run: runVerbose);
         final done = await Engine.completed(path);
         if (done < 5) {
           if (mounted) setState(() {
@@ -628,7 +651,7 @@ class _StudioState extends State<Studio> {
       final preview=await finishRender(path,(p){
         if(mounted) setState(()=>progress=p);
         _activity?.update(p);
-      },hdr:hdr,direct:direct,pipeline:pipeline);
+      },hdr:hdr,direct:direct,pipeline:pipeline,run:runVerbose);
       if(!mounted)return;
       setState((){
         completed=5;
@@ -987,7 +1010,7 @@ class _StudioState extends State<Studio> {
     const Text('Choose HDR or a composite algorithm for each angle.'),
     _checkpointControls(),
     if(processing && root!=null)
-      OutlinedButton(onPressed:()=>File('$root/.flutter-cancel').writeAsString('cancel'),child:const Text('Cancel')),
+      OutlinedButton(onPressed:_activity?.cancellationRequested == true ? null : requestCancel,child:Text(_activity?.cancellationRequested == true ? 'Cancel requested' : 'Cancel')),
     if(root!=null && completed<5 && _angleGroups.isEmpty)
       FilledButton(onPressed:busy?null:resume,child:const Text('Resume project'))
     else if (_angleGroups.isEmpty)
@@ -1087,7 +1110,7 @@ class _StudioState extends State<Studio> {
     const SizedBox(height: 14),
     Wrap(spacing: 10, runSpacing: 10, children: [
       FilledButton.icon(onPressed: busy ? null : () => runStitch(sourceMode: _stitchSource), icon: const Icon(Icons.panorama_horizontal), label: const Text('Run Stitch')),
-      if (processing && root != null) OutlinedButton(onPressed: () => File('$root/.flutter-cancel').writeAsString('cancel'), child: const Text('Cancel')),
+      if (processing && root != null) OutlinedButton(onPressed: _activity?.cancellationRequested == true ? null : requestCancel, child: Text(_activity?.cancellationRequested == true ? 'Cancel requested' : 'Cancel')),
     ]),
     const SizedBox(height: 16),
     Text('Stitch output preview', style: Theme.of(context).textTheme.titleMedium),

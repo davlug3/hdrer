@@ -221,10 +221,16 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
   auto s = header.imgdata.sizes;
   int w = s.flip & 4 ? s.height : s.width, h = s.flip & 4 ? s.width : s.height;
   size_t area = size_t(w) * h;
-  require(fs::space(out).available > area * (c.count * 14 + 19));
+  const auto available=fs::space(out).available;
+  const auto needed=area*(c.count*14+19);
+  if(available<=needed){
+    note("Insufficient storage for RAW registration: "+std::to_string(needed/1048576)+" MiB required; "+std::to_string(available/1048576)+" MiB available");
+    throw Failure("Insufficient storage for RAW registration");
+  }
   std::unique_ptr<Map> target;
   for (size_t n = 0; n < c.count; n++) {
     auto i = order[n];
+    note(counter("Developing RAW frame",n+1,c.count));
     auto dir = out / std::to_string(i);
     fs::create_directory(dir);
     Map color(dir / "linear.f32", area * 12), mask(dir / "mask.u8", area),
@@ -243,6 +249,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       fs::remove(dir / "valid");
       cv::Mat src(h, w, CV_32FC3, temp.data), ok(h, w, CV_8U, flags.data);
       develop_raw(root, c.offset + i, c.times[i], src, ok, a);
+      note(counter("Matching RAW frame",n+1,c.count));
       cv::Matx33d H;
       hdrer_registration_info stats{};
       check(hdrer_register_pair(a.data, w, h, a.step, target->ptr<uint8_t>(), w,
@@ -258,6 +265,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
       size_t covered = 0;
       for (int y = 0; y < h; y += 32) {
+        note(counter("Warping RAW frame",n+1,c.count)+" · "+counter("row",y+1,h),true);
         int rows = std::min(32, h - y);
         size_t off = size_t(y) * w;
         cv::Mat dst(rows, w, CV_32FC3, color.ptr<float>() + off * 3),
@@ -309,6 +317,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       }
       save(dir / "sdr-gamut.txt", std::to_string(adjusted));
     }
+    note(counter("Flushing RAW frame",n+1,c.count));
     color.sync();
     mask.sync();
     coverage.sync();
@@ -320,6 +329,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
 #endif
 void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
                Size s, hdrer_project_progress cb, void *ctx) {
+  note("Allocating RAW radiance and coverage buffers");
   size_t area = size_t(s.w) * s.h;
   std::vector<std::unique_ptr<Map>> colors, masks, coverage;
   for (size_t i = 0; i < c.count; i++) {
@@ -337,8 +347,9 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
   if(c.best&&!c.direct&&c.algorithm!=2){
     motion=std::make_unique<Map>(out/"motion.u8",area);
     expanded=std::make_unique<Map>(out/"motion-halo.u8",area);
+    note("Estimating RAW motion and deghosting mask");
     for(size_t j=0;j<area;++j){
-      if(j%(32*s.w)==0)tick(cb,ctx,j/s.w,2*s.h);
+      if(j%(32*s.w)==0){note(counter("RAW motion mask row",j/s.w+1,s.h),true);tick(cb,ctx,j/s.w,2*s.h);}
       size_t best=c.count;
       for(size_t i=0;i<c.count;++i)if(masks[i]->ptr<uint8_t>()[j]&&
           (best==c.count||c.times[i]>c.times[best]))best=i;
@@ -354,9 +365,12 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
     cv::Mat source(s.h,s.w,CV_8U,motion->data),dest(s.h,s.w,CV_8U,expanded->data);
     cv::dilate(source,dest,cv::Mat::ones(7,7,CV_8U));
   }
+  note("Merging RAW radiance rows");
   for (size_t j = 0; j < area; j++) {
-    if (j % (32 * s.w) == 0)
+    if (j % (32 * s.w) == 0){
+      note(counter("Merging RAW row",j/s.w+1,s.h),true);
       tick(cb, ctx, (expanded?s.h:0)+j / s.w, (expanded?2:1)*s.h);
+    }
     if (c.direct) {
       bool saturated = coverage.front()->ptr<uint8_t>()[j] && !masks[0]->ptr<uint8_t>()[j];
       missing += saturated;
@@ -458,6 +472,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
     valid.ptr<uint8_t>()[j] = 255;
   }
   require(cv::countNonZero(cv::Mat(s.h, s.w, CV_8U, valid.data)) > 0);
+  note("Flushing RAW radiance, coverage and clipping buffers");
   hdr.sync();
   valid.sync();
   clipped.sync();

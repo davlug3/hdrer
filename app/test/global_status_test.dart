@@ -27,4 +27,23 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(GlobalActivity.active.value, isEmpty);
   });
+  test('activity reports checkpoint, operation, elapsed time and cancellation', () async {
+    final job = GlobalActivity.begin('Stitching panorama');
+    job.beginStage(3, 5, 'Merge / stitch');
+    expect(job.checkpoint, 'Checkpoint 3/5 · Merge / stitch');
+    job.describe('Multiband row strip 2/40 · tile 3/10');
+    job.update(0.59);
+    job.update(0.50);
+    expect(job.progress, 0.59);
+    expect(job.operation, 'Multiband row strip 2/40 · tile 3/10');
+    job.requestCancellation();
+    expect(job.cancellationRequested, isTrue);
+    expect(job.elapsed, greaterThanOrEqualTo(Duration.zero));
+    expect(activityTime(const Duration(seconds: 95)), '1m 35s');
+    job.close();
+    job.describe('Late update');
+    expect(job.operation, 'Multiband row strip 2/40 · tile 3/10');
+    await Future<void>.delayed(Duration.zero);
+    expect(GlobalActivity.active.value, isEmpty);
+  });
 }

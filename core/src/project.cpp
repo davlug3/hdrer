@@ -31,6 +31,7 @@ extern "C" int hdrer_raw_version_v1(){
 #include <opencv2/geometry/2d.hpp>
 #endif
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cerrno>
 #include <cmath>
@@ -59,6 +60,62 @@ void check(hdrer_status s){if(s!=HDRER_OK)throw Failure("Native stage failed: "+
 void tick(hdrer_project_progress f,void* ctx,uint32_t done,uint32_t total){
     if(f&&f(ctx,done,total))throw Failure("Cancelled");
 }
+// Best-effort UI telemetry. It is deliberately outside the render checkpoint
+// and never affects output/cancellation or the versioned callback ABI.
+struct StatusReporter{
+    using Clock=std::chrono::steady_clock;
+    fs::path live,temp;
+    uint32_t stage;
+    uint64_t sequence=0;
+    std::string session,context;
+    Clock::time_point last{};
+    StatusReporter(const fs::path& root,uint32_t index):
+        live(root/".flutter-status"),temp(root/".flutter-status.tmp"),stage(index),
+        session(std::to_string(Clock::now().time_since_epoch().count())){}
+    void publish(const std::string& label,bool throttle=false) noexcept{
+        try{
+            auto now=Clock::now();
+            if(throttle&&now-last<std::chrono::seconds(1))return;
+            last=now;
+            const auto data=std::to_string(stage)+"\n"+session+"-"+std::to_string(++sequence)+"\n"+context+label+"\n";
+            unlink(temp.c_str());
+            int fd=open(temp.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+            if(fd<0)return;
+            size_t offset=0;
+            while(offset<data.size()){
+                auto n=write(fd,data.data()+offset,data.size()-offset);
+                if(n<0&&errno==EINTR)continue;
+                if(n<=0)break;
+                offset+=size_t(n);
+            }
+            close(fd);
+            std::error_code ec;
+            if(offset==data.size())fs::rename(temp,live,ec);
+            if(offset!=data.size()||ec)fs::remove(temp,ec);
+        }catch(...){}
+    }
+};
+thread_local StatusReporter* current_status=nullptr;
+struct StatusScope{
+    StatusReporter* previous;
+    explicit StatusScope(StatusReporter& status):previous(current_status){current_status=&status;}
+    ~StatusScope(){current_status=previous;}
+};
+struct StatusContext{
+    StatusReporter* reporter;
+    std::string previous;
+    explicit StatusContext(std::string label):reporter(current_status){
+        if(reporter){previous=reporter->context;reporter->context=std::move(label);}
+    }
+    ~StatusContext(){if(reporter)reporter->context=std::move(previous);}
+};
+void note(const std::string& text,bool throttle=false) noexcept{
+    if(current_status)current_status->publish(text,throttle);
+}
+std::string counter(const char* label,size_t current,size_t total){
+    return std::string(label)+" "+std::to_string(current)+"/"+std::to_string(total);
+}
+
 struct Lock{
     int fd=-1;
     explicit Lock(const fs::path& root){
@@ -78,7 +135,11 @@ struct Map{
         if(fd<0)throw Failure("Cannot open mapped file");
         try{
             if(size){
-                require(fs::space(path.parent_path()).available>=size+32u*1024u*1024u);
+                const auto available=fs::space(path.parent_path()).available;
+                if(available<size+32u*1024u*1024u){
+                    note("Insufficient storage: buffer needs "+std::to_string((size+1048575)/1048576)+" MiB plus 32 MiB reserve; "+std::to_string(available/1048576)+" MiB available");
+                    throw Failure("Insufficient storage");
+                }
                 bool allocated=false;
 #if !defined(__APPLE__)
                 int error=posix_fallocate(fd,0,off_t(size));
@@ -247,16 +308,19 @@ void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer
 #ifdef HDRER_WITH_LIBRAW
     if(c.method==2)return register_raw(root,out,c,cb,ctx);
 #endif
+    note("Scoring bracket sharpness and choosing reference");
     std::vector<double> scores;std::vector<size_t> order(c.count);
     std::iota(order.begin(),order.end(),0);
     for(size_t i=0;i<c.count;++i){auto p=decode(input(root,c.offset+i));scores.push_back(score(pixels(p)));tick(cb,ctx,uint32_t(i+1),uint32_t(c.count*4));}
     std::stable_sort(order.begin(),order.end(),[&](size_t a,size_t b){return scores[a]>scores[b];});
     for(size_t attempt=0;attempt<std::min(size_t(3),c.count);++attempt){
+        note(counter("Reference candidate",attempt+1,std::min(size_t(3),c.count)));
         size_t ref=order[attempt];
         auto target=decode(input(root,c.offset+ref));auto b=pixels(target);
         uint32_t w=b.cols,h=b.rows;size_t area=size_t(w)*h;
         bool failed=false;
         for(size_t i=0;i<c.count;++i){
+            note(counter("Aligning frame",i+1,c.count));
             auto dir=out/std::to_string(i);fs::create_directory(dir);
             Map color(dir/"bgr.u8",area*3),mask(dir/"mask.u8",area);
             if(i==ref){
@@ -388,12 +452,14 @@ void calibrate(const fs::path& directory,const fs::path& out,const Config& c,Siz
 }
 void merge(const fs::path& directory,const fs::path& response_path,const fs::path& out,const Config& c,Size s,hdrer_project_progress cb,void* ctx){
     if(c.method==2)return merge_raw(directory,out,c,s,cb,ctx);
+    note("Allocating and merging HDR radiance rows");
     Aligned a(directory,c,s);Map response(response_path);
     require(response.length==768*sizeof(float));size_t area=size_t(s.w)*s.h;
     Map hdr(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
     uint64_t motion=0,missing=0,covered=0;
     for(uint32_t first=0;first<s.h;first+=32){
         uint32_t rows=std::min(32u,s.h-first);size_t offset=size_t(first)*s.w;
+        note(counter("Merging HDR row",first+1,s.h),true);
         hdrer_merge_stats stats{};
         if(c.direct){
             const auto& f=a.frames.front();
@@ -425,11 +491,13 @@ void merge(const fs::path& directory,const fs::path& response_path,const fs::pat
     }
     save(out/"quality.txt",std::to_string(covered)+"/"+std::to_string(area)+" covered pixels, "+
          std::to_string(missing)+(c.direct?" saturated channels": " missing channels, "+std::to_string(motion)+" motion pixels"));
+    note("Flushing merged radiance and coverage");
     hdr.sync();mask.sync();
 }
 // Stack jobs use explicit inverse sRGB (display-referred, not HDR).
 // Convert only one strip per aligned frame; bounded by a 32 MiB float budget.
 void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,Size s,hdrer_project_progress cb,void* ctx){
+    note("Allocating and stacking linear pixels");
     size_t area=size_t(s.w)*s.h;
     if(c.method==2){
         std::vector<std::unique_ptr<Map>> colors,masks;
@@ -464,11 +532,13 @@ void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,S
         }
         Map linear(out/"hdr.f32",area*12),mask(out/"mask.u8",area);
         for(uint32_t y=0;y<s.h;y+=32){
+            note(counter("Stacking RAW row",y+1,s.h),true);
             auto rows=std::min(32u,s.h-y);size_t offset=size_t(y)*s.w;
             check(hdrer_stack_rows(frames.data(),frames.size(),s.w,s.h,y,rows,s.ref,
                 static_cast<hdrer_stack_mode>(c.stack_mode),.025f*c.motion_tolerance,linear.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
             tick(cb,ctx,y+rows,s.h);
         }
+        note("Flushing stack pixels and coverage");
         linear.sync();mask.sync();return;
     }
     Aligned a(directory,c,s);
@@ -479,6 +549,7 @@ void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,S
     std::vector<std::vector<float>> storage(c.count);
     std::vector<hdrer_stack_frame> frames(c.count);
     for(uint32_t first=0;first<s.h;first+=strip){
+        note(counter("Stacking row",first+1,s.h),true);
         uint32_t rows=std::min(strip,s.h-first);size_t offset=size_t(first)*s.w, n=size_t(rows)*s.w;
         for(size_t i=0;i<c.count;++i){
             auto& buf=storage[i];buf.resize(n*3);
@@ -501,6 +572,7 @@ void merge_stack(const fs::path& directory,const fs::path& out,const Config& c,S
             static_cast<hdrer_stack_mode>(c.stack_mode),.025f*c.motion_tolerance,linear.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset));
         tick(cb,ctx,first+rows,s.h);
     }
+    note("Flushing stack pixels and coverage");
     linear.sync();mask.sync();
 }
 // Stack output is SDR. Encode the linear values to sRGB without HDR tone mapping.
@@ -511,6 +583,7 @@ void stack_png(const fs::path& root,const fs::path& out,Size s,bool thumbnail,hd
     {
         Map scratch(out/"scratch.u16",area*3*sizeof(uint16_t));
         for(uint32_t y=0;y<s.h;++y){
+            if(y%32==0)note(counter("Converting output row",y+1,s.h),true);
             size_t offset=size_t(y)*s.w;
             for(size_t x=0;x<s.w;++x)for(int ch=0;ch<3;++ch){
                 size_t k=(offset+x)*3+ch;float v=linear.ptr<float>()[k];
@@ -523,6 +596,7 @@ void stack_png(const fs::path& root,const fs::path& out,Size s,bool thumbnail,hd
             if(y%32==0)tick(cb,ctx,y,s.h);
         }
         cv::Mat im(int(s.h),int(s.w),CV_16UC3,scratch.data);
+        note("Encoding full-resolution PNG (native encoder)");
         require(cv::imwrite((out/(thumbnail?"preview.png":direct?"panorama.png":"stack.png")).string(),im));
         if(thumbnail){
             double scale=std::min(1.,1280./std::max(s.w,s.h));cv::Mat small,thumb;
@@ -546,6 +620,8 @@ int group_tick(void* p,uint32_t done,uint32_t total){
 }
 void register_grouped(const fs::path& root,const fs::path& out,const Config& c,hdrer_project_progress cb,void* ctx){
     for(size_t i=0;i<c.groups.size();++i){
+        StatusContext detail(counter("Angle",i+1,c.groups.size())+" · ");
+        note("Registering bracket");
         auto dir=angle_dir(out,i);fs::create_directory(dir);
         GroupProgress gp{cb,ctx,uint32_t(i),uint32_t(c.groups.size())};
         register_all(root,dir,angle(c,i),group_tick,&gp);
@@ -573,6 +649,7 @@ hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
     std::vector<cv::Mat> originals;
     std::vector<cv::Point> corners(n,cv::Point(0,0));
     for(size_t i=0;i<n;++i){
+        note(counter("Preparing seam proxy for angle",i+1,n));
         cv::Mat image(int(ph),int(pw),CV_32FC3),mask(int(ph),int(pw),CV_8U);
         hdrer_panorama_view pv{};
         if(projection<0){
@@ -596,7 +673,9 @@ hdrer::SeamMap optimize_seams(const std::vector<hdrer_panorama_view>& views,
     int wrap=periodic?std::min(32,int(pw)/4):0;
     if(wrap)for(size_t i=0;i<n;++i){cv::Mat a,b;cv::copyMakeBorder(images[i].getMat(cv::ACCESS_READ),a,0,0,wrap,wrap,cv::BORDER_WRAP);cv::copyMakeBorder(masks[i].getMat(cv::ACCESS_READ),b,0,0,wrap,wrap,cv::BORDER_WRAP);images[i]=a.getUMat(cv::ACCESS_READ);masks[i]=b.getUMat(cv::ACCESS_RW);}
     cv::detail::GraphCutSeamFinder finder(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+    note("Optimizing graph-cut seams (native solver)");
     finder.find(images,corners,masks);
+    note("Building final seam ownership map");
     seam.labels.assign(size_t(pw)*ph,0);
     for(size_t i=0;i<n;++i){auto mask=masks[i].getMat(cv::ACCESS_READ);for(uint32_t y=0;y<ph;++y)for(uint32_t x=0;x<pw;++x){size_t j=size_t(y)*pw+x;if(!seam.labels[j]&&mask.at<uint8_t>(y,x+wrap)&&originals[i].at<uint8_t>(y,x))seam.labels[j]=uint8_t(i+1);}}
     // Never require a proxy label to establish full-resolution coverage.
@@ -616,6 +695,7 @@ size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
     const bool periodic=projection>=0&&std::abs(w/canvas.scale-2*std::acos(-1.))<1e-8&&w>2*halo;
     uint32_t top=first>halo?first-halo:0,bottom=std::min(h,first+rows+halo);
     for(uint32_t left=0;left<w;left+=256){
+        note(counter("Multiband row strip",first/32+1,(h+31)/32)+" · "+counter("tile",left/256+1,(w+255)/256),true);
         uint32_t right=std::min(w,left+256);
         int x0=periodic?int(left)-int(halo):int(left>halo?left-halo:0),x1=periodic?int(right)+int(halo):int(std::min(w,right+halo));
         uint32_t tw=uint32_t(x1-x0),th=bottom-top;
@@ -642,6 +722,7 @@ size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
 }
 void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hdrer_project_progress cb,void* ctx){
     size_t n=c.groups.size();
+    note("Loading registered angle references");
     std::vector<Size> sizes;std::vector<std::unique_ptr<Map>> ref_storage;
     std::vector<hdrer_panorama_reference> refs;
     for(size_t i=0;i<n;++i){
@@ -656,6 +737,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     std::vector<hdrer_rotation_camera> cameras(n);hdrer_rotation_canvas canvas{};double loop=0;
     bool rotational=c.projection>=0;
     std::vector<hdrer_lens_distortion> auto_distortion;
+    note(rotational?"Solving camera rotations and panorama bounds":"Matching angle overlaps and solving planar geometry");
     if(rotational&&!c.intrinsics.empty()){
         check(hdrer_rotation_solve_distorted(refs.data(),c.intrinsics.data(),c.distortion.data(),n,cameras.data(),&loop));
         std::vector<double> scales;for(auto& k:cameras)scales.push_back(k.fx);
@@ -677,6 +759,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         check(hdrer_rotation_bounds(cameras.data(),n,static_cast<hdrer_projection>(c.projection),ordered[n/2],200000000,&canvas));
     }else check(hdrer_panorama_solve(refs.data(),n,200000000,matrices.data(),&geometry));
     if(rotational&&c.best&&c.intrinsics.empty()&&c.focal_ratio==0){
+        note("Estimating shared radial lens correction");
         double radial=0;
         if(hdrer_rotation_estimate_radial(refs.data(),cameras.data(),n,&radial)==HDRER_OK&&radial!=0){
             std::vector<hdrer_lens_distortion> candidate(n,{radial,0,0,0,0});
@@ -693,6 +776,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     }
     const auto& lens_distortion=auto_distortion.empty()?c.distortion:auto_distortion;
     if(rotational&&c.level){
+        note("Checking horizon and camera-up consistency");
         cv::Vec3d down(0,0,0);
         for(const auto& cam:cameras)down+=cv::Vec3d(cam.rotation[1],cam.rotation[4],cam.rotation[7]);
         double norm=cv::norm(down);
@@ -721,6 +805,8 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     tick(cb,ctx,1000,uint32_t((n+2)*1000));
     std::vector<std::unique_ptr<Map>> stores;std::vector<hdrer_panorama_view> views;std::vector<hdrer_rotational_view> rotational_views;
     for(size_t i=0;i<n;++i){
+        StatusContext detail(counter("Angle",i+1,n)+" · ");
+        note(c.composite?"Compositing bracket (full resolution)":"Merging bracket (full resolution)");
         auto dir=angle_dir(out,i);fs::create_directory(dir);
         GroupProgress gp{cb,ctx,uint32_t(i+1),uint32_t(n+2)};
         auto s=sizes[i];
@@ -749,12 +835,15 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         std::vector<ProjectedProxy> proxies;
         auto distortion=lens_distortion.empty()?nullptr:lens_distortion.data();
         for(size_t i=0;i<n;++i){
+            note(counter("Projecting overlap proxy",i+1,n));
             proxies.push_back(project_proxy(views,rotational_views,canvas,c.projection,w,h,scale,i,distortion));
             tick(cb,ctx,uint32_t((n+1)*1000),uint32_t((n+2)*1000));
         }
         if(c.balance){
+            note("Estimating exposure and color agreement across overlaps");
             auto gains=overlap_gains(proxies);std::ostringstream report;
             for(size_t i=0;i<n;++i){
+                note(counter("Applying overlap color gains to angle",i+1,n));
                 report<<i<<" BGR gain "<<gains[i][0]<<" "<<gains[i][1]<<" "<<gains[i][2]<<"\n";
                 auto& mapped=*stores[2*i];
                 for(size_t j=0;j<mapped.length/sizeof(float);++j){
@@ -768,6 +857,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         bool periodic=rotational&&std::abs(w/canvas.scale-2*std::acos(-1.))<1e-8;
         std::ostringstream report;
         if(!periodic)for(size_t i=1;i<n;++i){
+            note(counter("Estimating local overlap mesh for angle",i+1,n));
             size_t anchor=n;int largest=0;
             for(size_t j=0;j<i;++j)if(fields[j].nodes.empty()){
                 cv::Mat overlap;cv::bitwise_and(proxies[j].mask,proxies[i].mask,overlap);
@@ -780,18 +870,23 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         save(out/"mesh.txt",report.str());
     }
     hdrer::Sampling sampling{c.best?fields.data():nullptr,0,0,1};
+    note("Allocating "+std::to_string(w)+" x "+std::to_string(h)+" panorama buffers ("+std::to_string((area*13+1048575)/1048576)+" MiB)");
     Map hdr(out/"hdr.f32",area*3*sizeof(float)),mask(out/"mask.u8",area);
     GroupProgress gp{cb,ctx,uint32_t(n+1),uint32_t(n+2)};
     // Split the final stage progress between proxy seams and rendering.
     GroupProgress seam_progress{cb,ctx,uint32_t(n+1),uint32_t(n+2)};
+    note("Building graph-cut seam proxies");
     auto seam=optimize_seams(views,rotational_views,canvas,c.projection,w,h,lens_distortion.empty()?nullptr:lens_distortion.data(),
         [](void* context,uint32_t done,uint32_t total)->int{auto* p=static_cast<GroupProgress*>(context);return group_tick(p,done,total*4);},&seam_progress,c.best?fields.data():nullptr,c.best);
     if(!seam.labels.empty()){
+        note("Saving seam map");
         save(out/"seam.txt",std::to_string(seam.width)+" "+std::to_string(seam.height)+" graph-cut-color-gradient\n");
         Map labels(out/"seam.u8",seam.labels.size());std::copy(seam.labels.begin(),seam.labels.end(),labels.ptr<uint8_t>());labels.sync();
     }
     size_t multiband_pixels=0;
+    note("Rendering full-resolution panorama: "+std::to_string(w)+" x "+std::to_string(h));
     for(uint32_t first=0;first<h;first+=32){
+        note(counter("Warping panorama rows",first+1,h),true);
         uint32_t rows=std::min(32u,h-first);size_t offset=size_t(first)*w;
         if(rotational)check(hdrer::rotational_seamed_rows(rotational_views.data(),n,static_cast<hdrer_projection>(c.projection),canvas.scale,canvas.theta0,canvas.v0,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam,lens_distortion.empty()?nullptr:lens_distortion.data(),&sampling));
         else check(hdrer::planar_seamed_rows(views.data(),n,w,h,first,rows,hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,&seam,&sampling));
@@ -799,6 +894,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
         for(size_t j=0;j<size_t(rows)*w;++j)covered+=mask.ptr<uint8_t>()[offset+j]!=0;
         tick(group_tick,&gp,h+3*(first+rows),4*h);
     }
+    note("Flushing full-resolution panorama buffers to storage");
     require(covered>0);hdr.sync();mask.sync();
     std::ostringstream report;
     if(rotational){
@@ -811,6 +907,7 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
     save(out/"multiband.txt","undecimated-laplacian 4 bands 16 halo "+std::to_string(multiband_pixels)+" reconstructed pixels\n");
     save(out/"geometry.txt",report.str());
     save(out/"size.txt",std::to_string(w)+" "+std::to_string(h)+" "+std::to_string(geometry.anchor));
+    note("Cleaning intermediate angle buffers and saving geometry");
     // Retain only the composed master buffers and geometry report.
     views.clear();rotational_views.clear();stores.clear();
     for(size_t i=0;i<n;++i){
@@ -831,9 +928,11 @@ void master(const fs::path& root,const fs::path& out,Size s,hdrer_project_progre
     hdrer_rgbe_writer* handle=nullptr;check(hdrer_rgbe_writer_open(write_bytes,f.get(),s.w,s.h,&handle));
     std::unique_ptr<hdrer_rgbe_writer,decltype(&hdrer_rgbe_writer_close)> writer(handle,hdrer_rgbe_writer_close);
     for(uint32_t y=0;y<s.h;++y){
+        if(y%32==0)note(counter("Writing HDR row",y+1,s.h),true);
         check(hdrer_rgbe_write_row(writer.get(),hdr.ptr<float>()+size_t(y)*s.w*3,size_t(s.w)*3));
         if(y%32==0)tick(cb,ctx,y,s.h);
     }
+    note("Flushing Radiance HDR master to storage");
     check(hdrer_rgbe_writer_finish(writer.get()));require(std::fflush(f.get())==0&&fsync(fileno(f.get()))==0);
     require(std::fclose(f.release())==0);
 }
@@ -842,15 +941,18 @@ void master(const fs::path& root,const fs::path& out,Size s,hdrer_project_progre
 void preview(const fs::path& root,const fs::path& out,Size s,float ev,hdrer_project_progress cb,void* ctx){
     Map hdr(root/"merge/hdr.f32"),mask(root/"merge/mask.u8");
     size_t area=size_t(s.w)*s.h;require(hdr.length==area*3*sizeof(float)&&mask.length==area);
+    note("Measuring scene exposure for tone mapping");
     float key;check(hdrer_exposure_key(hdr.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,size_t(s.w)*3,s.w,&key));
     {
         Map mapped(out/"scratch.u16",area*3*sizeof(uint16_t));
         for(uint32_t first=0;first<s.h;first+=32){
             uint32_t rows=std::min(32u,s.h-first);size_t offset=size_t(first)*s.w;
+            note(counter("Tone mapping row",first+1,s.h),true);
             check(hdrer_tone_u16(hdr.ptr<float>()+offset*3,mask.ptr<uint8_t>()+offset,size_t(rows)*s.w,key,ev,mapped.ptr<uint16_t>()+offset*3));
             tick(cb,ctx,first+rows,s.h);
         }
         cv::Mat im(int(s.h),int(s.w),CV_16UC3,mapped.data);
+        note("Encoding 16-bit full-resolution preview PNG");
         require(cv::imwrite((out/"preview.png").string(),im));
         // A bounded display derivative for phones, never a substitute for
         // the full-resolution 16-bit export or scene-linear master.
@@ -858,6 +960,7 @@ void preview(const fs::path& root,const fs::path& out,Size s,float ev,hdrer_proj
         cv::Mat thumbnail,small;
         cv::resize(im,small,cv::Size(std::max(1,int(s.w*scale)),std::max(1,int(s.h*scale))),0,0,cv::INTER_AREA);
         small.convertTo(thumbnail,CV_8UC3,1./257.);
+        note("Encoding display thumbnail");
         require(cv::imwrite((out/"thumbnail.png").string(),thumbnail));
     }
     fs::remove(out/"scratch.u16");
@@ -978,24 +1081,31 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
     try{
         fs::path r(root);auto c=config(r);Lock lock(r);
         require(completed(r)==stage);
+        StatusReporter reporter(r,stage);StatusScope status_scope(reporter);
+        note("Preparing checkpoint and verifying storage");
         fs::path tmp=r/(std::string("pending-")+names[stage]),dest=r/names[stage];
         require(!fs::exists(dest));fs::remove_all(tmp);fs::create_directory(tmp);
         try{
             tick(cb,ctx,0,1);
+            note("Verifying original image inputs");
             verify_raw_inputs(r,c);
             bool grouped=c.groups.size()>1;
             auto registration=r/"register";
             if(stage==0){
+                note("Registering source brackets and aligning frames");
                 if(grouped)register_grouped(r,tmp,c,cb,ctx);
                 else {register_all(r,tmp,c,cb,ctx);apply_registered_geometry(tmp,c,cb,ctx);}
             }else if(stage==1){
+                note("Calibrating shared exposure response");
                 auto a=angle(c,0);auto dir=grouped?angle_dir(registration,0):registration;
                 calibrate(dir,tmp,a,registered_size(dir,a));
             }else if(stage==2){
+                note("Merging registered exposures at native resolution");
                 if(c.stack_mode>=0)merge_stack(registration,tmp,c,registered_size(registration,c),cb,ctx);
                 else if(grouped)compose_grouped(r,tmp,c,cb,ctx);
                 else merge(registration,r/"calibrate/response.f32",tmp,c,registered_size(registration,c),cb,ctx);
             }else{
+                note(stage==3?"Writing full-resolution master":"Generating display preview");
                 auto s=registered_size(grouped?r/"merge":registration,c);
                 if(c.stack_mode>=0||c.direct||c.composite)stack_png(r,tmp,s,stage==4,cb,ctx,c.direct||c.composite,c.preview_ev);
                 else{
@@ -1003,7 +1113,9 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
                     if(stage==4)preview(r,tmp,s,c.preview_ev,cb,ctx);
                 }
             }
+            note("Committing validated checkpoint to storage");
             tick(cb,ctx,1,1);save(tmp/"done","HDRER1");fs::rename(tmp,dest);
+            note("Checkpoint committed");
         }catch(...){fs::remove_all(tmp);throw;}
         return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}

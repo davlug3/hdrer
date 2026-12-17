@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:convert';
 import 'dart:io';
@@ -5,6 +6,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 
 import 'engine_bindings.dart';
+import 'native_progress.dart';
 import '../display_settings.dart';
 
 /// Expected C ABI version. Must match `HDRER_CORE_ABI_VERSION` in the engine.
@@ -409,18 +411,48 @@ class Engine {
   static Future<void> run(
     String root,
     int stage,
-    void Function(double) onProgress,
-  ) async {
+    void Function(double) onProgress, {
+    void Function(String)? onDetail,
+  }) async {
     final port = ReceivePort();
     final sub = port.listen((message) {
       if (message is double) onProgress(message);
     });
     final send = port.sendPort;
+    final previous = onDetail == null ? null : await NativeProgressReport.read(root);
+    String? serial = previous?.serial;
+    String? detail;
+    Future<void>? pending;
+    Future<void> readLatest() async {
+      final report = await NativeProgressReport.read(root);
+      if (report == null || report.stage != stage || report.serial == serial) return;
+      serial = report.serial;
+      detail = report.message;
+      onDetail?.call(report.message);
+    }
+    final timer = onDetail == null ? null : Timer.periodic(const Duration(seconds: 1), (_) {
+      if (pending != null) return;
+      pending = readLatest().whenComplete(() { pending = null; });
+    });
+    Object? failure;
+    StackTrace? trace;
     try {
       await _runStage(root, stage, send);
+    } catch (error, stack) {
+      failure = error;
+      trace = stack;
     } finally {
+      timer?.cancel();
+      await pending;
+      if (onDetail != null) await readLatest();
       await sub.cancel();
       port.close();
+    }
+    if (failure != null) {
+      if (detail != null && !_cancelled(root)) {
+        throw StateError('$failure · Last native operation: $detail');
+      }
+      Error.throwWithStackTrace(failure, trace!);
     }
   }
 
@@ -431,13 +463,19 @@ class Engine {
     int stage,
     SendPort send,
   ) => Isolate.run(() {
+    final clock = Stopwatch()..start();
+    var lastSent = -1000;
     final callback =
         ffi.NativeCallable<hdrer_project_progressFunction>.isolateLocal((
           ffi.Pointer<ffi.Void> context,
           int done,
           int total,
         ) {
-          send.send(total == 0 ? 0.0 : done / total);
+          final now = clock.elapsedMilliseconds;
+          if (now - lastSent >= 250 || (total > 0 && done == total)) {
+            send.send(total == 0 ? 0.0 : done / total);
+            lastSent = now;
+          }
           return _cancelled(root) ? 1 : 0;
         }, exceptionalReturn: 1);
     try {

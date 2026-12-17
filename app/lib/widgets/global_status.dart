@@ -34,17 +34,53 @@ class ActivityLease {
   final String label;
   double? progress;
   bool _closed = false;
+  final Stopwatch _clock = Stopwatch()..start();
+  Duration _lastUpdate = Duration.zero;
+  Duration get elapsed => _clock.elapsed;
+  Duration get sinceUpdate => elapsed - _lastUpdate;
+  String? checkpoint, operation;
+  bool cancellationRequested = false;
+
+  void beginStage(int stage, int total, String name) {
+    if (_closed) return;
+    checkpoint = 'Checkpoint $stage/$total · $name';
+    describe('Starting checkpoint');
+  }
+
+  void describe(String message) {
+    if (_closed) return;
+    operation = message;
+    _lastUpdate = elapsed;
+    GlobalActivity._publish();
+  }
+
+  void requestCancellation() {
+    if (_closed) return;
+    cancellationRequested = true;
+    GlobalActivity._publish();
+  }
   void update(double value) {
     if (_closed || !value.isFinite) return;
-    progress = value.clamp(0.0, 1.0).toDouble();
+    final next = value.clamp(0.0, 1.0).toDouble();
+    if (progress == null || next > progress!) progress = next;
+    _lastUpdate = elapsed;
     GlobalActivity._publish();
   }
   void close() {
     if (_closed) return;
     _closed = true;
+    _clock.stop();
     GlobalActivity._leases.remove(this);
     GlobalActivity._publish();
   }
+}
+
+String activityTime(Duration duration) {
+  final seconds = duration.inSeconds;
+  if (seconds < 60) return '${seconds}s';
+  final minutes = seconds ~/ 60;
+  if (minutes < 60) return '${minutes}m ${seconds % 60}s';
+  return '${minutes ~/ 60}h ${minutes % 60}m';
 }
 
 /// Process CPU as a fraction of the sum of logical CPU capacity. No system-wide
@@ -156,8 +192,24 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
                 if (job != null) ...[
                   Semantics(label: job.label, child: LinearProgressIndicator(value: job.progress, minHeight: 3)),
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    child: Text('${job.label}${job.progress == null ? '' : ' · ${(job.progress!*100).round()}%'}${jobs.length > 1 ? ' · ${jobs.length} tasks' : ''}',
+                    child: Text('${job.label}${job.progress == null ? '' : ' · ~${(job.progress!*100).round()}%'}${jobs.length > 1 ? ' · ${jobs.length} tasks' : ''} · ${activityTime(job.elapsed)}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
+                  if (!keyboard && job.checkpoint != null)
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(job.checkpoint!, style: theme.textTheme.labelSmall),
+                        if (job.operation != null)
+                          Text(job.operation!, maxLines: 2, overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                        Text(job.sinceUpdate.inSeconds >= 15
+                          ? 'No engine update for ${activityTime(job.sinceUpdate)} · native work may still be running'
+                          : 'Last engine update ${activityTime(job.sinceUpdate)} ago',
+                          textAlign: TextAlign.center, style: theme.textTheme.labelSmall),
+                      ])),
+                  if (job.cancellationRequested)
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                      child: Text('Cancellation requested · waiting for a safe engine boundary',
+                        textAlign: TextAlign.center, style: theme.textTheme.labelSmall)),
                 ],
                 if (!keyboard) InkWell(
                   onTap: () => setState(() => details = !details),
