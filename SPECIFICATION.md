@@ -1,12 +1,17 @@
 # HDRer — Professional Imaging Platform Specification
 
-Status: Target specification and implementation roadmap requirements. Features listed here are not claims of existing implementation. Follow repository AGENTS.md; retain the Python/Termux reference implementation, C++17 versioned C ABI, OpenCV 5.x baseline, and personal deployment constraints.
+Status: Target specification and implementation roadmap requirements. Features listed here are not claims of existing implementation. Follow repository AGENTS.md. Baseline constraints: Flutter-native application for Android and iOS, C++17 versioned C ABI for processing engines, OpenCV 5.x, personal deployment. Any Python or Termux code is legacy: it may be kept as a test oracle or prototyping aid and is not a deployment target.
+
+Feature tags used in this document:
+
+- **[H]** Verifiable on a desktop host using the regression dataset and headless harness.
+- **[D]** Requires physical-device validation on Android and/or iOS.
 
 ## Role and Objective
 
 Act as a senior software architect, computational photography engineer, imaging specialist, and mobile application developer.
 
-Upgrade HDRer into a complete, professional-grade imaging application for Android and iOS, using Flutter with native platform integrations where necessary.
+Build HDRer as a complete, professional-grade imaging application for Android and iOS. It is a Flutter-native application, with native platform code where Flutter abstractions cannot reach the hardware or performance required.
 
 The application must combine professional camera controls, digital asset management, RAW processing, computational photography, HDR merging, panorama stitching, image editing, video recording, and project management into a unified workspace.
 
@@ -14,17 +19,50 @@ Prioritize output quality, reliability, technical accuracy, performance, extensi
 
 ## 1. Architectural Requirements
 
+### 1.1 General
+
 - Audit the existing repository before making changes.
-- Preserve working functionality and existing project compatibility.
+- Preserve working functionality and existing project compatibility, including project-file formats, until a documented migration exists.
 - Follow existing AGENTS.md instructions.
 - Use modular, maintainable, strongly typed architecture.
-- Separate UI, domain logic, storage, native camera services, and image-processing engines.
-- Use native implementations when Flutter abstractions introduce technical limitations.
-- Keep processing engines independent of the user interface.
-- Research appropriate algorithms and use maintained libraries.
 - Avoid placeholder functionality and simulated hardware capabilities.
 - Support offline operation.
 - Maintain comprehensive technical documentation.
+- Research appropriate algorithms and use maintained libraries. Avoid unnecessary dependencies and speculative abstractions.
+
+### 1.2 Layering
+
+- Separate UI (Flutter), domain logic (Dart), storage, native camera services (Kotlin/Swift), and image-processing engines (C++17).
+- Processing engines must have no dependency on Flutter, Dart, or any UI types.
+- Engines must be buildable and testable standalone on a desktop host, without a device or emulator.
+- Use native implementations when Flutter abstractions introduce technical limitations.
+
+### 1.3 Engine Boundary (C ABI)
+
+- Expose the engines through a versioned C ABI. The Dart FFI binding is the primary contract between app and engine.
+- Generate Dart bindings from the C headers (e.g. ffigen). Do not hand-maintain them.
+- Negotiate the ABI version at startup and fail with a clear diagnostic on mismatch.
+- No C++ types, exceptions, or STL across the boundary. Use opaque handles, explicit ownership rules, and error codes with retrievable messages.
+- Run long jobs off the UI thread (Dart isolates or native worker threads). The boundary must support progress reporting, cancellation tokens, and resumable jobs.
+- Image data crosses the boundary by buffer or file handle, not by copying full-resolution frames through Dart objects.
+
+### 1.4 Platform Services
+
+- Camera, codec, and photo-library access live in platform-specific native modules behind a common Dart interface (platform channels, Pigeon, or FFI as appropriate).
+- Select implementations according to actual platform support (Camera2/CameraX and MediaCodec on Android, AVFoundation and VideoToolbox on iOS).
+- Use scoped storage mechanisms (SAF, MediaStore, PhotoKit). Do not request unnecessary broad storage access.
+
+### 1.5 Native Build and Packaging
+
+- Maintain reproducible cross-compilation of OpenCV 5.x, LibRaw, and other native dependencies for Android (NDK; arm64-v8a required) and iOS (xcframework; device and simulator).
+- Track native binary size per ABI as a budget with a regression check.
+- Pin dependency versions and record licenses and build flags in DECISIONS.md.
+- Verify that engine results are identical (within documented tolerances) across host, Android, and iOS builds.
+
+### 1.6 Legacy and Reference Code
+
+- Existing Python or Termux code is retained only as a reference oracle for validating engine output. It is not shipped, and the Flutter app must not depend on it.
+- Document in DECISIONS.md which behaviors are validated against the oracle and which have been intentionally changed.
 
 ## 2. Professional Camera System
 
@@ -775,6 +813,7 @@ Maintain:
 
 - README.md
 - AGENTS.md
+- SPECIFICATION.md
 - ARCHITECTURE.md
 - ROADMAP.md
 - PROGRESS.md
@@ -787,7 +826,209 @@ Use official documentation and current stable dependencies. Avoid unnecessary de
 
 Distinguish verified functionality from functionality that still requires physical-device testing.
 
-## 30. Non-Negotiable Requirements
+## 30. Calibration and Astro Stacking
+
+### 30.1 Calibration Frame Library [H]
+
+- Store dark, bias, and flat frames per device, camera, lens, ISO, exposure time, and sensor temperature where available.
+- Build master frames by sigma-clipped averaging of at least N user-selected frames (default N = 16), saved as scene-linear 32-bit float files.
+- Match calibration frames to lights automatically by ISO, exposure time, and temperature tolerance. Show the match and the tolerance used. If no acceptable match exists, report it. Do not substitute silently.
+- Apply in this order: bias, dark, flat. Record every master frame used in the processing history.
+- Generate a per-device hot/dead pixel map from darks and feed it to bad-pixel correction in the RAW pipeline.
+- Acceptance: calibrated synthetic frames with known injected hot pixels and vignetting recover the ground truth within a documented tolerance.
+
+### 30.2 Astro Stacking [H]
+
+- Star detection and alignment by asterism or triangle matching, independent of the general feature-based aligners.
+- Rotation-tolerant alignment for long sessions (field rotation).
+- Pixel rejection: sigma clipping, winsorized sigma clipping, and linear-fit clipping, with per-method parameters.
+- Satellite and aircraft trail rejection via rejection maps. Maps must be viewable.
+- Bayer drizzle integration with configurable drop shrink and output scale.
+- Background gradient extraction with user-placed samples and a visible model preview.
+- Stretch preview must be display-only. Stacked data remains linear and unstretched.
+- Acceptance: stacking a synthetic star-field set with injected trails and noise improves SNR by the theoretical sqrt(N) within a stated margin, and trail pixels are rejected.
+
+### 30.3 Camera Color Profile Creation [H]
+
+- Build a camera profile (DCP and/or ICC) from a photographed ColorChecker target: target detection, patch sampling, matrix and optional LUT fit, and reported delta-E per patch.
+- Profiles are stored per camera and illuminant, and selectable in the RAW pipeline.
+
+## 31. Capture Automation
+
+### 31.1 Intervalometer with Exposure Ramping [D]
+
+- Parameters: interval, frame count or duration, start/stop time, ramp curve, maximum EV change per frame, and priority (shutter, ISO, or aperture where supported).
+- Ramp modes: fixed, auto-metered (holy-grail), and user-defined keyframes.
+- Log the actual exposure parameters applied to every frame. Report frames where the hardware could not match the request.
+- Deflicker in post: per-frame luminance normalization with a visible correction graph. Raw frames are never modified.
+- Interval drift must be measured and logged. The capture engine must stay within a documented tolerance across a 2-hour test.
+
+### 31.2 Gyro-Guided Panorama Capture [D]
+
+- Use gyroscope and rotation-vector sensors for yaw, pitch, and roll tracking.
+- Overlay a target grid sized from the lens field of view and a configurable overlap (default 30%).
+- Auto-trigger or guide each shot when the device enters the target cell within a stable-motion threshold.
+- Support single row, multi-row, vertical, and 360-degree layouts, including zenith and nadir rows.
+- Warn on excessive roll, translation (parallax), or motion blur risk based on current shutter speed.
+- Store per-shot orientation in project metadata and pass it to the stitcher as an initial camera estimate.
+- Nodal-point calibration: let the user record the lens-to-pivot offset for a given device and rig, and surface it in parallax warnings.
+
+### 31.3 Remote Triggers [D]
+
+- Volume-key shutter, Bluetooth HID remotes, and self-timer with configurable delay.
+- Watch remote (Wear OS and watchOS) with live preview, shutter, and mode switching, where platform APIs permit.
+
+### 31.4 Tethering [D]
+
+- Android: PTP over USB host for supported cameras. Vendor Wi-Fi protocols are optional plugins.
+- iOS: document actual platform support. Do not list unsupported paths.
+- Publish a support matrix (camera model, transport, features verified). Only list combinations that have been tested on hardware.
+- Features when tethered: remote capture, parameter control the camera exposes, live view if available, and direct transfer into a project.
+
+### 31.5 Live Merge Preview [D]
+
+- During bracketing, show a low-resolution exposure-fusion preview of captured frames so far.
+- Label it clearly as a preview. It is never saved as an output and never alters source frames.
+
+### 31.6 Simultaneous Multi-Camera Capture [D]
+
+- Where Camera2 multi-camera or AVCaptureMultiCamSession is supported, capture from two lenses at once.
+- Capture timestamps must be recorded per stream. Report sync error where it can be measured.
+
+## 32. Analysis and Culling
+
+### 32.1 Automatic Grouping [H]
+
+- Detect bracket sets and bursts from capture time gaps, EXIF exposure variation, focus distance, and image similarity.
+- Present proposed groups with the criteria that triggered them. The user can merge, split, or reassign.
+
+### 32.2 Frame Quality Scoring [H]
+
+- Per frame: sharpness (Laplacian variance and gradient energy), estimated motion blur, highlight and shadow clipping percentage, estimated noise, and SNR.
+- Use scores to suggest a reference frame and to flag weak frames. Never delete or exclude automatically. The user decides.
+- Show numeric values, not just a rating.
+
+### 32.3 Stack Quality Report [H]
+
+- Per frame: alignment residual, inlier ratio, transform magnitude, rejected pixel percentage.
+- Per result: estimated SNR gain, deghost map, and dynamic-range estimate.
+- Exportable as JSON and viewable in the app. Attached to the processing history.
+
+## 33. Editing Additions
+
+### 33.1 Lens Profiles [H]
+
+- Integrate a lens correction database (e.g. Lensfun) and match by EXIF camera and lens.
+- Correct distortion, vignetting, and transverse chromatic aberration. Allow manual profile selection and override.
+- Record the profile and database version in processing history. Document the database license.
+
+### 33.2 Automatic Upright [H]
+
+- Line detection and estimation of level, vertical, or full perspective correction.
+- Strength slider, mode selection, and a visible before/after.
+
+### 33.3 On-Device Segmentation Masks [D]
+
+- Subject, sky, and person masks using bundled, licensed models. They must run offline.
+- Output soft masks that are editable with brush, gradient, and boolean operations.
+- The model name and version are recorded in project history.
+
+### 33.4 Healing and Clone [H]
+
+- Patch-based spot removal, healing, and clone, stored as non-destructive stroke records.
+- Multi-frame removal: remove moving subjects by sourcing pixels from other aligned frames in a group.
+
+### 33.5 Film Emulation [H]
+
+- LUT plus grain (size, roughness, amount) and halation (radius, strength, threshold) controls.
+- Grain must be seeded for reproducibility.
+
+### 33.6 Virtual Copies and Snapshots [H]
+
+- Multiple edit versions per image without duplicating the source.
+- Named snapshots with restore, compare, and copy of settings between versions.
+
+### 33.7 Optional ML Modules [D]
+
+- ML denoise and super-resolution packaged as optional modules, off by default.
+- Document whether each is deterministic. Where it isn't, record seed and model version.
+- Outputs from ML modules are marked as such in metadata and processing history.
+- Never applied to source files. Never silently substituted for a classical method.
+
+## 34. Output and Delivery Additions
+
+### 34.1 Gain-Map HDR Export [D]
+
+- Export a base SDR rendition plus a gain map from a scene-linear source. Support Ultra HDR JPEG, and ISO 21496-1 gain maps in HEIC or AVIF where an encoder is available.
+- Parameters: gain map scale, minimum and maximum content boost, HDR capacity range, and base rendition tone-mapping method.
+- Verify display on at least one Android and one iOS device. Report in the export dialog if the selected container has no available encoder. Never substitute another format.
+
+### 34.2 Merged Linear DNG [H]
+
+- Write merged or stacked results as scene-linear DNG with correct color matrices, white balance, and baseline exposure tags.
+- Acceptance: the file opens in LibRaw and a reference DNG validator without errors, and pixel values round-trip within tolerance.
+
+### 34.3 Multi-Layer OpenEXR [H]
+
+- Export per-exposure or per-angle layers with named channels and metadata (exposure, alignment transform, source file hash).
+- Optional extra layers: deghost map, weight map, alignment residual.
+
+### 34.4 Panorama Delivery [H]
+
+- Write GPano XMP metadata on equirectangular outputs and validate the 2:1 aspect ratio.
+- Built-in interactive 360 viewer.
+- Tiled deep-zoom export for gigapixel panoramas, with tile size and format options.
+
+### 34.5 Provenance and Privacy [H]
+
+- Optional C2PA content credentials on export, with user-controlled signing identity.
+- Metadata scrub presets (remove GPS only, remove personal data, remove all) applied on share and export. The default preset is user-configurable.
+
+## 35. Pipeline and Infrastructure
+
+### 35.1 Recipe Format [H]
+
+- A versioned, human-readable JSON recipe describes inputs (with content hashes), stages, per-stage parameters, per-angle and per-image overrides, and the engine version.
+- Re-running a recipe on identical inputs with the same engine version must produce bit-identical output where the algorithms are deterministic. Otherwise document the tolerance.
+
+### 35.2 Headless Harness [H]
+
+- A desktop CLI built from the same C++ engine that executes recipes without the UI.
+- Used for regression tests, CI, and quality metrics. It is not a user-facing mode.
+
+### 35.3 Companion Offload [D]
+
+- Optional: send jobs from phone to a desktop build of the engine over the local network.
+- Authenticated and encrypted, opt-in per device, local network only. Transfer results with checksum verification.
+- Show where each job ran. Never offload silently.
+
+### 35.4 Plugin API [H]
+
+- Alignment, merge, and tone-mapping algorithms can be registered through the C ABI with a capability descriptor (parameters, ranges, input/output types, linear or display-referred).
+- The UI builds parameter controls from the descriptor.
+- Plugins declare required permissions. The app displays them.
+
+### 35.5 System Integration [D]
+
+- Android: respond to still-image and video capture intents, quick settings tile, home widget, and share target for import.
+- iOS: share extension and Files integration.
+
+### 35.6 Device Capability Report [D]
+
+- Export the capability registry (cameras, formats, codecs, limits, tested status) as JSON for sharing and regression comparison across devices and OS versions.
+
+### 35.7 NAS and Sync-Friendly Storage [H]
+
+- Export to WebDAV and SMB destinations, with resume and checksum verification.
+- Project folder layout must be safe for file-sync tools: atomic writes, no lock files left behind, and conflict-detectable project manifests.
+
+## 36. Acceptance Gate for Sections 30-35
+
+- Each feature has at least one automated test on the host harness, or a documented manual device test with device, OS, and result recorded in TESTING.md.
+- [D] features stay marked unverified in PROGRESS.md until validated on hardware.
+- No feature is described as complete based on successful compilation.
+
+## 37. Non-Negotiable Requirements
 
 - Preserve original source files.
 - Prioritize output quality.
