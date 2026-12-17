@@ -49,3 +49,10 @@ Behaviors intentionally changed or not yet ported:
 - iOS target: ARM64 xcframework (device and simulator); user-managed signing/SideStore; no permanent free provisioning promise.
 - No desktop Flutter build is planned unless added to `SPECIFICATION.md` (DESIGN.md §10.1).
 - Cloud services are optional; core functionality works offline (SPEC §23, §37).
+
+## 2026-12-18 — Execution and release decisions
+
+- Native Vulkan/Metal processing deferred by user; retain transient Flutter GPU inspection and authoritative CPU processing with OpenCV 5.1.
+- Independent Android/iOS CI workflows and per-platform prereleases on successful main builds; retain Actions artifacts and existing signing policy.
+- Prefer direct GitHub changes and host/CI validation when Local Commander is offline. Hardware claims require physical testing.
+- Handheld consensus selects a real observation with stronger strict-majority support; preserve preferred reference on tied leading support. Reject ambiguous correlation peaks in both directions for overlap mesh matching. Never synthesize an unseen background or silently reduce master quality.

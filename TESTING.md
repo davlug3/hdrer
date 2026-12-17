@@ -151,3 +151,17 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 ### GPU live inspection
 
 [H] Signed log16 zero/sign/range/quantization smoke test, native HGP1 packet bounds/coverage/non-overwrite tests in photo_parity, Flutter parser and tone gating tests, mobile shader asset compilation and iOS symbol check through CI. [D] Confirm shader compiles and actually uses GPU on Android Vulkan/OpenGL and iOS Metal, compare +/- EV drafts to native sampled proof, verify LUT/local/overlay/full-resolution fallback, cancellation/navigation/thermal memory, and measure time and GPU/CPU utilization. Native merge/stitch unchanged. Device validation deferred.
+
+## 2026-12-18 — Handheld HDR and CI checkpoint
+
+Baseline: `08e4ed5a61dc6a208c86626fe58f1aea0c4d46a4`.
+
+[H] Native handheld regression covers moving-edge five-frame consensus, masked conflicting observations, 250-frame pair-count stress, adjacent peak shoulder acceptance and distant competing peak rejection. Address/undefined-behavior sanitizer tests passed with leak detection disabled.
+
+- Personal mobile builds #60: queued (https://github.com/davlug3/hdrer/actions/runs/50175453069)
+- iOS Build #3: queued (https://github.com/davlug3/hdrer/actions/runs/50175453074)
+- Regression tests #551: success (https://github.com/davlug3/hdrer/actions/runs/50175453181)
+- Android Build #57: success (https://github.com/davlug3/hdrer/actions/runs/50175453199)
+- Portable native core #154: success (https://github.com/davlug3/hdrer/actions/runs/50175453186)
+
+[D] Still required: actual handheld unequal-EV RAW/JPEG brackets, repetitive texture, occlusion and moving subjects; compare alignment residuals, ghost artifacts, detail and radiance against baseline. Verify Android/iOS release assets, installation/signing, full-resolution outputs, peak RSS, elapsed time and thermal behavior. No hardware GPU execution or native compute acceleration claim.

@@ -274,3 +274,7 @@ Acceptance criteria:
 - No feature described as complete based on compilation alone.
 - [D] features all validated on hardware before release.
 - Release checklist: original review/stage/export semantics preserved; offline core; no cloud rendering.
+
+## Current execution priority (2026-12-18)
+
+The phase roadmap above remains the long-term plan. Current approved work is CPU handheld HDR alignment and deghosting, followed by depth-aware parallax and guided capture. Native Vulkan/Metal compute is deferred; retain existing shader inspection. Continue GitHub/host-testable work without Local Commander. See `handoff.md` for implementation baseline and CI snapshot. Physical validation remains a separate acceptance gate.

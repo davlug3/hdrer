@@ -63,3 +63,27 @@ All hardware-dependent features (§2 camera, §5 video, §6 monitoring, §7 capa
 ### Global resource monitor and controls
 
 App-wide UI: shared non-blocking activity leases (including native render checkpoints, preview development, grouping, imports/exports and capture/recording preparation/finalization), fixed resource status strip with 2-second foreground sampling, and double-tap/accessible reset for adjustment and playback sliders. CPU measures this process across all logical cores; RAM is process RSS/peak plus device total and Android available RAM when reported. Storage is the app's actual volume's free/total capacity. No system-wide CPU or iOS free-RAM estimate is fabricated; unavailable readings show a dash. Polling stops in background, avoids concurrent samples, and uses no camera stream or image buffers. Reset defaults follow neutral editor/merge settings and sensor-clamped camera/video defaults; crop width/height reset to largest valid remaining extent. No change to OpenCV or LibRaw.
+
+## 2026-12-18 — Current development checkpoint
+
+Implementation baseline: `08e4ed5a61dc6a208c86626fe58f1aea0c4d46a4` on main. Work continues directly through GitHub when Local Commander is offline; do not block on device availability for host-testable changes. Do not report device validation without actual hardware evidence.
+
+- Unified non-destructive Develop controls: source edits, angle radiance gains, saved display recipe and temporary viewer offsets remain separate. Originals and float masters preserved.
+- Bounded inspection proxies, cached diagnostics, overlap-aware multiband skipping and Flutter live exposure shader implemented (d187e2f, 46ee9dc). Dart syntax fix 9cb1efd.
+- Android and iOS CI split (805126a); successful main builds publish independent prereleases (99056cc), retaining Actions artifacts. Android signed ARM64 APK and checksum when signing is configured, otherwise debug APK; iOS unsigned IPA requires personal signing. Release asset presence has not been independently checked.
+- Native Vulkan/Metal compute explicitly deferred by user. Existing GPU inspection shader retained; CPU merge/stitch remains authoritative. OpenCV 5.1.0 and LibRaw unchanged.
+- Handheld HDR priority selected: 08e4ed5 strengthens strict-majority deghost consensus and rejects ambiguous reverse overlap mesh matches. Pair comparisons counted once; bounded scratch for up to 250 frames. This is an incremental improvement, not complete optical-flow or depth-aware reconstruction. Persistent moving subjects and unseen backgrounds remain limitations.
+
+### CI snapshot for implementation baseline
+
+- Personal mobile builds #60: queued (https://github.com/davlug3/hdrer/actions/runs/50175453069)
+- iOS Build #3: queued (https://github.com/davlug3/hdrer/actions/runs/50175453074)
+- Regression tests #551: success (https://github.com/davlug3/hdrer/actions/runs/50175453181)
+- Android Build #57: success (https://github.com/davlug3/hdrer/actions/runs/50175453199)
+- Portable native core #154: success (https://github.com/davlug3/hdrer/actions/runs/50175453186)
+
+Host handheld regression and address/undefined-behavior sanitizer tests passed (leak detection disabled). Physical Android/iOS image quality, performance, thermal and GPU execution remain unverified.
+
+### Next work
+
+Continue CPU-based handheld alignment and moving-object removal: evaluate local alignment/optical-flow confidence, occlusion masks and robust reference selection on unequal-EV and imperfect handheld brackets. Then pursue depth-aware parallax and guided lateral capture with calibrated geometry and confidence checks. Add synthetic regression cases and real handheld datasets; preserve full-resolution float radiance and originals. Do not claim mirrorless-equivalent quality without measurements. Native GPU compute remains deferred until explicitly resumed.

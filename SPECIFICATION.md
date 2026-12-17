@@ -1078,3 +1078,7 @@ All adjustments must preserve original media; temporary inspection controls are 
 ### GPU inspection backend
 
 A renderer-dependent fragment shader may use a bounded signed-log scene-linear inspection texture for live exposure changes without CPU encoding per gesture. A shader draft is transient, explicitly labeled, and never used for export or final quality measurements. Reinhard, filmic, ACES-inspired and SDR exposure inspection can use the shader; spatial/global-analysis operators, LUTs, diagnostics and full-detail inspection remain on the verified native path. Release renders the regular native proof. Hardware execution and device performance must be verified; CPU/native fallback remains available. Do not lower merge/stitch precision to fit mobile GPU capabilities. Vulkan/Metal native computational kernels are a separate stage of development.
+
+### Approved development priority (2026-12-18)
+
+Native Vulkan/Metal computational acceleration is deferred; existing transient GPU inspection remains supported. Prioritize CPU-based handheld HDR alignment and deghosting, followed by depth-aware parallax and guided lateral capture. Preserve scene-linear float32 masters, original files, non-destructive recipes and OpenCV 5.1. Independent Android/iOS CI must publish successful main builds as platform-specific prereleases while retaining build artifacts. Device validation remains mandatory for hardware and image-quality claims. See `handoff.md` for current implementation status; this specification remains the target rather than a claim of completion.
