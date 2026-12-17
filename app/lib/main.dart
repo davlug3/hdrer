@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 import 'diagnostic_log.dart';
+import 'widgets/global_status.dart';
+import 'widgets/resettable_slider.dart';
 import 'widgets/diagnostics_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -57,6 +59,7 @@ class StudioApp extends StatelessWidget {
     darkTheme: buildStudioTheme(brightness: Brightness.dark),
     themeMode: ThemeMode.dark,
     home: const Studio(),
+    builder: (context, child) => GlobalStatus(child: child ?? const SizedBox.shrink()),
   );
 }
 
@@ -175,6 +178,7 @@ class _StudioState extends State<Studio> {
   String? stitchedOutputPath, root;
   List<String> projects = [];
   double progress = 0;
+  ActivityLease? _activity;
   String status = 'Ready. Select or create a project in Projects.';
   final stages = ['Register photos', 'Calibrate response', 'Merge / stitch', 'Write master', 'Generate preview'];
 
@@ -365,10 +369,12 @@ class _StudioState extends State<Studio> {
 
   }
 
-  Future<void> task(Future<void> Function() action) async {
+  Future<void> task(Future<void> Function() action, {String label = 'Working', bool showLoading = true}) async {
     if (busy) { return; }
 
     setState(() { busy = true; progress = 0; });
+    final activity = showLoading ? GlobalActivity.begin(label) : null;
+    _activity = activity;
     final clock = Stopwatch()..start();
     DiagnosticLog.event('task', 'Started');
     DiagnosticLog.resources();
@@ -386,8 +392,11 @@ class _StudioState extends State<Studio> {
       sampler.cancel();
       DiagnosticLog.resources();
       DiagnosticLog.event('task', 'Finished in ${clock.elapsedMilliseconds} ms');
-      await persist();
-      if (mounted) { setState(() => busy = false); }
+      try { await persist(); } finally {
+        activity?.close();
+        _activity = null;
+        if (mounted) { setState(() => busy = false); }
+      }
 
     }
   }
@@ -467,7 +476,7 @@ class _StudioState extends State<Studio> {
       }
       status = 'Imported ${paths.length} photo(s). Total: ${_importedPhotos.length}.';
     });
-  });
+  }, label: 'Importing photos');
 
   Future<void> captureFromCamera({bool saved = false}) => task(() async {
     final remaining = 64 - _importedPhotos.length;
@@ -485,7 +494,7 @@ class _StudioState extends State<Studio> {
     final isRaw = paths.any(supportedRawName);
     if (isRaw && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
     final angle=nextAngle(_importedPhotos);
-    final copies=await (await ensureWorkspace()).copySources(paths);
+    final copies=await GlobalActivity.track('Importing camera originals', () async => (await ensureWorkspace()).copySources(paths));
     if(!mounted)return;
     setState(() {
       invalidate();
@@ -496,7 +505,7 @@ class _StudioState extends State<Studio> {
       }
       status = 'Added ${paths.length} ${isRaw ? 'RAW' : 'JPEG'} photo(s) from ${saved ? 'Saved captures' : 'Camera'}.';
     });
-  });
+  }, label: 'Camera import', showLoading: false);
 
   void _removePhoto(int index) {
     setState(() {
@@ -536,7 +545,7 @@ class _StudioState extends State<Studio> {
       _importedPhotos..clear()..addAll(draft);
       status=message;
     });
-  });
+  }, label: 'Analyzing photos');
 
   Future<void> openOrganizeModal() async {
     if (_importedPhotos.isEmpty) { setState(() => status = 'Import photos first before opening Organize.'); return; }
@@ -604,6 +613,7 @@ class _StudioState extends State<Studio> {
         if (rerun) { pipeline.invalidateCheckpoint(through); }
         await pipeline.runCheckpoint(through, (p) {
           if (mounted) setState(() => progress = p);
+          _activity?.update(p);
         });
         final done = await Engine.completed(path);
         if (done < 5) {
@@ -617,6 +627,7 @@ class _StudioState extends State<Studio> {
       }
       final preview=await finishRender(path,(p){
         if(mounted) setState(()=>progress=p);
+        _activity?.update(p);
       },hdr:hdr,direct:direct,pipeline:pipeline);
       if(!mounted)return;
       setState((){
@@ -716,7 +727,7 @@ class _StudioState extends State<Studio> {
     final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:settings.algorithm.stackMode,settings:settings);
     final path=await plan.cached((await ensureWorkspace()).folder);
     await render(path,hdr:plan.stack<0,group:group,through:stepProcessing?0:null);
-  });
+  }, label: 'Merging angle');
 
   Future<void> runStitch({required StitchSourceMode sourceMode}) => task(() async {
     if(sourceMode==StitchSourceMode.singlePhotos){
@@ -748,7 +759,7 @@ class _StudioState extends State<Studio> {
       method:hdr?method:(method==2?6:5),projection:projection,calibrated:calibrated,lens:lens.text,focal:focal.text,balance:balanceOverlap,level:levelHorizon,settings:mergeSettings.copyWith(outputEv: panoramaEv),
       angleSettings:choices);
     await render(await plan.cached((await ensureWorkspace()).folder),hdr:hdr,direct:!hdr,panorama:true,through:stepProcessing?0:null);
-  });
+  }, label: 'Stitching panorama');
 
   Future<void> resume({int? through, bool rerun=false}) => task(() async {
     final path=root!;
@@ -761,7 +772,7 @@ class _StudioState extends State<Studio> {
     await render(path,hdr:!data.startsWith('HDRER3 ')&&!direct,direct:direct,
       panorama:RegExp(r'^HDRER[245] ').hasMatch(data),
       group:group, through:through,rerun:rerun);
-  });
+  }, label: 'Processing project');
 
   Future<void> _rerunCheckpoint(int checkpoint) async {
     final yes = await showDialog<bool>(context: context, builder: (context) =>
@@ -828,7 +839,7 @@ class _StudioState extends State<Studio> {
       DiagnosticLog.event('export', 'Saved ${await target.length()} bytes');
       if(mounted) setState(() => status = 'Exported ${target.path}');
     } finally { await scratch.delete(recursive:true); }
-  });
+  }, label: 'Exporting image');
 
   Future<void> exportFile(String name) => task(() async {
     final path = root;
@@ -844,7 +855,7 @@ class _StudioState extends State<Studio> {
     await target.create(exclusive: true);
     try { await source.openRead().pipe(target.openWrite()); } catch (_) { await target.delete(); rethrow; }
     if (mounted) setState(() => status = 'Exported to ${target.path}');
-  });
+  }, label: 'Exporting file');
 
   Future<void> cleanup(String path) async {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -888,7 +899,7 @@ class _StudioState extends State<Studio> {
     final n = await Engine.completed(path);
     workspace=null;
     if (mounted) setState(() { invalidate(); _importedPhotos.clear(); root = path; completed = n; tab = n==5?4:2; status = 'Project opened.'; });
-  });
+  }, label: 'Opening project');
 
   void _selectWindow(int next) {
     if (next == tab) {
@@ -1137,7 +1148,7 @@ class _StudioState extends State<Studio> {
             DropdownMenuItem(value:tone,child:Text(tone.label))],
           onChanged: busy ? null : (v) { if(v!=null) setState(()=>outputTone=v); })),
         ListTile(title: Text('TIFF exposure '+outputEv.toStringAsFixed(1)+' EV'),
-          subtitle: Slider(value:outputEv,min:-6,max:6,divisions:48,
+          subtitle: ResettableSlider(value:outputEv,defaultValue:0,min:-6,max:6,divisions:48,
             onChanged:busy?null:(v)=>setState(()=>outputEv=v))),
         ListTile(title: const Text('TIFF display LUT (.cube)'),
           subtitle: Text(outputLut == null ? 'None' : File(outputLut!).uri.pathSegments.last),
@@ -1209,7 +1220,7 @@ class _StudioState extends State<Studio> {
             const SizedBox(height: 6),
             Text(status, style: Theme.of(context).textTheme.bodyMedium),
           ]))),
-          if (busy) ...[const SizedBox(height: 8), LinearProgressIndicator(value: progress == 0 ? null : progress)],
+
           const SizedBox(height: 16),
           if (tab == 0) _buildProjectsWindow(),
           if (tab == 1) _buildImportWindow(),

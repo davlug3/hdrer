@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import UIKit
 import ImageIO
 
@@ -9,6 +10,23 @@ final class ProCameraFactory: NSObject, FlutterPlatformViewFactory {
     init(_ messenger: FlutterBinaryMessenger) { self.messenger = messenger; super.init() }
     static func install(_ registry: FlutterPluginRegistry) {
         guard let registrar = registry.registrar(forPlugin: "HDRerProCamera") else { return }
+        let resources = FlutterMethodChannel(name: "hdrer/resources", binaryMessenger: registrar.messenger())
+        resources.setMethodCallHandler { call, reply in
+            guard call.method == "sample" else { reply(FlutterMethodNotImplemented); return }
+            var sample: [String: Any] = ["totalRam": ProcessInfo.processInfo.physicalMemory]
+            var usage = rusage()
+            if getrusage(RUSAGE_SELF, &usage) == 0 {
+                let userMs = Int64(usage.ru_utime.tv_sec)*1000 + Int64(usage.ru_utime.tv_usec)/1000
+                let systemMs = Int64(usage.ru_stime.tv_sec)*1000 + Int64(usage.ru_stime.tv_usec)/1000
+                sample["cpuMs"] = userMs + systemMs
+            }
+            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+               let values = try? docs.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeTotalCapacityKey]) {
+                if let free = values.volumeAvailableCapacity { sample["freeBytes"] = free }
+                if let total = values.volumeTotalCapacity { sample["totalBytes"] = total }
+            }
+            reply(sample)
+        }
         registrar.register(ProCameraFactory(registrar.messenger()), withId: proCameraID)
         registrar.register(ProVideoFactory(registrar.messenger()), withId: "hdrer/pro-video")
         registrar.register(VideoReviewFactory(registrar.messenger()), withId: "hdrer/video-review")

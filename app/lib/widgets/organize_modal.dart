@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'global_status.dart';
 import '../raw_formats.dart';
 import '../native/engine.dart';
 import '../studio_workflow_models.dart';
@@ -53,7 +54,7 @@ class _OrganizeModalState extends State<OrganizeModal> {
   Future<void> _recomputeAuto() async {
     setState(() => _running = true);
     try {
-      _message = await detectGroups(_draft);
+      _message = await GlobalActivity.track('Detecting angle groups', () => detectGroups(_draft));
     } catch (e) {
       _message = 'Detection failed. Assign angles manually. $e';
     } finally {

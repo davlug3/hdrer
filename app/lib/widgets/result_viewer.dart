@@ -2,9 +2,11 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'resettable_slider.dart';
 import '../display_settings.dart';
 import '../native/engine.dart';
 import 'full_photo_preview.dart';
+import 'global_status.dart';
 
 typedef DisplayRenderer =
     Future<DisplayStats> Function(
@@ -135,6 +137,7 @@ class _ResultViewerState extends State<ResultViewer> {
       error = null;
       pixel = null;
     });
+    final activity = GlobalActivity.begin('Rendering preview');
     File? next;
     try {
       temp ??= await Directory.systemTemp.createTemp('hdrer-view-');
@@ -171,6 +174,7 @@ class _ResultViewerState extends State<ResultViewer> {
           error = '$e — last successful image shown';
         });
     } finally {
+      activity.close();
       if (mounted)
         setState(() => busy = false);
       else
@@ -494,7 +498,8 @@ class _ResultViewerState extends State<ResultViewer> {
             current: true,
           ),
         ),
-        Slider(
+        ResettableSlider(
+          defaultValue: .5,
           value: divider,
           onChanged: (v) => setState(() => divider = v),
           label: 'Split position',
@@ -542,7 +547,8 @@ class _ResultViewerState extends State<ResultViewer> {
             ),
           ],
         ),
-        Slider(
+        ResettableSlider(
+          defaultValue: 0,
           value: ev,
           min: -6,
           max: 6,

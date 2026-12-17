@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'widgets/preview_monitor.dart';
+import 'widgets/global_status.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'widgets/resettable_slider.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'video_plan.dart';
@@ -54,7 +56,7 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
       }
     });
     try {
-      final values = await bridge.invokeListMethod<Object?>('profiles').timeout(const Duration(seconds: 15));
+      final values = await GlobalActivity.track('Discovering video profiles', () => bridge.invokeListMethod<Object?>('profiles').timeout(const Duration(seconds: 15)));
       if (!active) return;
       final list = (values ?? []).map((v) =>
         VideoProfile.fromMap(Map<Object?, Object?>.from(v as Map))).toList();
@@ -70,6 +72,7 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
     final p = chosen;
     if (!active || p == null || busy) return;
     setState(() { busy = true; status = 'Opening selected camera…'; });
+    final activity = GlobalActivity.begin('Opening video camera');
     try {
       final data = await channel!.invokeMapMethod<Object?, Object?>('open', {'id': p.id}).timeout(const Duration(seconds: 30));
       if (!active) return;
@@ -93,24 +96,26 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
         busy = false;
         status = 'Preview ready · SDR';
       });
-    } catch (e) { await fail(e); }
+    } catch (e) { await fail(e); } finally { activity.close(); }
   }
 
   Future<void> applyExposure() async {
     if (!active || busy || recording || !manualAvailable) return;
     setState(() => busy = true);
+    final activity = GlobalActivity.begin('Applying video exposure');
     try {
       await channel!.invokeMethod<void>('adjust', {'iso': manual ? iso : null, 'ns': manual ? ns : null});
       if (active) setState(() => status = 'Preview exposure applied.');
     } catch (e) {
       if (active) setState(() => status = e.toString());
-    } finally { if (active) setState(() => busy = false); }
+    } finally { activity.close(); if (active) setState(() => busy = false); }
   }
 
   Future<void> start() async {
     final p = opened;
     if (!active || p == null || codec == null || busy || recording) return;
     setState(() { busy = true; status = 'Preparing recorder…'; });
+    final activity = GlobalActivity.begin('Preparing recording');
     try {
       p.validate(codec: codec!, useAudio: audio, stabilize: stabilize);
       if (manualAvailable) await channel!.invokeMethod<void>('adjust', {'iso': manual ? iso : null, 'ns': manual ? ns : null});
@@ -124,7 +129,7 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
       clock..reset()..start();
       setState(() { busy = false; recording = true; status = 'Recording'; });
       timer = Timer.periodic(const Duration(milliseconds: 500), (_) => poll());
-    } catch (e) { await fail(e); }
+    } catch (e) { await fail(e); } finally { activity.close(); }
   }
 
   String? _expected;
@@ -147,6 +152,7 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
     if (!active || busy || !recording) return;
     setState(() { busy = true; status = 'Finalizing and verifying recording…'; });
     timer?.cancel();
+    final activity = GlobalActivity.begin('Finalizing recording');
     try {
       final path = await channel!.invokeMethod<String>('stop').timeout(const Duration(seconds: 45));
       if (path == null || _expected == null) throw StateError('Recorder did not return a file.');
@@ -156,7 +162,7 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
       setState(() { recording = false; busy = false; complete = true;
         status = 'Saved original · ${(verified.lengthSync() / 1048576).toStringAsFixed(1)} MiB'; });
       await shutdown();
-    } catch (e) { await fail(e); }
+    } catch (e) { await fail(e); } finally { activity.close(); }
   }
 
   Future<void> fail(Object e) async {
@@ -235,10 +241,10 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
             onChanged: closed || busy || recording ? null : (v) => setState(() => manual = v)),
           if (manual) ...[
             Text('ISO $iso'),
-            Slider(min: minIso!.toDouble(), max: maxIso!.toDouble(), value: iso.toDouble(),
+            ResettableSlider(defaultValue: 100, min: minIso!.toDouble(), max: maxIso!.toDouble(), value: iso.toDouble(),
               onChanged: closed || busy || recording || minIso == maxIso ? null : (v) => setState(() => iso = v.round())),
             Text('Shutter ${(ns/1000000).toStringAsFixed(2)} ms · ${(ns * p.fps * 360 / 1e9).toStringAsFixed(1)}°'),
-            Slider(min: minNs!.toDouble(), max: maxNs!.toDouble(), value: ns.toDouble(),
+            ResettableSlider(defaultValue: (1000000000 ~/ (p.fps * 2)).toDouble(), min: minNs!.toDouble(), max: maxNs!.toDouble(), value: ns.toDouble(),
               onChanged: closed || busy || recording || minNs == maxNs ? null : (v) => setState(() => ns = v.round())),
           ],
           OutlinedButton(onPressed: closed || busy || recording ? null : applyExposure, child: const Text('Apply exposure to viewfinder')),

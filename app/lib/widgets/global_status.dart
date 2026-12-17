@@ -1,0 +1,192 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// Shared, non-blocking activity indicator. Multiple simultaneous tasks retain
+/// independent leases so ending one never hides another.
+class GlobalActivity {
+  static final active = ValueNotifier<List<ActivityLease>>([]);
+  static final _leases = <ActivityLease>[];
+  static bool _publishPending = false;
+  static void _publish() {
+    if (_publishPending) return;
+    _publishPending = true;
+    scheduleMicrotask(() {
+      _publishPending = false;
+      active.value = List.unmodifiable(_leases);
+    });
+  }
+  static ActivityLease begin(String label) {
+    final lease = ActivityLease._(label);
+    _leases.add(lease);
+    _publish();
+    return lease;
+  }
+
+  static Future<T> track<T>(String label, Future<T> Function() action) async {
+    final lease = begin(label);
+    try { return await action(); } finally { lease.close(); }
+  }
+}
+class ActivityLease {
+  ActivityLease._(this.label);
+  final String label;
+  double? progress;
+  bool _closed = false;
+  void update(double value) {
+    if (_closed || !value.isFinite) return;
+    progress = value.clamp(0.0, 1.0).toDouble();
+    GlobalActivity._publish();
+  }
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    GlobalActivity._leases.remove(this);
+    GlobalActivity._publish();
+  }
+}
+
+/// Process CPU as a fraction of the sum of logical CPU capacity. No system-wide
+/// CPU reading is implied. Reject reset counters, invalid time and core count.
+double? appCpuPercent(int beforeMs, int afterMs, int elapsedMs, int cores) {
+  if (beforeMs < 0 || afterMs < beforeMs || elapsedMs <= 0 || cores <= 0) return null;
+  return (100 * (afterMs-beforeMs) / elapsedMs / cores).clamp(0.0, 100.0).toDouble();
+}
+String resourceSize(int? bytes) {
+  if (bytes == null || bytes < 0) return '—';
+  if (bytes >= 1073741824) return '${(bytes/1073741824).toStringAsFixed(1)} GiB';
+  return '${(bytes/1048576).toStringAsFixed(0)} MiB';
+}
+
+class GlobalStatus extends StatefulWidget {
+  const GlobalStatus({super.key, required this.child});
+  final Widget child;
+  @override
+  State<GlobalStatus> createState() => _GlobalStatusState();
+}
+
+class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver {
+  static const channel = MethodChannel('hdrer/resources');
+  final clock = Stopwatch()..start();
+  Timer? timer;
+  bool pending = false, foreground = true, details = false;
+  int? lastCpu, lastTime, ram, peak, totalRam, availableRam, free, totalStorage;
+  double? cpu;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    start();
+  }
+
+  void start() {
+    timer?.cancel();
+    timer = Timer.periodic(const Duration(seconds: 2), (_) => sample());
+    unawaited(sample());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    lastCpu = lastTime = null;
+    if (foreground) {
+      start();
+    } else {
+      timer?.cancel();
+    }
+  }
+
+  Future<void> sample() async {
+    if (!mounted || !foreground || pending) return;
+    pending = true;
+    int? rss, maxRss;
+    try {
+      rss = ProcessInfo.currentRss;
+      maxRss = ProcessInfo.maxRss;
+    } catch (_) {}
+    Map<Object?, Object?> data = {};
+    try {
+      data = await channel.invokeMapMethod<Object?, Object?>('sample').timeout(const Duration(seconds: 2)) ?? {};
+    } catch (_) {
+      // Desktop/unsupported bridge: retain actual process memory only.
+    } finally {
+      pending = false;
+    }
+    if (!mounted || !foreground) return;
+    final now = clock.elapsedMilliseconds;
+    int? number(String key) {
+      final value = data[key];
+      return value is num && value.isFinite && value >= 0 ? value.toInt() : null;
+    }
+    final current = number('cpuMs');
+    final prior = lastCpu, priorTime = lastTime;
+    setState(() {
+      cpu = current == null || prior == null || priorTime == null ? null :
+        appCpuPercent(prior, current, now-priorTime, Platform.numberOfProcessors);
+      lastCpu = current; lastTime = current == null ? null : now;
+      ram = rss; peak = maxRss;
+      totalRam = number('totalRam'); availableRam = number('availableRam');
+      free = number('freeBytes'); totalStorage = number('totalBytes');
+    });
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final theme = Theme.of(context);
+    return Column(children: [
+      Expanded(child: keyboard ? widget.child : MediaQuery.removePadding(
+        context: context, removeBottom: true, child: widget.child)),
+      ValueListenableBuilder<List<ActivityLease>>(valueListenable: GlobalActivity.active,
+        builder: (context, jobs, _) {
+          final job = jobs.isEmpty ? null : jobs.last;
+          return Material(color: theme.colorScheme.surfaceContainerHigh,
+            child: SafeArea(top: false, bottom: !keyboard, child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (job != null) ...[
+                  Semantics(label: job.label, child: LinearProgressIndicator(value: job.progress, minHeight: 3)),
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    child: Text('${job.label}${job.progress == null ? '' : ' · ${(job.progress!*100).round()}%'}${jobs.length > 1 ? ' · ${jobs.length} tasks' : ''}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
+                ],
+                if (!keyboard) InkWell(
+                  onTap: () => setState(() => details = !details),
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Row(children: [
+                        Expanded(child: Text('CPU ${cpu == null ? '—' : '${cpu!.toStringAsFixed(0)}%'}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
+                        Expanded(child: Text('RAM ${resourceSize(ram)}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
+                        Expanded(child: Text('Free ${resourceSize(free)}',
+                          textAlign: TextAlign.end, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
+                        const SizedBox(width: 4),
+                        Icon(details ? Icons.expand_more : Icons.expand_less, size: 14),
+                      ]),
+                      if (details) ...[
+                        Text('App CPU · all ${Platform.numberOfProcessors} logical cores · App RAM (RSS)',
+                          style: theme.textTheme.labelSmall),
+                        Text('Peak ${resourceSize(peak)} · Device RAM ${resourceSize(totalRam)}${availableRam == null ? '' : ' · Available ${resourceSize(availableRam)}'}',
+                          style: theme.textTheme.labelSmall),
+                        Text('App volume: ${resourceSize(free)} free / ${resourceSize(totalStorage)} total',
+                          style: theme.textTheme.labelSmall),
+                      ],
+                    ])),
+                ),
+              ],
+            )),
+          );
+        }),
+    ]);
+  }
+}

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'resettable_slider.dart';
 import 'full_photo_preview.dart';
 import '../studio_workflow_models.dart';
 
@@ -83,6 +84,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
     double max, {
     required ValueChanged<double> onChanged,
     String? unit,
+    double defaultValue = 0,
   }) {
     final formatted = value >= 0 ? '+${value.toStringAsFixed(2)}' : value.toStringAsFixed(2);
     final unitText = unit != null ? ' $unit' : '';
@@ -101,7 +103,8 @@ class _PhotoEditViewState extends State<PhotoEditView> {
             ),
           ],
         ),
-        Slider(
+        ResettableSlider(
+          defaultValue: defaultValue,
           value: value.clamp(min, max),
           min: min,
           max: max,
@@ -167,7 +170,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
           ),
           const SizedBox(height: 16),
           const Text(
-            'Preview is approximate. The master uses full-resolution linear adjustments.',
+            'Preview is approximate. Double-tap a slider to reset it. The master uses full-resolution linear adjustments.',
             style: TextStyle(fontSize: 12, color: Colors.grey),
           ),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -368,6 +371,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               _adj.levelsGamma,
               0.1,
               3.0,
+              defaultValue: 1,
               onChanged: (v) => setState(() => _adj.levelsGamma = v),
             ),
             _sliderRow(
@@ -375,6 +379,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               _adj.levelsWhite,
               0.0,
               1.0,
+              defaultValue: 1,
               onChanged: (v) => setState(() => _adj.levelsWhite = v.clamp(_adj.levelsBlack + .01, 1.0)),
             ),
           ]),
@@ -411,6 +416,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               _adj.cropWidth,
               0.1,
               1.0,
+              defaultValue: 1 - _adj.cropX,
               onChanged: (v) => setState(() => _adj.cropWidth = v.clamp(0.1, 1 - _adj.cropX)),
             ),
             _sliderRow(
@@ -418,6 +424,7 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               _adj.cropHeight,
               0.1,
               1.0,
+              defaultValue: 1 - _adj.cropY,
               onChanged: (v) => setState(() => _adj.cropHeight = v.clamp(0.1, 1 - _adj.cropY)),
             ),
           ]),

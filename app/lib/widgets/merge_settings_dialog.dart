@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'resettable_slider.dart';
 import '../merge_settings.dart';
 
 Future<MergeSettings?> showMergeSettings(BuildContext context,
@@ -21,13 +22,13 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
   late MergeSettings draft = widget.initial;
 
   Widget control(String title, String description, double value,
-      double min, double max, int divisions, String label,
+      double min, double max, int divisions, String label, double defaultValue,
       ValueChanged<double> update) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Text('$title · $label', style: Theme.of(context).textTheme.titleSmall),
       Text(description, style: Theme.of(context).textTheme.bodySmall),
-      Slider(value: value, min: min, max: max, divisions: divisions,
+      ResettableSlider(value: value, defaultValue: defaultValue, min: min, max: max, divisions: divisions,
         label: label, onChanged: update),
     ],
   );
@@ -68,11 +69,11 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
         }),
         const SizedBox(height: 16),
         control('Local alignment', '0% uses verified global alignment only. Reduce if fine details appear warped.',
-          draft.localStrength, 0, 1, 10, '${(draft.localStrength * 100).round()}%',
+          draft.localStrength, 0, 1, 10, '${(draft.localStrength * 100).round()}%', 1,
           (v) => setState(() => draft = draft.copyWith(localStrength: v))),
         if (draft.algorithm == MergeAlgorithm.reference || draft.algorithm == MergeAlgorithm.consensus || draft.algorithm == MergeAlgorithm.majority || draft.algorithm == MergeAlgorithm.cleanPlate) ...[
         control('Motion tolerance', 'Lower requires closer agreement; higher accepts more variation.',
-          draft.motionTolerance, .5, 2, 15, '${draft.motionTolerance.toStringAsFixed(1)}×',
+          draft.motionTolerance, .5, 2, 15, '${draft.motionTolerance.toStringAsFixed(1)}×', 1,
           (v) => setState(() => draft = draft.copyWith(motionTolerance: v))),
         if (draft.algorithm.isHdr) SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Feather motion boundaries'),
           subtitle: const Text('Smooth compatible transitions around moving edges.'),
@@ -81,7 +82,7 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
         ],
         const SizedBox(height: 12),
         control('Output exposure', 'Changes the displayed PNG and TIFF, not the float master or EXR.',
-          draft.outputEv, -3, 3, 24, '${draft.outputEv >= 0 ? '+' : ''}${draft.outputEv.toStringAsFixed(2)} EV',
+          draft.outputEv, -3, 3, 24, '${draft.outputEv >= 0 ? '+' : ''}${draft.outputEv.toStringAsFixed(2)} EV', 0,
           (v) => setState(() => draft = draft.copyWith(outputEv: v))),
         TextButton(onPressed: () => setState(() => draft = widget.panoramaOnly ? draft.copyWith(outputEv: 0) : const MergeSettings()),
           child: const Text('Restore defaults')),

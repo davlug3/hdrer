@@ -130,3 +130,8 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 
 - [H] `app/test/capture_plan_test.dart`: focus positions preserve specified order, reject unavailable lens, non-finite, out-of-range, too-close and over-capacity sequences.
 - [D] Android test on variable-focus lens and fixed-focus lens: verify stationary position and requested versus actual metadata for RAW/JPEG, including failed/incomplete sequences, export-only marker, AWB/exposure consistency and original retention. Verify OIS metadata OFF/ON and lack of unsupported setting. Android/iOS JPEG zoom: compare framing to 1×, verify metadata and lens consistency, check RAW output not cropped and session reset. iOS focus bracket and manual OIS unavailable. Physical validation deferred.
+
+
+### Global resource monitor and controls
+
+[H] Added CPU delta/resource formatting, concurrent activity lease and real slider double-tap/drag/disabled tests. [D] Verify CPU and RAM against Android/iOS profiler, storage against app volume; rotate, background/resume, keyboard, camera capture/recording, and ensure loading clears on completion/error/cancellation. Automated CI and physical validation pending at commit time.

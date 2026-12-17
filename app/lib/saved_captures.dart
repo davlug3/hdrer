@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'pro_camera.dart';
+import 'widgets/global_status.dart';
 
 class SavedCaptures extends StatefulWidget {
   const SavedCaptures({super.key, required this.capacity});
@@ -32,9 +33,11 @@ class _SavedCapturesState extends State<SavedCaptures> {
 
   Future<void> _export(BuildContext context, List<File> files) async {
     final messenger = ScaffoldMessenger.of(context);
+    ActivityLease? activity;
     try {
       final destination = await FilePicker.platform.getDirectoryPath();
       if (destination == null) return;
+      activity = GlobalActivity.begin('Exporting camera originals');
       final folder = await Directory(destination).createTemp('HDRer-');
       for (final file in files) {
         final out = File('${folder.path}/${file.uri.pathSegments.last}');
@@ -54,7 +57,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
       if (messenger.mounted) {
         messenger.showSnackBar(SnackBar(content: Text('Export stopped. $e')));
       }
-    }
+    } finally { activity?.close(); }
   }
 
   Future<void> _deleteCapture(BuildContext context, List<File> files) async {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'widgets/resettable_slider.dart';
 import 'package:flutter/services.dart';
 
 class VideoReview extends StatefulWidget {
@@ -69,7 +70,7 @@ class _VideoReviewState extends State<VideoReview> with WidgetsBindingObserver {
         IconButton(icon: Icon(playing ? Icons.pause : Icons.play_arrow), tooltip: playing ? 'Pause' : 'Play',
           onPressed: duration <= 0 || error != null ? null : () => command(playing ? 'pause' : 'play')),
         Text(stamp(position)),
-        Expanded(child: Slider(min: 0, max: duration > 0 ? duration.toDouble() : 1,
+        Expanded(child: ResettableSlider(defaultValue: 0,min: 0, max: duration > 0 ? duration.toDouble() : 1,
           value: position.toDouble(),
           onChanged: duration <= 0 ? null : (v) => setState(() { seeking = true; position = v.round(); }),
           onChangeEnd: (v) async { await command('seek', {'position': v.round()}); if (mounted) setState(() => seeking = false); })),

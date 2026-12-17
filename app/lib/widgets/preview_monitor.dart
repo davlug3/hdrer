@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'resettable_slider.dart';
 import 'package:flutter/services.dart';
 import '../preview_signal.dart';
 
@@ -115,11 +116,11 @@ class _PreviewMonitorState extends State<PreviewMonitor> {
             if (mode != 'off') ...[
               if (mode == 'zebra') ...[
                 Text('Zebra threshold: ${zebra.round()} / 255 luma'),
-                Slider(value: zebra, min: 0, max: 255, onChanged: (v) => setState(() => zebra = v)),
+                ResettableSlider(defaultValue: 235, value: zebra, min: 0, max: 255, onChanged: (v) => setState(() => zebra = v)),
               ],
               if (mode == 'focus') ...[
                 Text('Edge threshold: ${focus.round()}'),
-                Slider(value: focus, min: 1, max: 255, onChanged: (v) => setState(() => focus = v)),
+                ResettableSlider(defaultValue: 40, value: focus, min: 1, max: 255, onChanged: (v) => setState(() => focus = v)),
               ],
               if (data != null) ...[
                 SizedBox(height: 150, width: double.infinity,

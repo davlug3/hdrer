@@ -58,3 +58,8 @@ All hardware-dependent features (§2 camera, §5 video, §6 monitoring, §7 capa
 - iOS unsigned IPA requires user-managed signing/SideStore; no permanent free provisioning promise.
 - Desktop CI compilation does not establish device performance or visual quality.
 - Android ARM64 full native build linked against the pinned OpenCV 5.1.0 SDK and bundled LibRaw. Host photo-module build/parity and device execution remain unverified; the local WSL OpenCV source build picked Windows MinGW codec headers.
+
+
+### Global resource monitor and controls
+
+App-wide UI: shared non-blocking activity leases (including native render checkpoints, preview development, grouping, imports/exports and capture/recording preparation/finalization), fixed resource status strip with 2-second foreground sampling, and double-tap/accessible reset for adjustment and playback sliders. CPU measures this process across all logical cores; RAM is process RSS/peak plus device total and Android available RAM when reported. Storage is the app's actual volume's free/total capacity. No system-wide CPU or iOS free-RAM estimate is fabricated; unavailable readings show a dash. Polling stops in background, avoids concurrent samples, and uses no camera stream or image buffers. Reset defaults follow neutral editor/merge settings and sensor-clamped camera/video defaults; crop width/height reset to largest valid remaining extent. No change to OpenCV or LibRaw.

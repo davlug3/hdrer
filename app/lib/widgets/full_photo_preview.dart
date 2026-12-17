@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'global_status.dart';
 import '../native/engine.dart';
 import '../raw_formats.dart';
 
@@ -28,14 +29,17 @@ class _FullPhotoPreviewState extends State<FullPhotoPreview> {
 
   Future<File> _decode() async {
     if (!supportedRawName(widget.path)) return File(widget.path);
-    final temp = await Directory.systemTemp.createTemp('hdrer-raw-preview-');
-    _temp = temp;
+    final activity = GlobalActivity.begin('Developing RAW preview');
     try {
+      final temp = await Directory.systemTemp.createTemp('hdrer-raw-preview-');
+      _temp = temp;
       final file = File('${temp.path}/preview.png');
       await Engine.rawPreview(widget.path, file.path);
       return file;
     } finally {
-      if (_closed && await temp.exists()) await temp.delete(recursive: true);
+      activity.close();
+      final temp = _temp;
+      if (_closed && temp != null && await temp.exists()) await temp.delete(recursive: true);
     }
   }
 

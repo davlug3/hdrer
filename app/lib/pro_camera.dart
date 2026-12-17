@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'widgets/preview_monitor.dart';
+import 'widgets/global_status.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'widgets/resettable_slider.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -130,7 +132,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (!mounted || closed) return;
       if (format == null) { Navigator.pop(context); return; }
       s.format = format;
-      final cameras = await bridge.invokeListMethod<Object?>('cameras', {'format': format}) ?? [];
+      final cameras = await GlobalActivity.track('Discovering cameras', () => bridge.invokeListMethod<Object?>('cameras', {'format': format})) ?? [];
       if (!mounted || closed) return;
       final options = cameras.whereType<Map>().toList();
       if (options.isEmpty) throw StateError('No rear camera reports the requested manual capture capability.');
@@ -150,7 +152,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (!mounted || closed) return;
       if (selected == null) { Navigator.pop(context); return; }
       s.cameraId = selected;
-      final data = await bridge.invokeMapMethod<Object?, Object?>('start', {'cameraId': selected});
+      final data = await GlobalActivity.track('Opening camera', () => bridge.invokeMapMethod<Object?, Object?>('start', {'cameraId': selected}));
       if (closed || !mounted) return;
       if (data == null) throw StateError('Camera did not report capabilities.');
       final limits = SensorLimits.fromMap(data);
@@ -235,6 +237,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     if (busy || closed) return;
     debounce?.cancel();
     setState(() => busy = true);
+    final activity = GlobalActivity.begin('Capturing photos');
     final clock = Stopwatch()..start();
     DiagnosticLog.event('camera', 'Capture ${widget.stack ? "stack" : "bracket"}: ISO ${s.iso}, times(ns)=$times, focus=${s.focus}');
     try {
@@ -290,6 +293,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       DiagnosticLog.resources();
       if (mounted && !closed) {
         closeCamera();
+        activity.close();
         if (focuses != null) {
           await showDialog<void>(context: context, builder: (context) => AlertDialog(
             title: const Text('Focus bracket saved'),
@@ -301,14 +305,15 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           Navigator.pop(context, files);
         }
       }
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e); } finally { activity.close(); }
   }
 
-  Widget dial(String label, int value, int low, int high, ValueChanged<int> change) {
+  Widget dial(String label, int value, int low, int high, int reset, ValueChanged<int> change) {
     final x = high == low ? 0.0 : math.log(value / low) / math.log(high / low);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(label),
-      Slider(value: x.clamp(0.0, 1.0).toDouble(), semanticFormatterCallback: (_) => label,
+      ResettableSlider(value: x.clamp(0.0, 1.0).toDouble(),
+        defaultValue: high == low ? 0 : math.log(reset.clamp(low, high) / low) / math.log(high / low), semanticFormatterCallback: (_) => label,
         onChanged: busy || high == low ? null : (v) => update(() {
           change((low * math.pow(high / low, v)).round().clamp(low, high).toInt());
         })),
@@ -374,13 +379,13 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           onChanged: busy ? null : (v) => update(() => s.autoExposure = v)),
       if (mode == 'single' && s.autoExposure) ...[
         if (evMax > evMin && evStep > 0)
-          Slider(value: s.evIndex.toDouble(), min: evMin.toDouble(), max: evMax.toDouble(),
+          ResettableSlider(defaultValue: 0, value: s.evIndex.toDouble(), min: evMin.toDouble(), max: evMax.toDouble(),
             divisions: evMax - evMin, label: '${(s.evIndex * evStep).toStringAsFixed(1)} EV',
             onChanged: busy ? null : (v) => update(() => s.evIndex = v.round())),
         Text('Exposure compensation ${(s.evIndex * evStep).toStringAsFixed(1)} EV'),
       ] else ...[
-        dial('ISO ${s.iso}', s.iso, limits.minIso, limits.maxIso, (v) => s.iso = v),
-        dial('Base shutter  ${shutterLabel(s.ns)}', s.ns, limits.minNs, limits.maxNs, (v) => s.ns = v),
+        dial('ISO ${s.iso}', s.iso, limits.minIso, limits.maxIso, 100, (v) => s.iso = v),
+        dial('Base shutter  ${shutterLabel(s.ns)}', s.ns, limits.minNs, limits.maxNs, 8333333, (v) => s.ns = v),
       ],
       SwitchListTile(title: const Text('Professional controls'), value: s.professional,
         onChanged: busy ? null : (v) => setState(() => s.professional = v)),
@@ -388,7 +393,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         if (maxZoom > 1) ...[
           Text('JPEG digital zoom ${s.zoom.toStringAsFixed(2)}× · crops sensor view'),
           const Text('For panorama angles, keep the same zoom and lens.'),
-          Slider(min: 1, max: maxZoom, value: s.zoom, onChanged: busy ? null : (v) => update(() => s.zoom = v)),
+          ResettableSlider(defaultValue: 1, min: 1, max: maxZoom, value: s.zoom, onChanged: busy ? null : (v) => update(() => s.zoom = v)),
         ] else if (s.format == 'dng') const Text('RAW uses the full sensor; digital zoom is disabled.'),
         if (supports('ois')) SwitchListTile(title: const Text('Optical image stabilization'), value: s.ois,
           subtitle: const Text('Hardware request; capture fails if the camera cannot confirm OIS.'),
@@ -406,9 +411,9 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             onChanged: busy ? null : (v) => update(() => s.kelvin = v ? 5500 : null)),
           if (s.kelvin != null) ...[
             Text('${s.kelvin!.round()} K'),
-            Slider(min: 2500, max: 10000, value: s.kelvin!, onChanged: busy ? null : (v) => update(() => s.kelvin = v)),
+            ResettableSlider(defaultValue: 5500, min: 2500, max: 10000, value: s.kelvin!, onChanged: busy ? null : (v) => update(() => s.kelvin = v)),
             Text('Tint ${s.tint.round()}'),
-            Slider(min: -100, max: 100, value: s.tint, onChanged: busy ? null : (v) => update(() => s.tint = v)),
+            ResettableSlider(defaultValue: 0, min: -100, max: 100, value: s.tint, onChanged: busy ? null : (v) => update(() => s.tint = v)),
           ],
         ],
         if (supports('awbLock') && s.kelvin == null)
@@ -424,7 +429,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             onChanged: busy ? null : (v) => update(() => s.torch = v)),
         if (Platform.isAndroid && s.format == 'jpg') ...[
           Text('JPEG quality ${s.quality}%'),
-          Slider(min: 1, max: 100, divisions: 99, value: s.quality.toDouble(),
+          ResettableSlider(defaultValue: 100, min: 1, max: 100, divisions: 99, value: s.quality.toDouble(),
             onChanged: busy ? null : (v) => update(() => s.quality = v.round())),
         ],
         const Text('Only controls reported by this camera are shown.'),
@@ -469,7 +474,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               Text('${(s.focus! * 100).round()}%'),
             ],
           ),
-          Slider(
+          ResettableSlider(
+            defaultValue: .5,
             focusNode: _focusNode,
             value: s.focus!,
             label: 'Near to far',

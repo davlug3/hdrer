@@ -44,6 +44,24 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/resources").setMethodCallHandler { call, reply ->
+            if (call.method != "sample") { reply.notImplemented(); return@setMethodCallHandler }
+            try {
+                val mem = android.app.ActivityManager.MemoryInfo()
+                val am = getSystemService(android.app.ActivityManager::class.java)
+                am?.getMemoryInfo(mem)
+                val metrics = mutableMapOf<String,Any>(
+                    "cpuMs" to android.os.Process.getElapsedCpuTime(),
+                    "freeBytes" to filesDir.usableSpace,
+                    "totalBytes" to filesDir.totalSpace
+                )
+                if (am != null) {
+                    metrics["totalRam"] = mem.totalMem
+                    metrics["availableRam"] = mem.availMem
+                }
+                reply.success(metrics)
+            } catch (e: Exception) { reply.error("resources", e.message, null) }
+        }
         flutterEngine.platformViewsController.registry.registerViewFactory(CAMERA,
             object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
                 override fun create(context: Context, id: Int, args: Any?): PlatformView =
