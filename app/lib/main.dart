@@ -340,6 +340,7 @@ class _StudioState extends State<Studio> {
     final panorama = resolve(data['panorama']);
     final missing = photos.where((p) => !File(p.path).existsSync()).length;
     if (!mounted) return;
+    _diagnosticsCache.clear();
     restoring = true;
     try {
       setState(() {
@@ -361,9 +362,28 @@ class _StudioState extends State<Studio> {
     } finally { restoring = false; }
   }
 
+  final _diagnosticsCache = <String, Future<String>>{};
+
+  File displayThumbnail(File preview) {
+    final thumbnail = File('${preview.parent.path}/thumbnail.png');
+    return thumbnail.existsSync() ? thumbnail : preview;
+  }
+
+  Future<void> evictPreview(String path) async {
+    final preview = File('$path/preview/preview.png');
+    final thumbnail = File('$path/preview/thumbnail.png');
+    for (final file in [preview, thumbnail]) {
+      await FileImage(file).evict();
+      for (final width in [1000, 1600]) {
+        await ResizeImage.resizeIfNeeded(width, null, FileImage(file)).evict();
+      }
+    }
+    _diagnosticsCache.remove(path);
+  }
+
   Widget quality(String path) => ExpansionTile(
     title: const Text('Processing diagnostics'),
-    children: [FutureBuilder<String>(future: diagnostics(path),builder: (context, result) =>
+    children: [FutureBuilder<String>(future: _diagnosticsCache.putIfAbsent(path, () => diagnostics(path)),builder: (context, result) =>
       SelectableText(result.hasError ? 'Diagnostics unavailable' :
         result.data == '' ? 'No measurements for this render.' : result.data ?? 'Reading measurements…'))],
   );
@@ -641,7 +661,7 @@ class _StudioState extends State<Studio> {
       if (through != null) {
         if (rerun) { pipeline.invalidateCheckpoint(through); }
         await pipeline.runCheckpoint(through, (p) {
-          if (mounted) setState(() => progress = p);
+          if (mounted && ((progress-p).abs() >= .002 || p == 1)) setState(() => progress = p);
           _activity?.update(p);
         }, run: runVerbose);
         final done = await Engine.completed(path);
@@ -655,9 +675,10 @@ class _StudioState extends State<Studio> {
         }
       }
       final preview=await finishRender(path,(p){
-        if(mounted) setState(()=>progress=p);
+        if(mounted && ((progress-p).abs() >= .002 || p == 1)) setState(()=>progress=p);
         _activity?.update(p);
       },hdr:hdr,direct:direct,pipeline:pipeline,run:runVerbose);
+      await evictPreview(path);
       if(!mounted)return;
       setState((){
         completed=5;
@@ -740,6 +761,7 @@ class _StudioState extends State<Studio> {
           });
         }
         if (await Engine.completed(path) != 5) throw StateError('Finish the master before developing its preview.');
+        await evictPreview(path);
         if (mounted) setState(() {
           if (path == root) completed = 5;
           if (group != null) {
@@ -1184,7 +1206,7 @@ class _StudioState extends State<Studio> {
           if (_angleGroups[gIdx].merged && _angleGroups[gIdx].mergedOutputPath != null) ...[
             const SizedBox(height: 12),
             quality(_angleGroups[gIdx].projectPath!),
-            Container(height: 180, width: double.infinity, decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias, child: !supportedRawName(_angleGroups[gIdx].mergedOutputPath!) && File(_angleGroups[gIdx].mergedOutputPath!).existsSync() ? InkWell(onTap: () => openAngleViewer(gIdx), child: Image.file(File(_angleGroups[gIdx].mergedOutputPath!), key: ValueKey('merge-$gIdx-$previewRevision'), fit: BoxFit.cover, cacheWidth: 1000)) : Center(child: Text('Merged preview ready: ${_angleGroups[gIdx].angleLabel}'))),
+            Container(height: 180, width: double.infinity, decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)), clipBehavior: Clip.antiAlias, child: !supportedRawName(_angleGroups[gIdx].mergedOutputPath!) && File(_angleGroups[gIdx].mergedOutputPath!).existsSync() ? InkWell(onTap: () => openAngleViewer(gIdx), child: Image.file(displayThumbnail(File(_angleGroups[gIdx].mergedOutputPath!)), key: ValueKey('merge-$gIdx-$previewRevision'), fit: BoxFit.cover, cacheWidth: 1000)) : Center(child: Text('Merged preview ready: ${_angleGroups[gIdx].angleLabel}'))),
           ],
         ]))),
   ]);
@@ -1259,7 +1281,7 @@ class _StudioState extends State<Studio> {
       }), child: const Text('Export panorama')),
     ],
     if (preview != null && preview.existsSync())
-      InkWell(onTap: openPanoramaViewer, child: Image.file(preview, key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
+      InkWell(onTap: openPanoramaViewer, child: Image.file(displayThumbnail(preview), key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
     else if (stitchedOutputPath != null && File(stitchedOutputPath!).existsSync())
       Text('Stitched output ready: $stitchedOutputPath')
     else

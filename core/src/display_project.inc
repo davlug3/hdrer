@@ -7,7 +7,9 @@ struct Development {
     float ev=0;
     int tone=0;
     double contrast=0,highlights=0,shadows=0,whites=0,blacks=0;
+    bool tonal() const {return contrast||highlights||shadows||whites||blacks;}
     double luminance(double y) const {
+        if(!tonal())return y;
         const double t=std::max(0.,y)/(std::max(0.,y)+.18);
         return y*std::exp2(contrast*(2*t-1)+highlights*t*t+shadows*(1-t)*(1-t)+whites*t+blacks*(1-t));
     }

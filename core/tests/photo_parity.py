@@ -236,6 +236,7 @@ def project_test(lib):
                       ("covered",C.c_uint64),("shadows",C.c_uint64),("highlights",C.c_uint64),
                       ("histogram",C.c_uint64*256)]
         lib.hdrer_project_view_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_float,C.c_int,C.c_int,C.c_int,C.c_char_p,C.POINTER(ViewStats)]
+        lib.hdrer_project_view_v3.argtypes=[C.c_char_p,C.c_char_p,C.c_float,C.c_int,C.c_int,C.c_int,C.c_char_p,C.c_uint32,C.POINTER(ViewStats)]
         lib.hdrer_project_export_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int,C.c_int,C.c_int,C.c_int,C.c_float,C.c_char_p,C.c_char_p]
         lib.hdrer_project_inspect_v1.argtypes=[C.c_char_p,C.c_uint32,C.c_uint32,F32,C.POINTER(C.c_uint8)]
         original=(root/"merge/hdr.f32").read_bytes()
@@ -247,6 +248,19 @@ def project_test(lib):
             assert lib.hdrer_project_view_v2(r,bytes(proof),0,tone,0,0,None,C.byref(stats))==0,tone
             assert sum(stats.histogram)==stats.covered==sum(v!=0 for v in coverage)
             assert cv.imread(str(proof),cv.IMREAD_UNCHANGED).shape==(stats.height,stats.width,3)
+        # Fast proofs are sampled only; source-size metadata and original
+        # buffers remain unchanged. Full-size v3 must match the legacy v2.
+        fast=parent/"fast-proof.png"
+        assert lib.hdrer_project_view_v3(r,bytes(fast),0,0,0,0,None,256,C.byref(stats))==0
+        fast_image=cv.imread(str(fast),cv.IMREAD_UNCHANGED)
+        assert (stats.width,stats.height)==(base.shape[1],base.shape[0])
+        assert max(fast_image.shape[:2])==256
+        assert 0<stats.covered==sum(stats.histogram)<=fast_image.shape[0]*fast_image.shape[1]
+        assert stats.covered<sum(v!=0 for v in coverage)
+        full=parent/"full-proof.png"
+        assert lib.hdrer_project_view_v3(r,bytes(full),0,0,0,0,None,0,C.byref(stats))==0
+        np.testing.assert_array_equal(cv.imread(str(full)),cv.imread(str(parent/"proof-0.png")))
+        assert lib.hdrer_project_view_v3(r,bytes(parent/"bad-proof.png"),0,0,0,0,None,255,C.byref(stats))!=0
         yy,xx=divmod(next(i for i,v in enumerate(coverage) if v),stats.width)
         pixel=np.empty(3,np.float32);valid=C.c_uint8()
         assert lib.hdrer_project_inspect_v1(r,xx,yy,ptr(pixel,F32),C.byref(valid))==0 and valid.value

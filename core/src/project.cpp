@@ -1,6 +1,8 @@
 #include "consensus_anchor.h"
 #include "hdrer/project.h"
 #include "photo_edits.h"
+#include "proof_proxy.h"
+#include "tile_overlap.h"
 #include "display_color.h"
 #include "icc_matrix.h"
 #include "hdrer/photo.h"
@@ -721,9 +723,11 @@ size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
         uint32_t right=std::min(w,left+256);
         int x0=periodic?int(left)-int(halo):int(left>halo?left-halo:0),x1=periodic?int(right)+int(halo):int(std::min(w,right+halo));
         uint32_t tw=uint32_t(x1-x0),th=bottom-top;
-        hdrer::MultibandTile bands{cv::Size(int(tw),int(th)),best};
+        struct WarpedTile{size_t index;cv::Mat color,valid;};
+        std::vector<WarpedTile> warped;warped.reserve(n);
+        hdrer::TileOverlap overlap(right-left,rows);
         for(size_t i=0;i<n;++i){
-            cv::Mat color(int(th),int(tw),CV_32FC3),valid(int(th),int(tw),CV_8U),selection(int(th),int(tw),CV_8U);
+            cv::Mat color(int(th),int(tw),CV_32FC3),valid(int(th),int(tw),CV_8U);
             hdrer::Sampling sampling{fields?fields+i:nullptr,double(x0),double(top),1};
             if(projection>=0){
                 // Split narrow rings into chunks no wider than one revolution.
@@ -733,8 +737,21 @@ size_t multiband_strip(const std::vector<hdrer_panorama_view>& views,
                 auto pv=views[i];for(int k=0;k<3;++k){pv.transform[k]-=x0*pv.transform[6+k];pv.transform[3+k]-=top*pv.transform[6+k];}
                 check(hdrer::planar_seamed_rows(&pv,1,tw,th,0,th,color.ptr<float>(),valid.ptr<uint8_t>(),nullptr,&sampling));
             }
+            if(cv::countNonZero(valid)==0)continue;
+            overlap.observe(valid.ptr<uint8_t>(first-top)+(int(left)-x0),valid.step);
+            warped.push_back({i,std::move(color),std::move(valid)});
+        }
+        if(!overlap.hasOverlap()){
+            // Sole-source central pixels keep the identical baseline pixels.
+            // Do not allocate float64 bands or execute Gaussian convolutions.
+            tick(cb,ctx,first,h);continue;
+        }
+        hdrer::MultibandTile bands{cv::Size(int(tw),int(th)),best};
+        cv::Mat selection(int(th),int(tw),CV_8U);
+        for(const auto& view:warped){
+            const auto& valid=view.valid;const auto i=view.index;
             for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){int global=x0+int(x);if(periodic)global=(global%int(w)+int(w))%int(w);auto label=seam.at(uint32_t(global),y+top);selection.at<uint8_t>(y,x)=valid.at<uint8_t>(y,x)&&(!label||label==i+1);}
-            bands.add(color,valid,selection);
+            bands.add(view.color,valid,selection);
         }
         bands.prepare();
         for(uint32_t y=0;y<rows;++y)for(uint32_t x=left;x<right;++x){if(bands.reconstruct(int(x)-x0,first+y-top,output+(size_t(y)*w+x)*3))++changed;}
@@ -1245,9 +1262,9 @@ extern "C" hdrer_status hdrer_project_view_v1(const char* root,const char* path,
     }catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
 }
 
-extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,float ev,
-    int tone,int channel,int overlay,const char* lut,hdrer_view_stats* stats){
-    if(!root||!path||!stats||!std::isfinite(ev)||std::abs(ev)>8||tone<0||tone>5||channel<0||channel>3||overlay<0||overlay>2)return HDRER_INVALID_ARGUMENT;
+static hdrer_status view_proof(const char* root,const char* path,float ev,
+    int tone,int channel,int overlay,const char* lut,uint32_t max_edge,hdrer_view_stats* stats){
+    if(!root||!path||!stats||!std::isfinite(ev)||std::abs(ev)>8||tone<0||tone>5||channel<0||channel>3||overlay<0||overlay>2||(max_edge!=0&&(max_edge<256||max_edge>2048)))return HDRER_INVALID_ARGUMENT;
     bool created=false;
     try{
         fs::path r(root),dest(path);Lock lock(r);auto c=config(r);
@@ -1255,10 +1272,18 @@ extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,
         auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
         Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
         size_t area=size_t(s.w)*s.h;require(data.length==area*12&&mask.length==area);
+        const uint32_t source_w=s.w,source_h=s.h;
+        auto proxy=hdrer::proof_proxy(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,max_edge);
+        const float* radiance=data.ptr<float>();
+        const uint8_t* coverage=mask.ptr<uint8_t>();
+        if(proxy.width){
+            s.w=proxy.width;s.h=proxy.height;area=size_t(s.w)*s.h;
+            radiance=proxy.pixels.data();coverage=proxy.coverage.data();
+        }
         const auto d=read_development(r,c.preview_ev);
-        DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,
+        DisplayRender render(radiance,coverage,s.w,s.h,
             c.stack_mode<0&&!c.direct&&!c.composite,tone,0,0,ev+d.ev,lut,nullptr,d);
-        hdrer_view_stats report{};report.width=s.w;report.height=s.h;
+        hdrer_view_stats report{};report.width=source_w;report.height=source_h;
         int fd=open(dest.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
         require(fd>=0);created=true;close(fd);
         auto scratch=dest;scratch+=".scratch";
@@ -1268,14 +1293,14 @@ extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,
             auto* output=mapped.ptr<uint8_t>();
             for(uint32_t y=0;y<s.h;++y)for(uint32_t x=0;x<s.w;++x){
                 size_t i=size_t(y)*s.w+x;auto v=render.pixel(x,y);
-                if(mask.ptr<uint8_t>()[i]){
+                if(coverage[i]){
                     ++report.covered;bool high=*std::max_element(v.begin(),v.end())>=.999,
                           low=*std::max_element(v.begin(),v.end())<=.001;
                     report.highlights+=high;report.shadows+=low;
                     ++report.histogram[unsigned(std::lround(255*hdrer::display::clamp(hdrer::display::luma(v))))];
                     if(channel)v.fill(v[channel-1]);
                     if(overlay==1){if(high)v={1,0,0};else if(low)v={0,.5,1};}
-                    if(overlay==2&&x+1<s.w&&y+1<s.h&&mask.ptr<uint8_t>()[i+1]&&mask.ptr<uint8_t>()[i+s.w]){
+                    if(overlay==2&&x+1<s.w&&y+1<s.h&&coverage[i+1]&&coverage[i+s.w]){
                         auto l=[&](size_t j){return hdrer::display::luma(render.at(j))*render.scale;};
                         double a=l(i),b=l(i+1),d=l(i+s.w);
                         if((std::abs(a-b)+std::abs(a-d))/(.15+std::abs(a))>.3)v={.1,1,.2};
@@ -1288,6 +1313,14 @@ extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,
         fs::remove(scratch);*stats=report;return HDRER_OK;
     }catch(const std::bad_alloc&){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_OUT_OF_MEMORY;}
     catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
+}
+extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,float ev,
+    int tone,int channel,int overlay,const char* lut,hdrer_view_stats* stats){
+    return view_proof(root,path,ev,tone,channel,overlay,lut,0,stats);
+}
+extern "C" hdrer_status hdrer_project_view_v3(const char* root,const char* path,float ev,
+    int tone,int channel,int overlay,const char* lut,uint32_t max_edge,hdrer_view_stats* stats){
+    return view_proof(root,path,ev,tone,channel,overlay,lut,max_edge,stats);
 }
 extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* path,int format,int crop,
     int space,int transfer,int tone,float ev,const char* lut,const char* icc){

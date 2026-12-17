@@ -53,7 +53,16 @@ class _ResultViewerState extends State<ResultViewer> {
   DisplayStats? stats;
   Size viewport = Size.zero;
   Directory? temp;
-  late File image = File(widget.path);
+  static const proofEdge = 1536;
+  bool fullDetail = false, proofReduced = false;
+  (double, ToneOperator, int, int, String?, bool)? lastProofKey;
+  late File image = initialImage();
+
+  File initialImage() {
+    final thumb = File('${File(widget.path).parent.path}/thumbnail.png');
+    return File(widget.path).uri.pathSegments.last == 'preview.png' && thumb.existsSync()
+      ? thumb : File(widget.path);
+  }
   String get root => File(widget.path).parent.parent.path;
   bool get hdr => File('$root/master/panorama.hdr').existsSync();
   bool get hasPrevious =>
@@ -124,7 +133,13 @@ class _ResultViewerState extends State<ResultViewer> {
     );
   }
 
-  void actualPixels() {
+  Future<void> actualPixels() async {
+    if (busy) return;
+    if (proofReduced) {
+      setState(() => fullDetail = true);
+      await refresh();
+      if (!mounted || proofReduced) return;
+    }
     final s = stats;
     if (s == null || viewport.isEmpty) return;
     final r = fitted(viewport);
@@ -137,12 +152,14 @@ class _ResultViewerState extends State<ResultViewer> {
 
   Future<void> refresh() async {
     if (busy) return;
+    final key = (ev, tone, channel, overlay, lut, fullDetail);
+    if (key == lastProofKey && image.existsSync()) return;
     setState(() {
       busy = true;
       error = null;
       pixel = null;
     });
-    final activity = GlobalActivity.begin('Rendering preview');
+    final activity = GlobalActivity.begin(fullDetail ? 'Rendering full-resolution proof' : 'Rendering inspection preview');
     File? next;
     try {
       temp ??= await Directory.systemTemp.createTemp('hdrer-view-');
@@ -152,22 +169,19 @@ class _ResultViewerState extends State<ResultViewer> {
             DateTime.now().microsecondsSinceEpoch.toString() +
             '.png',
       );
-      final report = await widget.renderer(
-        root,
-        next.path,
-        ev,
-        tone,
-        channel,
-        overlay,
-        lut,
-      );
+      final reduced = !fullDetail && widget.renderer == Engine.viewDisplay;
+      final report = reduced
+        ? await Engine.viewDisplayProxy(root, next.path, ev, tone, channel, overlay, lut, maxEdge: proofEdge)
+        : await widget.renderer(root, next.path, ev, tone, channel, overlay, lut);
       if (mounted) {
         final old = image;
         setState(() {
           image = next!;
           stats = report;
+          proofReduced = reduced && math.max(report.width, report.height) > proofEdge;
+          lastProofKey = key;
         });
-        if (old.path != widget.path) {
+        if (temp != null && old.path.startsWith('${temp!.path}/')) {
           await FileImage(old).evict();
           if (await old.exists()) await old.delete();
         }
@@ -208,6 +222,7 @@ class _ResultViewerState extends State<ResultViewer> {
       setState(() => error = 'Select a 3D .cube LUT (2–64 points per axis).');
       return;
     }
+    lastProofKey = null;
     setState(() => lut = path);
     await refresh();
   }
@@ -340,12 +355,12 @@ class _ResultViewerState extends State<ResultViewer> {
               'Source: ' +
                   (hdr ? 'scene-linear HDR radiance' : 'linear SDR/composite'),
               'Working primaries: Rec.709 / sRGB · float32 BGR',
-              'Preview: sRGB SDR proof · 8-bit',
+              proofReduced ? 'Preview: sampled sRGB SDR proof · 8-bit' : 'Preview: full-size sRGB SDR proof · 8-bit',
               'Operator: ' + tone.label,
               'View EV: ' + ev.toStringAsFixed(2),
               if (lut != null)
                 'Display LUT: ' + File(lut!).uri.pathSegments.last,
-              if (s != null) 'Covered pixels: ' + s.covered.toString(),
+              if (s != null) '${proofReduced ? 'Covered proof samples' : 'Covered pixels'}: ' + s.covered.toString(),
               if (canCompare && compare != 0) 'Reference: ' + reference,
               if (widget.originals.isNotEmpty)
                 'Original frames: ' + widget.originals.length.toString(),
@@ -532,6 +547,13 @@ class _ResultViewerState extends State<ResultViewer> {
         Text(
           hdr ? 'HDR source · sRGB SDR proof' : 'Linear source · sRGB proof',
         ),
+        Row(children: [
+          Expanded(child: Text(proofReduced ? 'Fast sampled preview · approximate histogram' : (stats == null ? 'Preparing proof…' : 'Full-resolution proof'))),
+          TextButton(onPressed: busy ? null : () {
+            setState(() => fullDetail = !fullDetail);
+            refresh();
+          }, child: Text(fullDetail ? 'Fast preview' : 'Full detail')),
+        ]),
         Row(
           children: [
             Expanded(child: Text('Preview offset ' + ev.toStringAsFixed(1) + ' EV')),
@@ -671,7 +693,7 @@ class _ResultViewerState extends State<ResultViewer> {
             child: CustomPaint(painter: _Histogram(stats!.histogram)),
           ),
           Text(
-            'Display luminance · highlights ' +
+            (proofReduced ? 'Sampled luminance · highlights ' : 'Display luminance · highlights ') +
                 stats!.highlights.toString() +
                 ' · shadows ' +
                 stats!.shadows.toString(),
@@ -717,7 +739,7 @@ class _ResultViewerState extends State<ResultViewer> {
           IconButton(
             tooltip: 'Actual pixels (1:1)',
             icon: const Icon(Icons.filter_1),
-            onPressed: stats == null ? null : actualPixels,
+            onPressed: stats == null || busy ? null : actualPixels,
           ),
           IconButton(
             tooltip: 'Fit to screen',

@@ -2120,6 +2120,53 @@ class NativeLibrary {
         )
       >();
 
+  int hdrer_project_view_v3(
+    ffi.Pointer<ffi.Char> root,
+    ffi.Pointer<ffi.Char> path,
+    double ev,
+    int tone,
+    int channel,
+    int overlay,
+    ffi.Pointer<ffi.Char> lut,
+    int max_edge,
+    ffi.Pointer<hdrer_view_stats> stats,
+  ) {
+    return _hdrer_project_view_v3(
+      root, path, ev, tone, channel, overlay, lut, max_edge, stats,
+    );
+  }
+
+  late final _hdrer_project_view_v3Ptr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Float,
+            ffi.Int,
+            ffi.Int,
+            ffi.Int,
+            ffi.Pointer<ffi.Char>,
+            ffi.Uint32,
+            ffi.Pointer<hdrer_view_stats>,
+          )
+        >
+      >('hdrer_project_view_v3');
+  late final _hdrer_project_view_v3 = _hdrer_project_view_v3Ptr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          double,
+          int,
+          int,
+          int,
+          ffi.Pointer<ffi.Char>,
+          int,
+          ffi.Pointer<hdrer_view_stats>,
+        )
+      >();
+
   int hdrer_project_export_v2(
     ffi.Pointer<ffi.Char> root,
     ffi.Pointer<ffi.Char> path,

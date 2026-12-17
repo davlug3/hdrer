@@ -83,21 +83,26 @@ class Engine {
     int channel,
     int overlay,
     String? lut,
+  ) => _viewDisplay(root, dest, ev, tone, channel, overlay, lut, 0);
+
+  /// Bounded proof for interactive inspection. Source dimensions remain in stats.
+  static Future<DisplayStats> viewDisplayProxy(
+    String root, String dest, double ev, ToneOperator tone, int channel,
+    int overlay, String? lut, {int maxEdge = 1536},
+  ) => _viewDisplay(root, dest, ev, tone, channel, overlay, lut, maxEdge);
+
+  static Future<DisplayStats> _viewDisplay(
+    String root, String dest, double ev, ToneOperator tone, int channel,
+    int overlay, String? lut, int maxEdge,
   ) => Isolate.run(
     () => using((arena) {
       final stats = arena<hdrer_view_stats>();
-      final result = _eng.api.hdrer_project_view_v2(
-        root.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
-        dest.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
-        ev,
-        tone.index,
-        channel,
-        overlay,
-        lut == null
-            ? ffi.nullptr
-            : lut.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
-        stats,
-      );
+      final source = root.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final target = dest.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final cube = lut == null ? ffi.nullptr.cast<ffi.Char>() : lut.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final result = maxEdge == 0
+        ? _eng.api.hdrer_project_view_v2(source, target, ev, tone.index, channel, overlay, cube, stats)
+        : _eng.api.hdrer_project_view_v3(source, target, ev, tone.index, channel, overlay, cube, maxEdge, stats);
       if (result != 0)
         throw StateError(
           'Display render failed ($result). Check the project and LUT format.',

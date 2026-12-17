@@ -2,6 +2,8 @@
 #include "hdrer/codec.h"
 #include "../src/display_color.h"
 #include "../src/icc_matrix.h"
+#include "../src/proof_proxy.h"
+#include "../src/tile_overlap.h"
 #include <memory>
 #include <cstring>
 #include <iostream>
@@ -18,6 +20,31 @@ using namespace hdrer::display;
 bool near(double a,double b,double tol=1e-7){return std::abs(a-b)<tol;}
 int main(){
     try {
+        // Proofs are bounded, preserve aspect and exclude invalid samples.
+        const uint32_t pw=8,ph=4;
+        std::vector<float> proof_input(pw*ph*3,4.f);
+        std::vector<uint8_t> proof_mask(pw*ph,255);
+        for(unsigned y=0;y<2;++y)for(unsigned x=0;x<2;++x){
+            proof_mask[y*pw+x]=0;
+            for(int k=0;k<3;++k)proof_input[(y*pw+x)*3+k]=123.f;
+        }
+        const auto before_proof=proof_input;
+        auto proxy=hdrer::proof_proxy(proof_input.data(),proof_mask.data(),pw,ph,4);
+        require(proxy.width==4&&proxy.height==2&&proxy.pixels.size()==24);
+        require(proxy.coverage[0]==0&&proxy.pixels[0]==0&&proxy.coverage[1]==255&&proxy.pixels[3]==4);
+        require(proof_input==before_proof);
+        require(hdrer::proof_proxy(proof_input.data(),proof_mask.data(),pw,ph,8).pixels.empty());
+        auto narrow=hdrer::proof_proxy(proof_input.data(),proof_mask.data(),pw,1,2);
+        require(narrow.width==2&&narrow.height==1);
+        // Strided central masks: disjoint support cannot reconstruct any
+        // central pixel, while overlap must retain all halo contributors.
+        hdrer::TileOverlap coverage(3,2);
+        uint8_t left[8]={1,0,0,255,1,0,0,255};
+        uint8_t right[8]={0,0,1,255,0,0,1,255};
+        uint8_t shared[8]={0,0,0,255,0,0,1,255};
+        coverage.observe(left,4);coverage.observe(right,4);
+        require(!coverage.hasOverlap());
+        coverage.observe(shared,4);require(coverage.hasOverlap());
         for(int from=0;from<6;++from)for(int to=0;to<6;++to){
             auto m=conversion(from,to),inv=conversion(to,from);
             auto white=mul(m,RGB{1,1,1});

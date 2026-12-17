@@ -77,6 +77,11 @@ typedef struct hdrer_view_stats {
 } hdrer_view_stats;
 hdrer_status hdrer_project_view_v2(const char* root,const char* path,float ev,
     int tone,int channel,int overlay,const char* lut,hdrer_view_stats* stats);
+/* Bounded inspection-only proof. max_edge=256..2048, or 0 for full-size.
+ * Width/height describe the source; histogram and coverage count sampled
+ * proof pixels when reduced. No inputs, checkpoints or exports are changed. */
+hdrer_status hdrer_project_view_v3(const char* root,const char* path,float ev,
+    int tone,int channel,int overlay,const char* lut,uint32_t max_edge,hdrer_view_stats* stats);
 hdrer_status hdrer_project_export_v2(const char* root,const char* path,int format,int crop,
     int space,int transfer,int tone,float ev,const char* lut,const char* icc);
 hdrer_status hdrer_project_inspect_v1(const char* root,uint32_t x,uint32_t y,

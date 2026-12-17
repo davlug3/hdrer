@@ -143,3 +143,7 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 ### Unified development controls
 
 [H] Flutter recipe serialization/validation, legacy EV precedence, preview snapshot freshness and angle gain render versus registration keys; native display smoke checks validated absolute EV and tone, non-neutral tonal rendering, invalid recipe rejection and unchanged scene-linear input/masks. [D] Verify source/angle/panorama Develop selection, reset, different scopes, TIFF versus developed PNG, no merge rerun after display edits, local diagnostics, angle radiance effect in stitched EXR, cache reuse, storage failures and legacy project migration. Real-device image quality and preview latency are unverified. CI pending at commit time.
+
+### Resource optimization
+
+[H] Display smoke tests for bounded proxy size, missing coverage, immutable input, aspect ratio, passthrough for small source, and strided central-overlap detection. Existing native image/geometry regression suites remain enabled; mobile CI checks the additional native proof symbol. [D] Compare full-resolution old/new panorama pixel values and masks on planar and rotational wrap scenes, measure elapsed/peak RSS/storage/CPU/thermal on actual Android/iOS, test sampled clipping/histogram versus full-detail, 1:1 zoom, and comparison. Sampled proof is explicitly approximate; no physical-device benchmark yet.
