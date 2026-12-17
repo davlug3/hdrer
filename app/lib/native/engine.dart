@@ -88,7 +88,7 @@ class Engine {
   /// Bounded proof for interactive inspection. Source dimensions remain in stats.
   static Future<DisplayStats> viewDisplayProxy(
     String root, String dest, double ev, ToneOperator tone, int channel,
-    int overlay, String? lut, {int maxEdge = 1536},
+    int overlay, String? lut, {int maxEdge = 1536}
   ) => _viewDisplay(root, dest, ev, tone, channel, overlay, lut, maxEdge);
 
   static Future<DisplayStats> _viewDisplay(
