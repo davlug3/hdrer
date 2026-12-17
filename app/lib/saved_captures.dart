@@ -118,6 +118,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
 
   Widget _entry(BuildContext context, List<File> files) {
     final marker = File('${files.first.parent.path}/complete');
+    final focusBracket = File('${files.first.parent.path}/focus-bracket').existsSync();
     final complete = marker.existsSync() && marker.readAsStringSync() == '${files.length}';
     return Card(
       child: Padding(
@@ -127,11 +128,12 @@ class _SavedCapturesState extends State<SavedCaptures> {
           children: [
             Text('${files.first.lastModifiedSync().toLocal().toString().split(".").first} · ${files.length} ${files.first.path.endsWith('.dng') ? 'DNG' : 'JPEG'}'),
             if (!complete) const Text('Interrupted capture • Export only'),
+            if (focusBracket) const Text('Focus bracket · export originals (focus stacking pending)'),
             Wrap(
               spacing: 8,
               children: [
                 TextButton(
-                  onPressed: complete && files.length <= widget.capacity
+                  onPressed: complete && !focusBracket && files.length <= widget.capacity
                       ? () => Navigator.pop(context, files.map((f) => f.path).toList())
                       : null,
                   child: const Text('Add angle'),

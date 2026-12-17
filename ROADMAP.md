@@ -151,6 +151,8 @@ Acceptance criteria:
 
 ## Phase 5 — Camera, video, monitoring
 
+**Photo hardware checkpoint (partial):** Android focus bracketing (JPEG or Bayer DNG): capability-gated manual lens positions (0 near, 1 far), fixed ISO/shutter and WB across the set, validates reported stationary lens state and target within half a percent of lens travel before each still, checks still metadata again, and preserves originals/sidecars even on incomplete capture. Focus-bracket folders are export-only until a real focus-stacking stage exists; they are not imported automatically or selectable as HDR angles. iOS focus bracketing not implemented. Both platforms expose native JPEG digital zoom using advertised range, reset to 1× each session; RAW is uncropped. Android optional hardware OIS uses advertised native modes, with requested and actual mode in sidecars; iOS does not advertise manual OIS. Device-level crop, lens quantization, settling and OIS verification pending.
+
 **Checkpoint (partial):** Android photo/video standby: optional bounded 128-pixel SDR preview RGB readback (up to 2 Hz), RGB/luma histogram, luma waveform, RGB parade, vectorscope, false-color/zebra/edge maps, preview clipping and battery/storage/thermal telemetry. No extra camera output; polling pauses during capture/recording or when collapsed, pixel sampling suspends at severe Android thermal status. iOS reports battery/storage/thermal only, with explicit scope-unavailable reason. Scope values are approximate display-referred 8-bit codes, not RAW/HDR or calibrated sensor measurements. Maps are separate from viewfinder and never embedded. Device validation and further professional controls remain pending.
 
 **Goal:** Professional capture with full hardware control and monitoring overlays.

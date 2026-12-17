@@ -91,6 +91,22 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var autoExposure = false
     private var evIndex = 0
     private var sequenceIso = emptyList<Int>()
+    private var sequenceFocus: List<Float>? = null
+    private var zoom = 1f
+    private var ois = false
+    private fun maxZoom(): Float = if (captureFormat == ImageFormat.JPEG &&
+        info.availableCaptureRequestKeys?.contains(CaptureRequest.SCALER_CROP_REGION) == true &&
+        info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) != null)
+        maxOf(1f, info.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f) else 1f
+    private fun supportsOis(): Boolean = (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()).let {
+        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON in it && CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF in it
+    } && info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE) == true &&
+        info.availableCaptureResultKeys?.contains(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) == true
+    private fun supportsFocusBracket(): Boolean = minFocus > 0f &&
+        CaptureRequest.CONTROL_AF_MODE_OFF in (info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()) &&
+        info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_FOCUS_DISTANCE) == true &&
+        info.availableCaptureResultKeys?.contains(CaptureResult.LENS_FOCUS_DISTANCE) == true &&
+        info.availableCaptureResultKeys?.contains(CaptureResult.LENS_STATE) == true
     private var torch = false
     private fun eligibleIds(): List<String> = manager.cameraIdList.filter { id ->
         val c = manager.getCameraCharacteristics(id)
@@ -192,6 +208,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             aperture?.let { requested ->
                                 require((info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: floatArrayOf()).any { candidate -> candidate == requested })
                             }
+                            zoom = call.argument<Number>("zoom")?.toFloat() ?: 1f
+                            require(zoom.isFinite() && zoom in 1f..maxZoom()) { "Digital zoom unsupported for this camera or format." }
+                            ois = call.argument<Boolean>("ois") ?: false
+                            require(!ois || supportsOis()) { "Optical stabilization unavailable." }
                             val quality = call.argument<Number>("quality")?.toInt() ?: 100
                             require(quality in 1..100)
                             jpegQuality = quality.toByte()
@@ -210,6 +230,16 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 require(gains.size == requestedTimes.size)
                                 require(!autoExposure || requestedTimes.size == 1) { "Automatic exposure is only supported for single shots." }
                                 requestedTimes.zip(gains).forEach { (t, g) -> validateExposure(g, t) }
+                                val points = call.argument<List<Number>>("focusPositions")?.map { it.toFloat() }
+                                if (points != null) {
+                                    require(supportsFocusBracket() && points.size in 2..7 && points.size == requestedTimes.size &&
+                                        points.all { it.isFinite() && it in 0f..1f } &&
+                                        points.sorted().zipWithNext().all { (a,b) -> b-a >= 0.009999f } &&
+                                        requestedTimes.distinct().size == 1 && gains.distinct().size == 1) {
+                                        "Unsupported focus bracket; fixed exposure and distinct lens positions required."
+                                    }
+                                }
+                                sequenceFocus = points
                                 sequenceIso = gains
                                 frame?.close()
                                 frame = null
@@ -217,7 +247,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 saved.clear()
                                 sequence = requestedTimes
                                 orientation = when (rotation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
-                                if (sequence.size > 1 && minFocus > 0f && focus == null) {
+                                if (points == null && sequence.size > 1 && minFocus > 0f && focus == null) {
                                     focus = requireNotNull(lens) { "Wait for autofocus before capturing a sequence." }
                                 }
                                 if (sequence.size > 1 && awbMode == CaptureRequest.CONTROL_AWB_MODE_AUTO) {
@@ -344,6 +374,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                         val maximum = minOf(time.upper, info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!)
                                         pending?.success(mapOf("minIso" to gain.lower, "maxIso" to gain.upper,
                                             "minNs" to time.lower, "maxNs" to maximum, "maxFrames" to 7,
+                                            "focusBracket" to supportsFocusBracket(),
+                                            "maxZoom" to maxZoom(), "ois" to supportsOis(),
                                             "focus" to (minFocus > 0f), "camera" to "${size.width} × ${size.height}",
                                             "autoExposure" to (CaptureRequest.CONTROL_AE_MODE_ON in (info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf())),
                                             "evMin" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.lower ?: 0),
@@ -386,6 +418,20 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             set(CaptureRequest.CONTROL_AWB_MODE,awbMode)
             if (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) set(CaptureRequest.CONTROL_AWB_LOCK,awbLock)
             aperture?.let { set(CaptureRequest.LENS_APERTURE,it) }
+            if (supportsOis()) {
+                if (CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF in
+                    (info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()))
+                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,if (ois) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+            }
+            if (captureFormat == ImageFormat.JPEG && zoom > 1f) {
+                val active = requireNotNull(info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
+                val w = (active.width()/zoom).toInt().coerceAtLeast(2)
+                val h = (active.height()/zoom).toInt().coerceAtLeast(2)
+                val left = active.left + (active.width()-w)/2
+                val top = active.top + (active.height()-h)/2
+                set(CaptureRequest.SCALER_CROP_REGION,Rect(left,top,left+w,top+h))
+            }
             if (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
                 set(CaptureRequest.FLASH_MODE,if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
             if (focus == null && CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in
@@ -409,14 +455,48 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     }
 
     private fun next() {
-        if (closed) return
-        session!!.capture(request(sequence[saved.size],true,sequenceIso[saved.size]),object : CameraCaptureSession.CaptureCallback() {
+        if (closed || pending == null) return
+        val positions = sequenceFocus
+        if (positions != null) {
+            val target = (1f-positions[saved.size])*minFocus
+            focus = target
+            settleFocus(target, 0)
+        } else captureStill()
+    }
+
+    private fun focusMatches(data: TotalCaptureResult, target: Float): Boolean {
+        val actual = data.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: return false
+        return data.get(CaptureResult.LENS_STATE) == CaptureResult.LENS_STATE_STATIONARY &&
+            kotlin.math.abs(actual-target) <= maxOf(0.0001f,minFocus*0.005f)
+    }
+
+    /** Wait for reported lens position and stationary state, not an arbitrary sleep. */
+    private fun settleFocus(target: Float, attempt: Int) {
+        if (closed || pending == null) return
+        if (attempt >= 20) { fail("Lens did not settle at requested focus. Check saved captures."); return }
+        try {
+            val minimum = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!.lower
+            session!!.capture(request(shutter.coerceAtMost(maxOf(minimum,100000000L)),false),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
+                        if (focusMatches(data,target)) captureStill() else settleFocus(target,attempt+1)
+                    }
+                    override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) {
+                        fail("Focus settling request failed. Check saved captures.")
+                    }
+                }, worker)
+        } catch(e: Exception) { fail(e.message ?: "Focus settling failed.") }
+    }
+
+    private fun captureStill() {
+        if (closed || pending == null) return
+        try { session!!.capture(request(sequence[saved.size],true,sequenceIso[saved.size]),object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) =
                 fail("Exposure failed. Check saved captures.")
             override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
                 if (!closed) { metadata = data; savePair() }
             }
-        },worker)
+        },worker) } catch (e: Exception) { fail(e.message ?: "Still capture failed.") }
     }
 
     private fun savePair() {
@@ -460,12 +540,25 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("requestedIso", if (autoExposure) JSONObject.NULL else sequenceIso[saved.size])
                 .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[saved.size])
                 .put("automaticExposure", autoExposure)
+                .put("requestedZoom", zoom.toDouble())
+                .put("actualCropRegion", result.get(CaptureResult.SCALER_CROP_REGION)?.flattenToString())
+                .put("requestedOis", ois)
+                .put("actualOisMode", result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE))
+                .put("focusDistanceCalibration", info.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION))
+                .put("lensState", result.get(CaptureResult.LENS_STATE))
+                .put("requestedFocusPosition", sequenceFocus?.get(saved.size)?.toDouble())
+                .put("focusVerified", sequenceFocus?.let { focusMatches(result,(1f-it[saved.size])*minFocus) })
             require(sidecar.createNewFile()) { "Capture metadata already exists." }
             FileOutputStream(sidecar).use { stream ->
                 stream.write(record.toString().toByteArray(Charsets.UTF_8))
                 stream.fd.sync()
             }
+            val verified = sequenceFocus?.let { focusMatches(result,(1f-it[saved.size])*minFocus) } ?: true
             saved.add(output.canonicalPath)
+            if (!verified) { fail("Focus moved during capture. Original saved; bracket is incomplete."); return }
+            if (ois && result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) != CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON) {
+                fail("Requested OIS was not confirmed by the camera. Original saved; capture is incomplete."); return
+            }
             if (saved.size == sequence.size) {
                 pending?.success(saved.toList())
                 pending = null

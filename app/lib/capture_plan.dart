@@ -42,6 +42,22 @@ class SensorLimits {
     return List.filled(gains.length, baseNs);
   }
 
+  /// Normalized lens positions: 0 near, 1 far. Not physical distance.
+  List<double> focusSequence(List<double> positions) {
+    if (!focus || positions.length < 2 || positions.length > maxFrames ||
+        positions.length > 7 ||
+        positions.any((v) => !v.isFinite || v < 0 || v > 1)) {
+      throw ArgumentError('Invalid focus bracket.');
+    }
+    final sorted = [...positions]..sort();
+    for (var i = 1; i < sorted.length; i++) {
+      if (sorted[i] - sorted[i-1] < 0.01) {
+        throw ArgumentError('Focus positions must differ by at least 1%.');
+      }
+    }
+    return List.unmodifiable(positions);
+  }
+
   List<int> exposures({required int iso, required int baseNs,
       required int count, required int stops, required bool stack}) {
     if (iso < minIso || iso > maxIso || count < 2 || count > maxFrames ||

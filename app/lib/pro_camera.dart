@@ -25,6 +25,8 @@ class CameraSettings {
   int evIndex = 0;
   double? aperture, kelvin;
   double tint = 0;
+  double zoom = 1;
+  bool ois = false;
   bool professional = true, grid = false;
 }
 
@@ -47,6 +49,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   String mode = 'default';
   String custom = '-2, 0, 1.5';
   String isoCustom = '100, 200, 400';
+  String focusCustom = '0.1, 0.5, 0.9';
+  double get maxZoom => (capabilities['maxZoom'] as num?)?.toDouble() ?? 1;
   List<int> get awbModes => (capabilities['awbModes'] as List? ?? const []).whereType<num>().map((v) => v.toInt()).toList();
   List<double> get apertures => (capabilities['apertures'] as List? ?? const []).whereType<num>().map((v) => v.toDouble()).toList();
   int get evMin => (capabilities['evMin'] as num?)?.toInt() ?? 0;
@@ -154,6 +158,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       await restoreSettings();
       if (!mounted || closed) return;
       s.torch = false; // Never energize a torch from persisted settings.
+      s.zoom = 1; // Never start with a cropped capture.
+      if (!supports('ois')) s.ois = false;
       DiagnosticLog.event('camera', 'Sensor ISO ${limits.minIso}-${limits.maxIso}; exposure ${limits.minNs}-${limits.maxNs} ns; focus=${limits.focus}; max frames=${limits.maxFrames}');
       final capacity = math.min(widget.remaining, limits.maxFrames);
       if (capacity < 1) throw StateError('No remaining capture capacity.');
@@ -182,7 +188,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     'autoExposure': mode == 'single' && s.autoExposure,
     'evIndex': mode == 'single' && s.autoExposure ? s.evIndex : 0,
     'awbMode': s.awbMode, 'awbLock': s.awbLock, 'aperture': s.aperture,
-    'torch': s.torch, 'kelvin': s.kelvin, 'tint': s.tint, 'quality': s.quality,
+    'torch': s.torch, 'zoom': s.zoom, 'ois': s.ois, 'kelvin': s.kelvin, 'tint': s.tint, 'quality': s.quality,
   };
 
   String get preferenceKey => 'camera.v1.${s.format}.${s.cameraId}';
@@ -201,6 +207,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       s.tint = ((data['tint'] as num?)?.toDouble() ?? 0).clamp(-100.0, 100.0).toDouble();
       s.quality = ((data['quality'] as num?)?.toInt() ?? 100).clamp(1, 100).toInt();
       s.grid = data['grid'] == true;
+      s.ois = data['ois'] == true;
       if (s.focus != null && (!s.focus!.isFinite || s.focus! < 0 || s.focus! > 1)) s.focus = null;
       if (s.kelvin != null && (!s.kelvin!.isFinite || s.kelvin! < 2500 || s.kelvin! > 10000)) s.kelvin = null;
     } catch (_) { /* Corrupt preference fields must not prevent camera access. */ }
@@ -224,7 +231,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     debounce = Timer(const Duration(milliseconds: 120), adjust);
   }
 
-  Future<void> shoot(List<int> times, List<int> isos) async {
+  Future<void> shoot(List<int> times, List<int> isos, List<double>? focuses) async {
     if (busy || closed) return;
     debounce?.cancel();
     setState(() => busy = true);
@@ -240,10 +247,15 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (closed) return;
       final dir = await (await captureRoot()).createTemp('angle-');
       if (closed) return;
+      if (focuses != null) {
+        await File('${dir.path}/focus-bracket').writeAsString('1', flush: true);
+      }
+      if (closed) return;
       setState(() => status = 'Saving ${times.length} ${s.format.toUpperCase()} frames • Hold steady');
       final files = await channel!.invokeListMethod<String>('capture', {
         ...settings, 'times': times, 'isos': isos, 'directory': dir.path,
-      }).timeout(Duration(seconds: 45 + times.fold<int>(0, (a,b) => a+b) ~/ 1000000000));
+        if (focuses != null) 'focusPositions': focuses,
+      }).timeout(Duration(seconds: 45 + times.fold<int>(0, (a,b) => a+b) ~/ 1000000000 + (focuses == null ? 0 : 5 * focuses.length)));
       if (closed) return;
       final got = files?.length ?? 0;
       final expectedDir = dir.resolveSymbolicLinksSync();
@@ -278,7 +290,16 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       DiagnosticLog.resources();
       if (mounted && !closed) {
         closeCamera();
-        Navigator.pop(context, files);
+        if (focuses != null) {
+          await showDialog<void>(context: context, builder: (context) => AlertDialog(
+            title: const Text('Focus bracket saved'),
+            content: const Text('Originals and lens metadata are in Saved captures. Focus stacking is not implemented yet; these photos will not be automatically imported into the HDR project.'),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
+          ));
+          if (mounted) Navigator.pop(context);
+        } else {
+          Navigator.pop(context, files);
+        }
       }
     } catch (e) { fail(e); }
   }
@@ -306,12 +327,16 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   Widget controls(SensorLimits limits) {
     List<int>? times;
     List<int>? isos;
+    List<double>? focuses;
     final allowed = math.min(widget.remaining, limits.maxFrames);
     try {
       if (mode == 'single') {
         times = [s.ns];
       } else if (mode == 'custom') {
         times = limits.customExposures(s.iso, s.ns, custom.split(',').map((v) => double.parse(v.trim())).toList());
+      } else if (mode == 'focus') {
+        focuses = limits.focusSequence(focusCustom.split(',').map((v) => double.parse(v.trim())).toList());
+        times = List.filled(focuses.length, s.ns);
       } else if (mode == 'iso') {
         isos = isoCustom.split(',').map((v) => int.parse(v.trim())).toList();
         times = limits.isoSequence(isos, s.ns);
@@ -319,7 +344,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         times = limits.exposures(iso: s.iso, baseNs: s.ns, count: s.count,
             stops: s.stops, stack: mode == 'burst' || widget.stack);
       }
-      if (times.length > allowed) throw ArgumentError('Sequence exceeds remaining capacity.');
+      if (times.length > allowed || times.any((v) => v < limits.minNs || v > limits.maxNs)) throw ArgumentError('Sequence exceeds remaining capacity.');
       isos ??= List.filled(times.length, s.iso);
     } on ArgumentError { times = null; } on FormatException { times = null; }
     return ListView(padding: const EdgeInsets.all(16), children: [
@@ -332,6 +357,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         items: [
           if (allowed >= (widget.stack ? 2 : 3)) const DropdownMenuItem(value: 'default', child: Text('Project bracket / stack')),
           const DropdownMenuItem(value: 'single', child: Text('Single photo')),
+          if (allowed >= 2 && supports('focusBracket')) const DropdownMenuItem(value: 'focus', child: Text('Focus bracket (save originals)')),
           if (allowed >= 2) ...const [
             DropdownMenuItem(value: 'burst', child: Text('Manual burst')),
             DropdownMenuItem(value: 'custom', child: Text('Custom EV bracket')),
@@ -359,6 +385,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       SwitchListTile(title: const Text('Professional controls'), value: s.professional,
         onChanged: busy ? null : (v) => setState(() => s.professional = v)),
       if (s.professional) ...[
+        if (maxZoom > 1) ...[
+          Text('JPEG digital zoom ${s.zoom.toStringAsFixed(2)}× · crops sensor view'),
+          const Text('For panorama angles, keep the same zoom and lens.'),
+          Slider(min: 1, max: maxZoom, value: s.zoom, onChanged: busy ? null : (v) => update(() => s.zoom = v)),
+        ] else if (s.format == 'dng') const Text('RAW uses the full sensor; digital zoom is disabled.'),
+        if (supports('ois')) SwitchListTile(title: const Text('Optical image stabilization'), value: s.ois,
+          subtitle: const Text('Hardware request; capture fails if the camera cannot confirm OIS.'),
+          onChanged: busy ? null : (v) => update(() => s.ois = v)),
         SwitchListTile(title: const Text('Composition grid'), value: s.grid,
           onChanged: busy ? null : (v) => update(() => s.grid = v)),
         if (awbModes.length > 1)
@@ -401,7 +435,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (mode == 'iso')
         TextFormField(initialValue: isoCustom, enabled: !busy, decoration: const InputDecoration(labelText: 'ISO values, comma separated'),
           onChanged: (v) => setState(() => isoCustom = v)),
-      if (limits.focus) ...[
+      if (!supports('focusBracket') && limits.focus && s.professional)
+        const Text('Focus brackets unavailable: verified lens-settling capture is not supported on this platform/camera.'),
+      if (mode == 'focus') ...[
+        TextFormField(initialValue: focusCustom, enabled: !busy,
+          decoration: const InputDecoration(labelText: 'Focus positions (0 near, 1 far)'),
+          onChanged: (v) => setState(() => focusCustom = v)),
+        const Text('Fixed exposure and white balance. Only save the bracket; do not merge it as HDR.'),
+      ] else if (limits.focus) ...[
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Manual focus'),
@@ -454,23 +495,23 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       const SizedBox(height: 12),
       Text(
         times == null
-            ? 'Outside sensor range. Adjust shutter, spacing or frame count.'
+            ? 'Invalid sequence. Check exposure, spacing, lens positions or frame count.'
             : mode == 'single' && s.autoExposure
                 ? 'Automatic single exposure'
                 : List.generate(times.length, (idx) =>
-                    '${shutterLabel(times![idx])} · ISO ${isos![idx]}').join('  |  '),
+                    '${shutterLabel(times![idx])} · ISO ${isos![idx]}' + (focuses == null ? '' : ' · Focus ${(focuses![idx]*100).round()}%')).join('  |  '),
       ),
       const SizedBox(height: 12),
       FilledButton.icon(icon: const Icon(Icons.camera_alt),
         label: Text(busy ? 'Capturing…' : 'Capture ${times?.length ?? 0} ${s.format.toUpperCase()}'),
-        onPressed: busy || times == null || isos == null ? null : () => shoot(times!, isos!)),
+        onPressed: busy || times == null || isos == null ? null : () => shoot(times!, isos!, focuses)),
       OutlinedButton(onPressed: busy ? null : () => update(() {
         s.iso = 100.clamp(limits.minIso, limits.maxIso).toInt();
         s.ns = 8333333.clamp(limits.minNs, limits.maxNs).toInt();
         s.focus = null; s.autoExposure = false; s.evIndex = 0;
         s.awbMode = awbModes.contains(1) || awbModes.isEmpty ? 1 : awbModes.first;
         s.awbLock = false; s.kelvin = null; s.tint = 0; s.aperture = null;
-        s.torch = false; s.grid = false; s.quality = 100;
+        s.torch = false; s.grid = false; s.quality = 100; s.zoom = 1; s.ois = false;
       }), child: const Text('Reset camera controls')),
       const Text('Originals stay in Saved captures. Go back to cancel.'),
     ]);

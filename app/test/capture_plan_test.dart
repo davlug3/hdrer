@@ -24,6 +24,17 @@ void main() {
     expect(() => sensor.isoSequence([100, 100], 10000000), throwsArgumentError);
     expect(() => sensor.isoSequence([100, 2000], 10000000), throwsArgumentError);
   });
+  test('focus brackets preserve order, reject duplicates and unavailable lenses', () {
+    expect(sensor.focusSequence([0.9, 0.0, 0.5]), [0.9,0.0,0.5]);
+    for (final invalid in [
+      [0.5], [0.1, 0.105], [0.2, 0.2], [-0.1, 1.0],
+      [0.0, 1.1], [0.0, double.nan], [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+    ]) {
+      expect(() => sensor.focusSequence(invalid), throwsArgumentError);
+    }
+    const fixed = SensorLimits(50,1600,100000,1000000000,5,false);
+    expect(() => fixed.focusSequence([0.0,1.0]), throwsArgumentError);
+  });
   test('never clips, drops, or duplicates an invalid bracket', () {
     for (final invalid in [
       () => plan(iso:49), () => plan(iso:1601),

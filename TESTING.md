@@ -124,3 +124,9 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 
 - [H] `app/test/preview_signal_test.dart`: synthetic RGB/luma bins, waveform coordinates, vectorscope density, clipping, zebra, Sobel edge response and payload validation. CI pending at commit time.
 - [D] Compare Android scopes with known grayscale/color chart, confirm no saved overlays, verify portrait/landscape preview maps, measure viewfinder latency and memory with panel open, confirm no readback during capture/recording and thermal suspension. iOS: verify telemetry and explicit unsupported scope state. No physical validation yet.
+
+
+### Phase 5 photo controls
+
+- [H] `app/test/capture_plan_test.dart`: focus positions preserve specified order, reject unavailable lens, non-finite, out-of-range, too-close and over-capacity sequences.
+- [D] Android test on variable-focus lens and fixed-focus lens: verify stationary position and requested versus actual metadata for RAW/JPEG, including failed/incomplete sequences, export-only marker, AWB/exposure consistency and original retention. Verify OIS metadata OFF/ON and lack of unsupported setting. Android/iOS JPEG zoom: compare framing to 1×, verify metadata and lens consistency, check RAW output not cropped and session reset. iOS focus bracket and manual OIS unavailable. Physical validation deferred.
