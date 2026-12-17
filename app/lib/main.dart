@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
+import 'display_settings.dart';
 import 'studio_render.dart';
 import 'stage_manager.dart';
 import 'merge_settings.dart';
@@ -801,6 +802,11 @@ class _StudioState extends State<Studio> {
   );
 
   bool cropExport = false;
+  OutputSpace outputSpace = OutputSpace.srgb;
+  OutputTransfer outputTransfer = OutputTransfer.srgb;
+  ToneOperator outputTone = ToneOperator.reinhard;
+  double outputEv = 0;
+  String? outputLut, outputIcc;
 
   Future<void> exportQuality(int format) => task(() async {
     final path = root;
@@ -813,7 +819,9 @@ class _StudioState extends State<Studio> {
     try {
       final file = File('${scratch.path}/export');
       DiagnosticLog.event('export', 'High bit depth format=$format crop=$cropExport');
-      await Engine.exportQuality(path, file.path, format, cropExport);
+      await Engine.exportColor(path, file.path, format, cropExport, outputSpace,
+        format == 0 ? OutputTransfer.linear : outputIcc != null ? OutputTransfer.srgb : outputTransfer, outputTone,
+        format == 0 ? 0 : outputEv, format == 0 ? null : outputLut, format == 0 ? null : outputIcc);
       await target.create(exclusive: true);
       try { await file.openRead().pipe(target.openWrite()); }
       catch (_) { await target.delete(); rethrow; }
@@ -1080,7 +1088,7 @@ class _StudioState extends State<Studio> {
       }), child: const Text('Export panorama')),
     ],
     if (preview != null && preview.existsSync())
-      InkWell(onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResultViewer(path: preview.path, title: 'Panorama'))), child: Image.file(preview, key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
+      InkWell(onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResultViewer(path: preview.path, title: 'Panorama', originals: _angleGroups.expand((g)=>g.photoPaths).toList(), intermediates: _angleGroups.map((g)=>g.mergedOutputPath).whereType<String>().where((p)=>File(p).existsSync()).toList()))), child: Image.file(preview, key: ValueKey('stitch-$root-$previewRevision'), cacheWidth: 1600))
     else if (stitchedOutputPath != null && File(stitchedOutputPath!).existsSync())
       Text('Stitched output ready: $stitchedOutputPath')
     else
@@ -1096,11 +1104,55 @@ class _StudioState extends State<Studio> {
         SwitchListTile(title: const Text('Crop high-bit-depth exports'),
           subtitle: const Text('Largest fully covered rectangle. Original render is preserved.'),
           value: cropExport, onChanged: busy ? null : (v) => setState(() => cropExport = v)),
+        const ListTile(title: Text('Working space'), subtitle: Text('Linear Rec.709 / sRGB primaries · float32')),
+        ListTile(title: const Text('Output primaries'), trailing: DropdownButton<OutputSpace>(
+          value: outputSpace, items: [for(final space in OutputSpace.values)
+            DropdownMenuItem(value: space,child:Text(space.label))],
+          onChanged: busy ? null : (space) { if(space!=null) setState(() {
+            outputSpace=space; outputTransfer=space.transfers.first;
+          }); })),
         Card(child: ListTile(title: const Text('OpenEXR · 32-bit float'),
-          subtitle: const Text('Linear RGB with coverage alpha'),
+          subtitle: const Text('Selected linear primaries, coverage alpha. No tone mapping or LUT.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(0), child: const Text('Export')))),
+        ListTile(title: const Text('TIFF ICC output profile'),
+          subtitle: Text(outputIcc == null ? 'Built-in RGB matrix/TRC profile' : File(outputIcc!).uri.pathSegments.last),
+          onTap: busy?null:() async {
+            final picked=await FilePicker.platform.pickFiles(type:FileType.any);
+            final path=picked?.files.single.path;
+            if(path!=null&&mounted) {
+              if(!RegExp(r'\.(icc|icm)$',caseSensitive:false).hasMatch(path)) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Choose an RGB matrix/TRC ICC or ICM profile.')));
+              } else { setState(()=>outputIcc=path); }
+            }
+          }, trailing: IconButton(tooltip:'Remove custom ICC profile',icon:const Icon(Icons.clear),
+            onPressed:busy||outputIcc==null?null:()=>setState(()=>outputIcc=null))),
+        if(outputIcc!=null) const ListTile(subtitle:Text('TIFF uses the imported ICC primaries and curves; EXR uses the selected output primaries.')),
+        if(outputIcc==null)
+        ListTile(title: const Text('TIFF transfer'), trailing: DropdownButton<OutputTransfer>(
+          value: outputTransfer, items: [for(final transfer in outputSpace.transfers)
+            DropdownMenuItem(value:transfer,child:Text(transfer.label))],
+          onChanged: busy ? null : (v) { if(v!=null) setState(()=>outputTransfer=v); })),
+        ListTile(title: const Text('TIFF tone mapping'), trailing: DropdownButton<ToneOperator>(
+          value: outputTone,items:[for(final tone in ToneOperator.values)
+            DropdownMenuItem(value:tone,child:Text(tone.label))],
+          onChanged: busy ? null : (v) { if(v!=null) setState(()=>outputTone=v); })),
+        ListTile(title: Text('TIFF exposure '+outputEv.toStringAsFixed(1)+' EV'),
+          subtitle: Slider(value:outputEv,min:-6,max:6,divisions:48,
+            onChanged:busy?null:(v)=>setState(()=>outputEv=v))),
+        ListTile(title: const Text('TIFF display LUT (.cube)'),
+          subtitle: Text(outputLut == null ? 'None' : File(outputLut!).uri.pathSegments.last),
+          onTap: busy?null:() async {
+            final picked=await FilePicker.platform.pickFiles(type:FileType.any);
+            final path=picked?.files.single.path;
+            if(path!=null&&mounted) {
+              if(!path.toLowerCase().endsWith('.cube')) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Choose a .cube 3D LUT.')));
+              } else { setState(()=>outputLut=path); }
+            }
+          }, trailing: IconButton(tooltip:'Remove export LUT',icon:const Icon(Icons.clear),
+            onPressed:busy||outputLut==null?null:()=>setState(()=>outputLut=null))),
         Card(child: ListTile(title: const Text('TIFF · 16-bit'),
-          subtitle: const Text('Display RGB with coverage alpha. HDR is tone mapped; SDR is clamped.'),
+          subtitle: const Text('Selected primaries/transfer, embedded ICC, coverage alpha. HDR tone mapped; SDR clamped.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(1), child: const Text('Export')))),
       ],
       if (File('$root/preview/preview.png').existsSync())

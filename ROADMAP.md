@@ -134,6 +134,12 @@ Deliverables:
 - Clear working vs output vs preview color-space distinction; preview tone mapping never modifies HDR source.
 - Image viewer: pinch-to-zoom, pan, fit-to-screen, actual-pixel, HDR-aware display, histogram, focus inspection, pixel-value inspection, metadata inspection, individual channel viewing, clipping indicators, before/after, side-by-side, split-view, synchronized zoom/pan (§17).
 
+Implementation checkpoint (2026-12-17): substantial host implementation.
+- Six display operators; Durand-style range-weighted coarse-grid base/detail and local adaptive Reinhard are explicitly approximate. Native linear master remains unchanged.
+- Six output primaries, linear EXR chromaticities, ICC-tagged 16-bit TIFF, matrix/TRC RGB ICC import and 3D .cube output/display LUTs. HLG/PQ (1000-nit target) signals are experimental, not verified HDR display or distribution mastering.
+- Native-derived full-resolution sRGB proof, exposure, histogram, pixel inspection, metadata, channel/clipping/focus overlays, 1:1, split and synchronized side-by-side (original, previous output, intermediate angle renders).
+- Pending: real Android/iOS HDR/wide-gamut surfaces, camera/input ICC and CLUT profile processing, complete EXIF tag coverage and real-device visual/performance testing. Flutter currently decodes a full image rather than tiled viewport streaming.
+
 Dependencies: Phase 3.
 
 Acceptance criteria:

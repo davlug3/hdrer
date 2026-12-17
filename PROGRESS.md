@@ -22,8 +22,8 @@ Source of truth for what exists: `FEATURE_INVENTORY.md` (full per-section audit)
 - Panorama: equirectangular projection, full bundle adjustment, automatic focal calibration, full 360 pole-to-pole, HDR/mixed-exposure panoramas, manual correction missing.
 - Editor: shared 34-field serialization, native linear color development, bounded local-detail and noise reduction, manual lens distortion/vignette, crop coverage mask and rotate, presets, copy/paste, undo/redo, persistent adjustment history. Preview remains an approximation. Color wheels, perspective, local/gradient/brush masks, Lensfun profiles, automatic upright and named snapshot comparisons pending.
 - Workflow: five durable native checkpoints controllable from Merge/Stitch, resume and confirmed rerun, cache reuse with geometry-key invalidation. The 13 spec labels are not 13 independent native operations; grouped operations remain atomic.
-- Tone/color: only natural curve + global tone map; ICC/LUTs/P3/2020/ACEScg/HLG/PQ missing.
-- Viewer: basic compare only; full interaction set missing.
+- **Phase 4:** six tone operators, six output spaces, ICC matrix/TRC import/embedding, .cube LUTs, linear EXR and 16-bit TIFF with HLG/PQ signals; professional SDR proof viewer. Hardware HDR/wide-gamut display, input-profile handling, CLUT ICC and device validation remain pending.
+- Viewer: native proof and inspection controls implemented; hardware HDR/wide-gamut, full EXIF tags and tiled display remain outstanding.
 - Camera/video: aperture, metering, locks, zoom, lens selection, stabilization, CBR/VBR, HLG/PQ/Log, full audio controls missing.
 - Monitoring overlays: none.
 - File manager, media library, metadata (XMP/IPTC/sidebars): missing.

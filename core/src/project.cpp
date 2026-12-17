@@ -1,6 +1,8 @@
 #include "consensus_anchor.h"
 #include "hdrer/project.h"
 #include "photo_edits.h"
+#include "display_color.h"
+#include "icc_matrix.h"
 #include "hdrer/photo.h"
 #include "hdrer/codec.h"
 #include "hdrer/panorama.h"
@@ -836,6 +838,7 @@ void master(const fs::path& root,const fs::path& out,Size s,hdrer_project_progre
     require(std::fclose(f.release())==0);
 }
 #include "quality_export.inc"
+#include "display_project.inc"
 void preview(const fs::path& root,const fs::path& out,Size s,float ev,hdrer_project_progress cb,void* ctx){
     Map hdr(root/"merge/hdr.f32"),mask(root/"merge/mask.u8");
     size_t area=size_t(s.w)*s.h;require(hdr.length==area*3*sizeof(float)&&mask.length==area);
@@ -1072,6 +1075,93 @@ extern "C" hdrer_status hdrer_project_view_v1(const char* root,const char* path,
     }catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
 }
 
+extern "C" hdrer_status hdrer_project_view_v2(const char* root,const char* path,float ev,
+    int tone,int channel,int overlay,const char* lut,hdrer_view_stats* stats){
+    if(!root||!path||!stats||!std::isfinite(ev)||std::abs(ev)>8||tone<0||tone>5||channel<0||channel>3||overlay<0||overlay>2)return HDRER_INVALID_ARGUMENT;
+    bool created=false;
+    try{
+        fs::path r(root),dest(path);Lock lock(r);auto c=config(r);
+        require(completed(r)>=3);
+        auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
+        Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
+        size_t area=size_t(s.w)*s.h;require(data.length==area*12&&mask.length==area);
+        DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,
+            c.stack_mode<0&&!c.direct&&!c.composite,tone,0,0,ev+c.preview_ev,lut);
+        hdrer_view_stats report{};report.width=s.w;report.height=s.h;
+        int fd=open(dest.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        require(fd>=0);created=true;close(fd);
+        auto scratch=dest;scratch+=".scratch";
+        require(!fs::exists(scratch));
+        try{
+            Map mapped(scratch,area*3);
+            auto* output=mapped.ptr<uint8_t>();
+            for(uint32_t y=0;y<s.h;++y)for(uint32_t x=0;x<s.w;++x){
+                size_t i=size_t(y)*s.w+x;auto v=render.pixel(x,y);
+                if(mask.ptr<uint8_t>()[i]){
+                    ++report.covered;bool high=*std::max_element(v.begin(),v.end())>=.999,
+                          low=*std::max_element(v.begin(),v.end())<=.001;
+                    report.highlights+=high;report.shadows+=low;
+                    ++report.histogram[unsigned(std::lround(255*hdrer::display::clamp(hdrer::display::luma(v))))];
+                    if(channel)v.fill(v[channel-1]);
+                    if(overlay==1){if(high)v={1,0,0};else if(low)v={0,.5,1};}
+                    if(overlay==2&&x+1<s.w&&y+1<s.h&&mask.ptr<uint8_t>()[i+1]&&mask.ptr<uint8_t>()[i+s.w]){
+                        auto l=[&](size_t j){return hdrer::display::luma(render.at(j))*render.scale;};
+                        double a=l(i),b=l(i+1),d=l(i+s.w);
+                        if((std::abs(a-b)+std::abs(a-d))/(.15+std::abs(a))>.3)v={.1,1,.2};
+                    }
+                }
+                for(int k=0;k<3;++k)output[i*3+k]=uint8_t(std::lround(255*hdrer::display::clamp(v[2-k])));
+            }
+            require(cv::imwrite(dest.string(),cv::Mat(int(s.h),int(s.w),CV_8UC3,mapped.data)));
+        }catch(...){std::error_code ec;fs::remove(scratch,ec);throw;}
+        fs::remove(scratch);*stats=report;return HDRER_OK;
+    }catch(const std::bad_alloc&){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_OUT_OF_MEMORY;}
+    catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
+}
+extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* path,int format,int crop,
+    int space,int transfer,int tone,float ev,const char* lut,const char* icc){
+    if(!root||!path||format<0||format>1||crop<0||crop>1||space<0||space>5||transfer<0||transfer>5||tone<0||tone>5||!std::isfinite(ev)||std::abs(ev)>8)return HDRER_INVALID_ARGUMENT;
+    if(format==0&&(transfer!=5||(lut&&*lut)||(icc&&*icc)||ev!=0))return HDRER_INVALID_ARGUMENT;
+    if(format==1&&(transfer==3||transfer==4)&&(space!=4||(icc&&*icc)))return HDRER_INVALID_ARGUMENT;
+    bool created=false;
+    try{
+        fs::path r(root),dest(path);Lock lock(r);auto c=config(r);require(completed(r)>=3);
+        auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
+        Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
+        size_t area=size_t(s.w)*s.h;require(data.length==area*12&&mask.length==area);
+        Crop region=crop?covered_rectangle(mask.ptr<uint8_t>(),s.w,s.h):Crop{0,0,s.w,s.h};
+        int fd=open(dest.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        require(fd>=0);created=true;close(fd);
+        std::ofstream out(dest,std::ios::binary|std::ios::trunc);require(bool(out));
+        if(format==0)write_exr(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,region,space);
+        else{
+            DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,c.stack_mode<0&&!c.direct&&!c.composite,tone,space,transfer,ev+c.preview_ev,lut,icc);
+            write_color_tiff(out,render,region,space,transfer);
+        }
+        out.close();require(bool(out));return HDRER_OK;
+    }catch(const std::bad_alloc&){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_OUT_OF_MEMORY;}
+    catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
+}
+extern "C" hdrer_status hdrer_project_inspect_v1(const char* root,uint32_t x,uint32_t y,float* bgr,uint8_t* valid){
+    if(!root||!bgr||!valid)return HDRER_INVALID_ARGUMENT;
+    try{
+        fs::path r(root);Lock lock(r);auto c=config(r);require(completed(r)>=3);
+        auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
+        require(x<s.w&&y<s.h);Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
+        size_t area=size_t(s.w)*s.h;require(data.length==area*12&&mask.length==area);
+        size_t i=size_t(y)*s.w+x;*valid=mask.ptr<uint8_t>()[i];
+        for(int k=0;k<3;++k)bgr[k]=*valid?data.ptr<float>()[i*3+k]:0;
+        return HDRER_OK;
+    }catch(...){return HDRER_NUMERIC_ERROR;}
+}
+
+extern "C" hdrer_status hdrer_project_source_info_v1(const char* root,uint32_t index,hdrer_photo_info* info){
+    if(!root||!info)return HDRER_INVALID_ARGUMENT;
+    try{
+        fs::path r(root);Lock lock(r);auto c=config(r);require(index<c.count);
+        *info=hdrer_photo_info{};project_info(r,index,c.method,*info);return HDRER_OK;
+    }catch(...){return HDRER_NUMERIC_ERROR;}
+}
 extern "C" hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest){
     if(!path||!dest)return HDRER_INVALID_ARGUMENT;
 #ifdef HDRER_WITH_LIBRAW

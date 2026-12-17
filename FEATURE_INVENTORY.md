@@ -138,7 +138,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §16 — Reinhard/Drago/Durand/filmic/ACES/local tone mapping; sRGB/P3/Adobe RGB/Rec.709/Rec.2020/ACEScg/ICC/HLG/PQ/LUT import; working vs output vs preview color spaces; preview doesn't modify HDR source | Partial | Natural display curve shared by preview and SDR exports; HDR master unchanged. Global tone mapping to 16-bit TIFF/PNG/JPEG. Missing: Reinhard/Drago/Durand/filmic/ACES/local tone mapping; P3/Adobe RGB/Rec.2020/ACEScg/ICC/HLG/PQ; LUT import; explicit working/output/preview color-space readout. |
+| §16 — Reinhard/Drago/Durand/filmic/ACES/local tone mapping; sRGB/P3/Adobe RGB/Rec.709/Rec.2020/ACEScg/ICC/HLG/PQ/LUT import; working vs output vs preview color spaces; preview doesn't modify HDR source | Partial | Six display operators (Durand-style/local approximate); fixed linear Rec.709 working space, selectable six output primaries, EXR chromaticities, 16-bit TIFF with generated or imported RGB matrix/TRC ICC, experimental Rec.2020 HLG/PQ, encoded-domain 3D .cube LUT. HDR source unchanged. Input ICC/CLUT profiles and hardware HDR output verification remain pending. |
 
 ---
 
@@ -146,7 +146,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §17 — pinch/pan/fit/actual-pixel/exposure preview/HDR-aware/histogram/focus inspection/pixel inspection/metadata/channel viewing/clipping/before-after/side-by-side/split-view/synchronized zoom-pan | Partial | `ResultViewer` exists with compare, previous-path, SDR preview. Full pinch/pan, HDR-aware display, histogram, pixel inspection, metadata, channel viewing, clipping indicators, split/side-by-side, synchronized zoom not fully implemented. |
+| §17 — pinch/pan/fit/actual-pixel/exposure preview/HDR-aware/histogram/focus inspection/pixel inspection/metadata/channel viewing/clipping/before-after/side-by-side/split-view/synchronized zoom-pan | Partial | Native full-resolution sRGB SDR proof, pinch/pan, fit/1:1, exposure, histogram, source-linear pixel sampling, project and supported EXIF/LibRaw metadata, channels, clipping, edge-based focus peaking, linked side-by-side/split and intermediate-angle comparison. Pending hardware HDR/wide-gamut surface, complete EXIF tags, tiled display decode and device validation. |
 
 ---
 
@@ -311,7 +311,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 2. **Monitoring overlays (§6):** none implemented — a large, spec-mandated camera feature.
 3. **File manager (§18) and media library (§19):** none implemented — core DAM features absent.
 4. **Camera/video controls (§2, §5):** aperture, metering, locks, zoom, lens selection, stabilization, CBR/VBR, HLG/PQ/Log, full audio controls missing.
-5. **Color management & tone mapping (§16):** only a natural curve + global tone map; no ICC, LUTs, P3/2020/ACEScg/HLG/PQ.
+5. **Color management & tone mapping (§16):** output profiles, LUTs and six display operators implemented; input/CLUT ICC and hardware HDR display pending.
 6. **Editing toolset (§15, §33):** only 6 basic sliders; curves, HSL, masks, healing, presets, undo/redo missing.
 7. **Panorama (§12):** planar/partial spherical/cylindrical only; no equirectangular, full bundle adjustment, HDR panorama, manual correction.
 8. **Pipeline/infrastructure (§34, §35):** recipes, headless CLI, plugin API, gain-map HDR, linear DNG, multi-layer EXR, GPano, C2PA all missing.

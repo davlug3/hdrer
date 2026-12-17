@@ -256,3 +256,15 @@ In JPEG/PNG HDR render settings, select a **Diagnostic capture** angle (numbered
 For JPEG/PNG HDR Merge or HDR Stitching, select **Start step-by-step HDR** in Render settings. This runs registration only. The manual stage list then enables the next dependency in order: camera response calibration, HDR angle merging, geometry solving, blending/cropping, HDR master encoding, and PNG preview/report generation. Each stage writes its outputs to the current render attempt and publishes a completion marker only after success. Failed or cancelled stages can be retried; completed stages are not rerun individually. The reviewed groups and settings are saved with the attempt; start a new render to change them. Select a diagnostic angle before starting to retain the stage comparison crops. Manual mode stores full-resolution aligned frames, merged angles and the blended canvas, so it needs more disk space than normal rendering. **Clear cache and old renders** frees finished manual intermediates while retaining the result; **Start over** removes unfinished attempts too and preserves imported photos. Resume between stages after restarting Studio. Ordinary Combine photos remains the automatic workflow. Manual mode is currently JPEG/PNG HDR only; analysis and export retain their existing independent actions.
 
 Manual mode also lets you **Rerun** a saved stage. Confirm before deleting that stage and its downstream outputs (including affected exports and diagnostic crops); download previous results first. Original photos and earlier completed stages remain untouched. At **Merge HDR angles**, choose **Calibrated response** or **Standard inverse sRGB**. The latter is an explicit approximation for encoded images, normalized to the calibrated response midpoint, not a claim that the camera uses standard sRGB response. Calibration remains a prerequisite for both. Other render settings stay frozen. A preview-only rerun preserves the HDR master. Use storage cleanup when finished to remove saved intermediates.
+
+### Display color and viewing (Phase 4)
+
+The working merge buffer remains scene-linear float32 in sRGB/Rec.709 primaries.
+Viewer adjustments are separate temporary sRGB SDR proofs. TIFF exports support
+selectable primaries and transfer, RGB matrix/TRC ICC profiles and encoded-domain
+3D .cube LUTs; EXR exports use selected linear primaries and retain signed float
+values and coverage. HLG/PQ exports are experimental signals, not a calibrated
+HDR display/mastering workflow. Durand-style local mapping uses a coarse
+range-weighted base/detail approximation. Camera/input ICC and CLUT profiles,
+native HDR/wide-gamut display, complete EXIF tag coverage, large-image tiled display
+and real-device validation remain outstanding.

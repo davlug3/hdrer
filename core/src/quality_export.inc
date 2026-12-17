@@ -29,7 +29,7 @@ void attr(Bytes& h,const char* name,const char* type,const Bytes& v){
 void emit(std::ostream& out,const Bytes& b){
     out.write(reinterpret_cast<const char*>(b.data()),std::streamsize(b.size()));require(bool(out));
 }
-void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t stride,Crop crop){
+void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t stride,Crop crop,int space=0){
     Bytes h,channels,box,value;
     le(h,20000630,4);le(h,2,4);
     for(const char* c:{"A","B","G","R"}){
@@ -43,7 +43,9 @@ void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t s
     fp(value,1);attr(h,"pixelAspectRatio","float",value);attr(h,"screenWindowWidth","float",value);
     value.clear();fp(value,0);fp(value,0);attr(h,"screenWindowCenter","v2f",value);
     value.clear(); // linear sRGB / Rec.709 primaries and D65 white
-    for(float v:{.64f,.33f,.30f,.60f,.15f,.06f,.3127f,.3290f})fp(value,v);
+    const auto p=hdrer::display::spaces[space];
+    for(double v:{p.rx,p.ry,p.gx,p.gy,p.bx,p.by,p.wx,p.wy})fp(value,float(v));
+    const auto matrix=hdrer::display::conversion(0,space);
     attr(h,"chromaticities","chromaticities",value);h.push_back(0);
     uint64_t offset=h.size()+uint64_t(crop.h)*8,row_bytes=uint64_t(crop.w)*16;
     for(uint32_t y=0;y<crop.h;++y)le(h,offset+y*(8+row_bytes),8);
@@ -54,8 +56,9 @@ void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t s
         size_t start=size_t(y+crop.y)*stride+crop.x;
         for(int ch=-1;ch<3;++ch)for(uint32_t x=0;x<crop.w;++x){
             const bool valid=mask[start+x]!=0;
-            float v=ch<0?float(valid):valid?bgr[(start+x)*3+ch]:0.f;
-            require(std::isfinite(v)&&v>=0);fp(row,v);
+            const float* pixel=bgr+(start+x)*3;
+            float v=ch<0?float(valid):!valid?0.f:space==0?pixel[ch]:float(hdrer::display::mul(matrix,hdrer::display::RGB{pixel[2],pixel[1],pixel[0]})[2-ch]);
+            require(std::isfinite(v));fp(row,v);
         }
         emit(out,row);
     }

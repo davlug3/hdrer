@@ -110,3 +110,11 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 - [H] New photo parity fixture checks 34-field crop/rotation on registered observations and preservation of frozen originals. Pending execution against host OpenCV 5.1 photo module.
 - [D] Editor visual quality, camera, memory usage and hardware behavior pending.
 - Desktop OpenCV 5.1 source build was attempted; the WSL CMake cache selected Windows MinGW OpenEXR/OpenJPEG headers, causing the imgcodecs compilation to fail. Portable CTest and the pinned Android SDK build are unaffected.
+
+### Phase 4 — Display/color (2026-12-17)
+
+- Host CTest: 6/6 passed. Portable display_smoke: six-space matrix round trips (absolute tolerance 1e-7), D65-to-D60 adaptation, known sRGB-to-P3 and HLG/PQ reference values, transfer round trips, LUT interpolation/malformed-size rejection, all six tone curves, legacy native Reinhard parity within two 16-bit codes, source immutability, generated ICC tag bounds and matrix/TRC import round trips, TIFF/EXR writer smoke.
+- Android ARM64 native library compiled and linked with pinned OpenCV 5.1.0 and LibRaw 0.22.3. Cross-compile only.
+- Flutter: 71/71 tests passed; analyzer reported no errors (lint/style and unused-binding warnings remain). Widget tests exercise actual-pixel and fit controls, metadata, comparison switching, linked zoom, and output transfer validation.
+- Python reference: 123 tests plus native/Python parity. Extended photo_parity project integration checks six PNG proofs, histogram/mask count, pixel values, ICC/PQ/EXR output, no overwrite and unchanged master; this OpenCV-enabled desktop test is added but not executed (desktop OpenCV 5.1 build remains blocked).
+- Real device HDR color accuracy, ICC compatibility with third-party software, visual local tone mapping quality, memory/time measurements and UI rendering on Android/iOS remain unverified.

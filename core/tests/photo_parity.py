@@ -230,6 +230,48 @@ def project_test(lib):
         for stage in range(5):
             assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
             assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==stage+1
+        # Phase 4: all proof operators and color exports use the unchanged merge.
+        class ViewStats(C.Structure):
+            _fields_=[("width",C.c_uint32),("height",C.c_uint32),
+                      ("covered",C.c_uint64),("shadows",C.c_uint64),("highlights",C.c_uint64),
+                      ("histogram",C.c_uint64*256)]
+        lib.hdrer_project_view_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_float,C.c_int,C.c_int,C.c_int,C.c_char_p,C.POINTER(ViewStats)]
+        lib.hdrer_project_export_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int,C.c_int,C.c_int,C.c_int,C.c_float,C.c_char_p,C.c_char_p]
+        lib.hdrer_project_inspect_v1.argtypes=[C.c_char_p,C.c_uint32,C.c_uint32,F32,C.POINTER(C.c_uint8)]
+        original=(root/"merge/hdr.f32").read_bytes()
+        coverage=(root/"merge/mask.u8").read_bytes()
+        master_before=(root/"master/panorama.hdr").read_bytes()
+        stats=ViewStats()
+        for tone in range(6):
+            proof=parent/f"proof-{tone}.png"
+            assert lib.hdrer_project_view_v2(r,bytes(proof),0,tone,0,0,None,C.byref(stats))==0,tone
+            assert sum(stats.histogram)==stats.covered==sum(v!=0 for v in coverage)
+            assert cv.imread(str(proof),cv.IMREAD_UNCHANGED).shape==(stats.height,stats.width,3)
+        yy,xx=divmod(next(i for i,v in enumerate(coverage) if v),stats.width)
+        pixel=np.empty(3,np.float32);valid=C.c_uint8()
+        assert lib.hdrer_project_inspect_v1(r,xx,yy,ptr(pixel,F32),C.byref(valid))==0 and valid.value
+        np.testing.assert_array_equal(pixel,np.frombuffer(original,np.float32).reshape(stats.height,stats.width,3)[yy,xx])
+        cube=parent/"swap.cube"
+        cube.write_text("LUT_3D_SIZE 2\n"+"".join(f"{b} {g} {rr}\n" for b in range(2) for g in range(2) for rr in range(2)))
+        assert lib.hdrer_project_view_v2(r,bytes(parent/"lut.png"),0,0,0,0,bytes(cube),C.byref(stats))==0
+        color_tiff=parent/"p3.tiff"
+        assert lib.hdrer_project_export_v2(r,bytes(color_tiff),1,0,1,0,4,0,None,None)==0
+        color=color_tiff.read_bytes()
+        assert color[:4]==b"II*\x00"
+        entry_count=struct.unpack_from("<H",color,8)[0]
+        entries={entry[0]:entry[1:] for entry in (struct.unpack_from("<HHII",color,10+i*12) for i in range(entry_count))}
+        _,length,offset=entries[34675]
+        profile=color[offset:offset+length]
+        assert profile[36:40]==b"acsp"
+        custom=parent/"custom.icc";custom.write_bytes(profile)
+        assert lib.hdrer_project_export_v2(r,bytes(parent/"custom.tiff"),1,0,0,0,4,0,None,bytes(custom))==0
+        assert lib.hdrer_project_export_v2(r,bytes(parent/"aces.exr"),0,0,5,5,0,0,None,None)==0
+        assert lib.hdrer_project_export_v2(r,bytes(parent/"pq.tiff"),1,0,4,4,4,0,None,None)==0
+        assert lib.hdrer_project_export_v2(r,bytes(color_tiff),1,0,1,0,4,0,None,None)!=0
+        assert color_tiff.read_bytes()==color
+        assert (root/"merge/hdr.f32").read_bytes()==original
+        assert (root/"merge/mask.u8").read_bytes()==coverage
+        assert (root/"master/panorama.hdr").read_bytes()==master_before
         import rgbe
         hdr=rgbe.read(root/"master/panorama.hdr")
         assert hdr.shape==base.shape and np.isfinite(hdr).all()

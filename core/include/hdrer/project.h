@@ -1,6 +1,7 @@
 #ifndef HDRER_PROJECT_H
 #define HDRER_PROJECT_H
 #include "hdrer/core.h"
+#include "hdrer/photo.h"
 #include "hdrer/rotation_solve.h"
 #ifdef __cplusplus
 extern "C" {
@@ -61,6 +62,27 @@ hdrer_status hdrer_project_export_v1(const char* root,const char* path,int forma
 /* Full-size demosaiced RAW inspection PNG (camera WB, display approximation). */
 /* Full-resolution display derivative; does not modify project masters. */
 hdrer_status hdrer_project_view_v1(const char* root,const char* path,float ev);
+/* Display operators 0..5: Reinhard, Drago, Durand-style, filmic, ACES-inspired, local.
+ * Output spaces 0..5: sRGB, P3, Adobe RGB, Rec.709, Rec.2020, ACEScg.
+ * Transfer 0..5: sRGB, Adobe gamma, Rec.709, HLG, PQ (1000-nit target), linear.
+ * EXR always linear; TIFF carries an embedded matrix/TRC ICC profile.
+ * Optional .cube LUT applied to encoded RGB only; not used for EXR.
+ * Optional custom ICC is a matrix/TRC RGB profile for SDR TIFF only.
+ * Viewer is always SDR sRGB; diagnostics are calculated from covered pixels.
+ * channel: 0 RGB, 1 R, 2 G, 3 B; overlay: 0 off, 1 clipping, 2 focus. */
+typedef struct hdrer_view_stats {
+    uint32_t width,height;
+    uint64_t covered, shadows, highlights;
+    uint64_t histogram[256];
+} hdrer_view_stats;
+hdrer_status hdrer_project_view_v2(const char* root,const char* path,float ev,
+    int tone,int channel,int overlay,const char* lut,hdrer_view_stats* stats);
+hdrer_status hdrer_project_export_v2(const char* root,const char* path,int format,int crop,
+    int space,int transfer,int tone,float ev,const char* lut,const char* icc);
+hdrer_status hdrer_project_inspect_v1(const char* root,uint32_t x,uint32_t y,
+    float* bgr,uint8_t* valid);
+/* Read supported EXIF/LibRaw fields from a copied project input. */
+hdrer_status hdrer_project_source_info_v1(const char* root,uint32_t index,hdrer_photo_info* info);
 hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest);
 #ifdef __cplusplus
 }

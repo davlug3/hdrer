@@ -182,3 +182,11 @@ The work below supersedes the old immediate-blocker list above:
 - Remaining SPEC gaps: separate native operations for all applicable stages, native WYSIWYG preview, local/gradient/brush masks, color wheels, perspective/upright, Lensfun and named virtual-copy comparisons. See ROADMAP.md for accurate acceptance state.
 
 Do not commit the downloaded .deb files. This follow-up is recorded in Git history with the implementation and test updates.
+
+## Phase 4 checkpoint (2026-12-17)
+
+- Color transform: fixed linear Rec.709 working buffer; Bradford-adapted RGB output conversion, six display tone operators, output transfer curves, gamut compression, and encoded-domain trilinear 3D .cube LUTs (2–64).
+- Export: linear float EXR with correct primaries/white chromaticities and coverage alpha; TIFF with 16-bit RGB/coverage alpha, built-in ICC profiles or imported RGB matrix/TRC v2/v4 profiles. Rec.2020 HLG and 1000-nit-target PQ are experimental encoded signals. No tone or LUT is applied to EXR.
+- Viewer: native derived sRGB SDR proof, exposure, tone method, channels, display histogram, clipping, focus aid, physical-pixel zoom, linear RGB pixel inspection, project metadata, synchronized side-by-side and split comparison. Panorama can compare angle intermediates and originals.
+- Phase 4 remains partial against strict spec: no hardware HDR/wide-gamut surface, no camera/input ICC workflow or arbitrary ICC CLUT support, limited supported EXIF/LibRaw fields rather than all EXIF tags, no tiled Flutter image decoder; approximate local base/detail operator (not exact Durand bilateral). Device visual/performance validation deferred. Prior Phase 3 strict-spec gaps are unchanged.
+- Verification: 6/6 host CTests, 71/71 Flutter tests, 123/123 Python tests and native/Python parity passed; Android ARM64 OpenCV 5.1.0/LibRaw cross-build linked. Extended OpenCV photo_parity added but not executed on desktop. See TESTING.md.

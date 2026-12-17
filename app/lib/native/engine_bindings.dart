@@ -2069,6 +2069,172 @@ class NativeLibrary {
         int Function(ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Char>, double)
       >();
 
+  int hdrer_project_view_v2(
+    ffi.Pointer<ffi.Char> root,
+    ffi.Pointer<ffi.Char> path,
+    double ev,
+    int tone,
+    int channel,
+    int overlay,
+    ffi.Pointer<ffi.Char> lut,
+    ffi.Pointer<hdrer_view_stats> stats,
+  ) {
+    return _hdrer_project_view_v2(
+      root,
+      path,
+      ev,
+      tone,
+      channel,
+      overlay,
+      lut,
+      stats,
+    );
+  }
+
+  late final _hdrer_project_view_v2Ptr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Float,
+            ffi.Int,
+            ffi.Int,
+            ffi.Int,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<hdrer_view_stats>,
+          )
+        >
+      >('hdrer_project_view_v2');
+  late final _hdrer_project_view_v2 = _hdrer_project_view_v2Ptr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          double,
+          int,
+          int,
+          int,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<hdrer_view_stats>,
+        )
+      >();
+
+  int hdrer_project_export_v2(
+    ffi.Pointer<ffi.Char> root,
+    ffi.Pointer<ffi.Char> path,
+    int format,
+    int crop,
+    int space,
+    int transfer,
+    int tone,
+    double ev,
+    ffi.Pointer<ffi.Char> lut,
+    ffi.Pointer<ffi.Char> icc,
+  ) {
+    return _hdrer_project_export_v2(
+      root,
+      path,
+      format,
+      crop,
+      space,
+      transfer,
+      tone,
+      ev,
+      lut,
+      icc,
+    );
+  }
+
+  late final _hdrer_project_export_v2Ptr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Int,
+            ffi.Int,
+            ffi.Int,
+            ffi.Int,
+            ffi.Float,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+          )
+        >
+      >('hdrer_project_export_v2');
+  late final _hdrer_project_export_v2 = _hdrer_project_export_v2Ptr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          int,
+          int,
+          int,
+          int,
+          int,
+          double,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+        )
+      >();
+
+  int hdrer_project_inspect_v1(
+    ffi.Pointer<ffi.Char> root,
+    int x,
+    int y,
+    ffi.Pointer<ffi.Float> bgr,
+    ffi.Pointer<ffi.Uint8> valid,
+  ) {
+    return _hdrer_project_inspect_v1(root, x, y, bgr, valid);
+  }
+
+  late final _hdrer_project_inspect_v1Ptr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Uint32,
+            ffi.Uint32,
+            ffi.Pointer<ffi.Float>,
+            ffi.Pointer<ffi.Uint8>,
+          )
+        >
+      >('hdrer_project_inspect_v1');
+  late final _hdrer_project_inspect_v1 = _hdrer_project_inspect_v1Ptr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          int,
+          int,
+          ffi.Pointer<ffi.Float>,
+          ffi.Pointer<ffi.Uint8>,
+        )
+      >();
+
+  int hdrer_project_source_info_v1(
+    ffi.Pointer<ffi.Char> root,
+    int index,
+    ffi.Pointer<hdrer_photo_info> info,
+  ) {
+    return _hdrer_project_source_info_v1(root, index, info);
+  }
+
+  late final _hdrer_project_source_info_v1Ptr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Uint32,
+            ffi.Pointer<hdrer_photo_info>,
+          )
+        >
+      >('hdrer_project_source_info_v1');
+  late final _hdrer_project_source_info_v1 = _hdrer_project_source_info_v1Ptr
+      .asFunction<
+        int Function(ffi.Pointer<ffi.Char>, int, ffi.Pointer<hdrer_photo_info>)
+      >();
+
   int hdrer_raw_preview_v1(
     ffi.Pointer<ffi.Char> path,
     ffi.Pointer<ffi.Char> dest,
@@ -2510,6 +2676,26 @@ typedef hdrer_project_progressFunction =
     );
 typedef Darthdrer_project_progressFunction =
     int Function(ffi.Pointer<ffi.Void> context, int done, int total);
+
+final class hdrer_view_stats extends ffi.Struct {
+  @ffi.Uint32()
+  external int width;
+
+  @ffi.Uint32()
+  external int height;
+
+  @ffi.Uint64()
+  external int covered;
+
+  @ffi.Uint64()
+  external int shadows;
+
+  @ffi.Uint64()
+  external int highlights;
+
+  @ffi.Array.multi([256])
+  external ffi.Array<ffi.Uint64> histogram;
+}
 
 final class hdrer_stack_frame extends ffi.Struct {
   external ffi.Pointer<ffi.Float> bgr;

@@ -67,7 +67,7 @@ void main() {
     )));
     await tester.pump();
     expect(find.text('Original 1'), findsOneWidget);
-    expect(find.text('Current merge'), findsOneWidget);
+    expect(find.text('Current result'), findsOneWidget);
     final panes = tester.widgetList<InteractiveViewer>(find.byType(InteractiveViewer)).toList();
     expect(panes.length, 2);
     panes.first.transformationController!.value = Matrix4.diagonal3Values(2, 2, 1);
@@ -76,8 +76,10 @@ void main() {
     await tester.pump();
     expect(panes.first.transformationController!.value.getMaxScaleOnAxis(), 1);
     expect(panes.last.transformationController!.value.getMaxScaleOnAxis(), 1);
-    await tester.tap(find.byTooltip('Single result'));
-    await tester.pump();
+    await tester.tap(find.byTooltip('Comparison mode'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Single result'));
+    await tester.pumpAndSettle();
     expect(find.byType(InteractiveViewer), findsOneWidget);
   });
 }
