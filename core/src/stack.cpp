@@ -11,8 +11,7 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
         !width || !height || width > 32767 || height > 32767 ||
         uint64_t(width)*height > 200000000 || !rows || rows > 128 ||
         first_row >= height || rows > height-first_row ||
-        (mode != HDRER_STACK_AVERAGE && mode != HDRER_STACK_MAJORITY &&
-         mode != HDRER_STACK_CLEAN_PLATE) || !std::isfinite(tolerance) || tolerance < 0)
+        (mode < HDRER_STACK_AVERAGE || mode > HDRER_STACK_SCREEN) || !std::isfinite(tolerance) || tolerance < 0)
         return HDRER_INVALID_ARGUMENT;
     const size_t max = std::numeric_limits<size_t>::max();
     for (size_t i=0; i<count; ++i) {
@@ -46,7 +45,7 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
         coverage[dst]=1;
         size_t anchor=reference;
         if(!samples[anchor]) for(size_t i=0;i<count;++i) if(samples[i]) {anchor=i;break;}
-        if(mode!=HDRER_STACK_AVERAGE) {
+        if(mode==HDRER_STACK_MAJORITY || mode==HDRER_STACK_CLEAN_PLATE) {
             size_t best=0, chosen=anchor;
             for(size_t i=0;i<count;++i) if(samples[i]) {
                 size_t votes=0;
@@ -58,10 +57,40 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
             // Keep a real observed RGB triplet instead of synthesizing background.
             std::copy_n(samples[chosen],3,out); continue;
         }
-        double sum[3]={};
+        if(mode==HDRER_STACK_MEDIAN || mode==HDRER_STACK_LIGHTEN || mode==HDRER_STACK_DARKEN || mode==HDRER_STACK_SCREEN){
+            for(int c=0;c<3;++c){
+                float values[64];size_t n=0;double product=1;
+                for(size_t i=0;i<count;++i)if(samples[i]){
+                    values[n++]=samples[i][c];product*=1.-std::min(1.f,samples[i][c]);
+                }
+                if(mode==HDRER_STACK_LIGHTEN)out[c]=*std::max_element(values,values+n);
+                else if(mode==HDRER_STACK_DARKEN)out[c]=*std::min_element(values,values+n);
+                else if(mode==HDRER_STACK_SCREEN)out[c]=float(1-product);
+                else {std::sort(values,values+n);out[c]=float((double(values[(n-1)/2])+values[n/2])*.5);}
+            }
+            continue;
+        }
+        double sum[3]={}, weight=0;
+        if(mode==HDRER_STACK_WELL_EXPOSED){
+            // Smooth per-observation exposure weight in perceptual luminance.
+            // No camera response recovery or spatial pyramid (not Mertens).
+            for(size_t i=0;i<count;++i)if(samples[i]){
+                const auto* p=samples[i];
+                const double l=std::sqrt(std::min(1.,.0722*p[0]+.7152*p[1]+.2126*p[2]));
+                const double w=std::max(1e-6,std::exp(-12.5*(l-.5)*(l-.5)));
+                for(int c=0;c<3;++c)sum[c]+=p[c]*w;
+                weight+=w;
+            }
+            for(int c=0;c<3;++c)out[c]=float(sum[c]/weight);
+            continue;
+        }
         for(size_t i=0;i<count;++i) if(samples[i])
             for(int c=0;c<3;++c) sum[c]+=samples[i][c];
-        for(int c=0;c<3;++c) out[c]=float(sum[c]/valid);
+        for(int c=0;c<3;++c){
+            const double v=mode==HDRER_STACK_ADD?sum[c]:sum[c]/valid;
+            if(!std::isfinite(v)||v>std::numeric_limits<float>::max())return HDRER_NUMERIC_ERROR;
+            out[c]=float(v);
+        }
     }
     return HDRER_OK;
 }

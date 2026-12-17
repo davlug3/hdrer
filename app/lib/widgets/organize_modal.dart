@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../raw_formats.dart';
+import '../native/engine.dart';
 import '../studio_workflow_models.dart';
 
 class OrganizeModal extends StatefulWidget {
@@ -11,7 +12,8 @@ class OrganizeModal extends StatefulWidget {
   });
 
   final List<ImportedPhotoItem> photos;
-  final Future<void> Function(List<ImportedPhotoItem> organized) onStartAllAutomatic;
+  final Future<void> Function(List<ImportedPhotoItem> organized)
+  onStartAllAutomatic;
 
   @override
   State<OrganizeModal> createState() => _OrganizeModalState();
@@ -19,25 +21,12 @@ class OrganizeModal extends StatefulWidget {
 
 class _OrganizeModalState extends State<OrganizeModal> {
   late List<ImportedPhotoItem> _draft;
-  int _angleBuckets = 1;
   bool _running = false;
-
-  static const List<String> _angleOptions = [
-    'Unassigned',
-    'Angle 1',
-    'Angle 2',
-    'Angle 3',
-    'Angle 4',
-    'Angle 5',
-    'Angle 6',
-  ];
-
-  static const List<String> _exposureOptions = [
-    '-2.0 EV',
-    '-1.0 EV',
-    '0.0 EV',
-    '+1.0 EV',
-    '+2.0 EV',
+  String _message = 'Review angles. Shutter times come from metadata.';
+  final _angleOptions = [
+    unassigned,
+    excluded,
+    for (var i = 1; i <= 16; i++) 'Angle $i',
   ];
 
   @override
@@ -53,13 +42,22 @@ class _OrganizeModalState extends State<OrganizeModal> {
           ),
         )
         .toList();
-    autoOrganizePhotos(_draft, angleCount: _angleBuckets);
+    if (_draft.any((p) => p.angleLabel == unassigned)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _recomputeAuto();
+      });
+    }
   }
 
-  void _recomputeAuto() {
-    setState(() {
-      autoOrganizePhotos(_draft, angleCount: _angleBuckets);
-    });
+  Future<void> _recomputeAuto() async {
+    setState(() => _running = true);
+    try {
+      _message = await detectGroups(_draft);
+    } catch (e) {
+      _message = 'Detection failed. Assign angles manually. $e';
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
   }
 
   Widget _previewThumb(String path) {
@@ -102,15 +100,23 @@ class _OrganizeModalState extends State<OrganizeModal> {
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset > 12 ? bottomInset : 12),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            bottomInset > 12 ? bottomInset : 12,
+          ),
           child: FilledButton.icon(
             onPressed: _running || _draft.isEmpty
                 ? null
                 : () async {
                     setState(() => _running = true);
                     try {
+                      organizedGroups(_draft);
                       await widget.onStartAllAutomatic(_draft);
                       if (context.mounted) Navigator.of(context).pop(_draft);
+                    } on FormatException catch (e) {
+                      if (mounted) setState(() => _message = e.message);
                     } finally {
                       if (mounted) setState(() => _running = false);
                     }
@@ -122,32 +128,24 @@ class _OrganizeModalState extends State<OrganizeModal> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.auto_awesome),
-            label: Text(_running ? 'Running automatic workflow…' : 'Start all automatic'),
+            label: Text(_running ? 'Checking angles…' : 'Use groups'),
           ),
         ),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Row(
-            children: [
-              const Text('Auto angles:'),
-              const SizedBox(width: 12),
-              for (final n in [1, 2, 3, 4])
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text('$n'),
-                    selected: _angleBuckets == n,
-                    onSelected: _running
-                        ? null
-                        : (_) {
-                            _angleBuckets = n;
-                            _recomputeAuto();
-                          },
-                  ),
-                ),
-            ],
+          if (_running) const LinearProgressIndicator(),
+          Text(_message),
+          TextButton(
+            onPressed: _running
+                ? null
+                : () => setState(() {
+                    for (final p in _draft) {
+                      if (p.angleLabel == unassigned) p.angleLabel = 'Angle 1';
+                    }
+                  }),
+            child: const Text('Assign unassigned photos to Angle 1'),
           ),
           const SizedBox(height: 12),
           for (var i = 0; i < _draft.length; i++)
@@ -173,46 +171,37 @@ class _OrganizeModalState extends State<OrganizeModal> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               DropdownButtonFormField<String>(
-                                initialValue: _angleOptions.contains(_draft[i].angleLabel)
+                                key: ValueKey(
+                                  'angle-$i-${_draft[i].angleLabel}',
+                                ),
+                                isExpanded: true,
+                                initialValue:
+                                    _angleOptions.contains(_draft[i].angleLabel)
                                     ? _draft[i].angleLabel
                                     : _angleOptions.first,
                                 decoration: const InputDecoration(
-                                  labelText: 'Angle (auto-detected)',
+                                  labelText: 'Angle',
                                   isDense: true,
                                 ),
                                 items: [
                                   for (final opt in _angleOptions)
-                                    DropdownMenuItem(value: opt, child: Text(opt)),
+                                    DropdownMenuItem(
+                                      value: opt,
+                                      child: Text(opt),
+                                    ),
                                 ],
                                 onChanged: _running
                                     ? null
                                     : (v) {
                                         if (v != null) {
-                                          setState(() => _draft[i].angleLabel = v);
+                                          setState(
+                                            () => _draft[i].angleLabel = v,
+                                          );
                                         }
                                       },
                               ),
                               const SizedBox(height: 8),
-                              DropdownButtonFormField<String>(
-                                initialValue: _exposureOptions.contains(_draft[i].exposureLabel)
-                                    ? _draft[i].exposureLabel
-                                    : '0.0 EV',
-                                decoration: const InputDecoration(
-                                  labelText: 'Exposure (auto-detected)',
-                                  isDense: true,
-                                ),
-                                items: [
-                                  for (final ev in _exposureOptions)
-                                    DropdownMenuItem(value: ev, child: Text(ev)),
-                                ],
-                                onChanged: _running
-                                    ? null
-                                    : (v) {
-                                        if (v != null) {
-                                          setState(() => _draft[i].exposureLabel = v);
-                                        }
-                                      },
-                              ),
+                              Text(_draft[i].exposureLabel),
                             ],
                           ),
                         ),
@@ -226,4 +215,21 @@ class _OrganizeModalState extends State<OrganizeModal> {
       ),
     );
   }
+}
+
+Future<String> detectGroups(List<ImportedPhotoItem> photos) async {
+  autoOrganizePhotos(photos);
+  if (photos.length < 2 ||
+      photos.length > 24) {
+    return 'Using capture groups and filename hints. Assign remaining angles manually.';
+  }
+  final report = await Engine.analyze(photos.map((p) => p.path).toList());
+  final ambiguous = report['ambiguous'] as int;
+  applyAnalysis(
+    photos,
+    report['groups'] as List<List<String>>,
+    ambiguous: ambiguous,
+  );
+  final remaining = photos.where((p) => p.angleLabel == unassigned).length;
+  return '${report['duplicates']} duplicates excluded · $ambiguous ambiguous pairs · $remaining unassigned. Review before merging.';
 }

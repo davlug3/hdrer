@@ -247,6 +247,15 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       hdrer_registration_info stats{};
       check(hdrer_register_pair(a.data, w, h, a.step, target->ptr<uint8_t>(), w,
                                 h, a.step, H.val, &stats));
+      save(dir / "alignment.txt", std::to_string(stats.inliers) +
+           " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
+      BracketWarp residual;
+      if(c.best&&!c.direct&&(c.stack_mode<0||c.stack_tuned)&&c.local_strength>0){
+        Map reference_flags(out / std::to_string(ref) / "mask.u8");
+        cv::Mat reference(h,w,CV_8UC3,target->data), reference_ok(h,w,CV_8U,reference_flags.data);
+        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);residual.strength=c.local_strength;
+      }
+      save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
       size_t covered = 0;
       for (int y = 0; y < h; y += 32) {
         int rows = std::min(32, h - y);
@@ -255,6 +264,18 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
             valid(rows, w, CV_8U, mask.ptr<uint8_t>() + off);
         cv::Mat cov(rows, w, CV_8U, coverage.ptr<uint8_t>() + off);
         auto T = cv::Matx33d(1, 0, 0, 0, 1, -y, 0, 0, 1) * H;
+        if(residual.active()){
+          cv::Mat mx,my;
+          bracket_coordinates(residual,H.inv(),w,y,rows,mx,my);
+          cv::remap(src,dst,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+          cv::remap(ok,valid,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+          cv::compare(valid,255,valid,cv::CMP_EQ);
+          bracket_geometry(mx,my,src.size(),cov);
+          cv::bitwise_and(valid,cov,valid);
+          covered+=cv::countNonZero(cov);
+          tick(cb,ctx,n,c.count);
+          continue;
+        }
         cv::warpPerspective(src, dst, T, dst.size(), cv::INTER_LINEAR);
         // Distinguish sensor clipping from missing geometric coverage.
         cv::warpPerspective(ok, valid, T, dst.size(), cv::INTER_LINEAR,
@@ -279,6 +300,8 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
     if (c.stack_mode >= 0) {
       // SDR stacks retain measured saturated pixels. Bound display gamut
       // explicitly and keep the original clipping mask for diagnostics.
+      if(!c.edits.empty())for(size_t j=0;j<area;j++)
+        c.edits[i].apply(color.ptr<float>()+3*j);
       size_t adjusted = 0;
       for (size_t j = 0; j < area * 3; j++) {
         float &value = color.ptr<float>()[j];
@@ -311,10 +334,45 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
   }
   Map hdr(out / "hdr.f32", area * 12), valid(out / "mask.u8", area),
       clipped(out / "clipped.u8", area);
-  size_t missing = 0, negative = 0;
+  size_t missing = 0, negative = 0, rejected = 0, protected_pixels=0;
+  std::unique_ptr<Map> motion,expanded;
+  if(c.best&&!c.direct&&c.algorithm!=2){
+    motion=std::make_unique<Map>(out/"motion.u8",area);
+    expanded=std::make_unique<Map>(out/"motion-halo.u8",area);
+    for(size_t j=0;j<area;++j){
+      if(j%(32*s.w)==0)tick(cb,ctx,j/s.w,2*s.h);
+      size_t best=c.count;
+      for(size_t i=0;i<c.count;++i)if(masks[i]->ptr<uint8_t>()[j]&&
+          (best==c.count||c.times[i]>c.times[best]))best=i;
+      if(best==c.count)continue;
+      if(masks[s.ref]->ptr<uint8_t>()[j])best=s.ref;
+      auto sample=[&](size_t i){auto p=colors[i]->ptr<float>()+3*j;return cv::Vec3d(p[0],p[1],p[2])/double(c.times[i]);};
+      auto anchor=sample(best);
+      for(size_t i=0;i<c.count;++i)if(i!=best&&masks[i]->ptr<uint8_t>()[j]){
+        const double floor=.002/std::min(c.times[i],c.times[best]);
+        if(cv::norm(sample(i)-anchor)>.30*c.motion_tolerance*cv::norm(anchor)+floor){motion->ptr<uint8_t>()[j]=255;break;}
+      }
+    }
+    cv::Mat source(s.h,s.w,CV_8U,motion->data),dest(s.h,s.w,CV_8U,expanded->data);
+    cv::dilate(source,dest,cv::Mat::ones(7,7,CV_8U));
+  }
   for (size_t j = 0; j < area; j++) {
     if (j % (32 * s.w) == 0)
-      tick(cb, ctx, j / s.w, s.h);
+      tick(cb, ctx, (expanded?s.h:0)+j / s.w, (expanded?2:1)*s.h);
+    if (c.direct) {
+      bool saturated = !masks[0]->ptr<uint8_t>()[j];
+      missing += saturated;
+      clipped.ptr<uint8_t>()[j] = saturated ? 255 : 0;
+      auto dst = hdr.ptr<float>() + 3*j;
+      std::copy_n(colors[0]->ptr<float>() + 3*j, 3, dst);
+      if (!c.edits.empty()) c.edits.front().apply(dst);
+      for(int k=0;k<3;++k) {
+        require(std::isfinite(dst[k]));
+        if(dst[k]<0){++negative;dst[k]=0;}
+      }
+      valid.ptr<uint8_t>()[j] = coverage.front()->ptr<uint8_t>()[j];
+      continue;
+    }
     size_t best = c.count;
     bool seen = false;
     for (size_t i = 0; i < c.count; i++) {
@@ -335,22 +393,50 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto p = colors[i]->ptr<float>() + 3 * j;
       return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
     };
+    if(c.algorithm==1&&(!expanded||expanded->ptr<uint8_t>()[j])){
+      auto usable=[&](size_t i){return masks[i]->ptr<uint8_t>()[j]!=0;};
+      auto agree=[&](size_t i,size_t k){
+        auto a=sample(i),b=sample(k);
+        return cv::norm(a-b)<=.30*c.motion_tolerance*std::min(cv::norm(a),cv::norm(b))+.002/std::min(c.times[i],c.times[k]);
+      };
+      best=hdrer::majority_anchor(c.count,best,usable,agree,[&](size_t i){return c.times[i];});
+    }
     auto anchor = sample(best);
+    // Keep the motion core sharp. Feather the two outer rings only among
+    // radiometrically consistent observations; incompatible frames cannot
+    // contribute to the transition.
+    float alpha=0;
+    if(expanded&&expanded->ptr<uint8_t>()[j]){
+      int x=int(j%s.w),y=int(j/s.w),distance=3;
+      for(int yy=std::max(0,y-2);yy<=std::min(int(s.h)-1,y+2);++yy)
+        for(int xx=std::max(0,x-2);xx<=std::min(int(s.w)-1,x+2);++xx)
+          if(motion->ptr<uint8_t>()[size_t(yy)*s.w+xx])
+            distance=std::min(distance,std::max(std::abs(xx-x),std::abs(yy-y)));
+      alpha=distance<=1||!c.feather?1.f:float(4-distance)/3.f;
+    }
     cv::Vec3d sum(0, 0, 0);
     double weight = 0;
     for (size_t i = 0; i < c.count; i++) {
       if (!masks[i]->ptr<uint8_t>()[j])
         continue;
       auto v = sample(i);
+      if(alpha>=1&&i!=best){++rejected;continue;}
       double floor = .002 / std::min(c.times[i], c.times[best]);
-      if (cv::norm(v - anchor) > .4 * cv::norm(anchor) + floor)
+      const double tolerance=(alpha>0?.12:.4)*c.motion_tolerance;
+      if (c.algorithm!=2 && cv::norm(v - anchor) > tolerance * cv::norm(anchor) + floor) {
+        ++rejected;
         continue;
+      }
+      if(!c.edits.empty()) c.edits[i].apply(v.val,c.times[i]);
       sum += v * c.times[i];
       weight += c.times[i];
     }
     require(weight > 0);
+    if(alpha>0)++protected_pixels;
+    auto edited_anchor=anchor;
+    if(!c.edits.empty())c.edits[best].apply(edited_anchor.val,c.times[best]);
     for (int k = 0; k < 3; k++) {
-      double x = sum[k] / weight;
+      double x = (1-alpha)*sum[k] / weight + alpha*edited_anchor[k];
       negative += x < 0;
       require(std::isfinite(x) && x <= std::numeric_limits<float>::max());
       hdr.ptr<float>()[3 * j + k] = float(std::max(0., x));
@@ -361,9 +447,15 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
   hdr.sync();
   valid.sync();
   clipped.sync();
-  save(out / "raw-stats.txt", "no_usable_exposure " + std::to_string(missing) +
+  save(out / "raw-stats.txt", (c.direct ? "saturated_pixels " : "no_usable_exposure ") + std::to_string(missing) +
+                                  "\nmotion_samples_rejected " + std::to_string(rejected) +
                                   "\nnegative_channels_clamped " +
                                   std::to_string(negative) + "\n");
+  if(expanded){
+    save(out/"motion.txt",std::to_string(protected_pixels)+" spatially protected RAW pixels");
+    expanded.reset();motion.reset();
+    fs::remove(out/"motion.u8");fs::remove(out/"motion-halo.u8");
+  }
   tick(cb, ctx, s.h, s.h);
 }
 

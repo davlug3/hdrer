@@ -113,9 +113,56 @@ def run(path):
     curve=np.zeros((256,3),np.float32)
     assert lib.hdrer_calibrate_response(frames,len(frames),64,64,ptr(curve,F32))==0
     assert np.isfinite(curve).all() and np.all(curve>0) and np.all(np.diff(curve,axis=0)>=0)
+    handheld_registration_test(lib)
     analysis_test(lib)
     project_test(lib)
     print("Native photo module: EXIF endian parity, metadata gate, decode, translation, strip mask and calibrated LUT passed")
+
+
+def handheld_registration_test(lib):
+    """Geometry baseline: imperfect brackets, not a tripod-only image pair."""
+    rng = np.random.default_rng(1701)
+    h, w = 420, 640
+    # Smooth textured scene with local high-contrast structure at several scales.
+    scene = cv.GaussianBlur(rng.uniform(.025, .70, (h, w)).astype(np.float32), (5, 5), .9)
+    for _ in range(120):
+        x, y = rng.integers([12, 12], [w-12, h-12])
+        cv.circle(scene, (int(x), int(y)), int(rng.integers(3, 12)), float(rng.uniform(.025, .85)), -1)
+    scene = cv.GaussianBlur(scene, (3, 3), .5)
+
+    def encode(linear, exposure):
+        v = np.clip(linear * exposure, 0, 1)
+        srgb = np.where(v <= .0031308, 12.92*v, 1.055*v**(1/2.4)-.055)
+        return np.ascontiguousarray(np.repeat(np.round(srgb*255).astype(np.uint8)[..., None], 3, axis=2))
+
+    target = encode(scene, 1.)
+    points = np.float32([(x, y) for x in range(80, w-60, 80) for y in range(60, h-40, 60)]).reshape(-1, 1, 2)
+    for ev_scale, angle, dx, dy, px, py in (
+        (.47, 1.7, 12., -8., .000025, -.000020),
+        (1.82, -1.3, -14., 9., -.000018, .000025),
+    ):
+        known = np.vstack([cv.getRotationMatrix2D((w/2, h/2), angle, 1.), [px, py, 1.]])
+        known[:2, 2] += [dx, dy]
+        observed = cv.warpPerspective(scene, known, (w, h), flags=cv.INTER_LINEAR)
+        # Moving foreground: do not let it determine the global alignment.
+        observed[135:193, 325:395] = .92 if ev_scale < 1 else .015
+        source = encode(observed, ev_scale)
+        result = np.zeros((3, 3), np.float64)
+        info = Registration()
+        assert lib.hdrer_register_pair(ptr(source,U8),w,h,w*3,ptr(target,U8),w,h,w*3,ptr(result,C.POINTER(C.c_double)),C.byref(info)) == 0
+        expected = cv.perspectiveTransform(points, known)
+        recovered = cv.perspectiveTransform(expected, result)
+        errors = np.linalg.norm((recovered-points).reshape(-1,2), axis=1)
+        median, p95 = np.percentile(errors, [50, 95])
+        assert median < 1.5 and p95 < 3.0, (ev_scale, median, p95, info.model)
+        color = np.empty_like(source)
+        mask = np.empty((h,w), np.uint8)
+        for first in range(0,h,37):
+            rows = min(37,h-first)
+            assert lib.hdrer_warp_rows(ptr(source,U8),w,h,w*3,w,h,ptr(result,C.POINTER(C.c_double)),first,rows,ptr(color[first:],U8),ptr(mask[first:],U8)) == 0
+        coverage = np.count_nonzero(mask)/mask.size
+        assert .85 < coverage < 1., coverage
+        print(f"Handheld registration: exposure {ev_scale:.2f}, median {median:.3f}px, p95 {p95:.3f}px, coverage {coverage:.1%}")
 
 
 def analysis_test(lib):
@@ -186,13 +233,92 @@ def project_test(lib):
         assert not (root/"preview").exists()
         assert lib.hdrer_project_run(r,4,progress,None)==0
         assert (root/"master/panorama.hdr").read_bytes()==original
+        # Persisted tone exposure changes display derivatives, not linear master.
+        assert lib.hdrer_project_reset(r,4)==0
+        tuning=root/"bracket.v1"
+        tuning.write_text("1 9 1 0")
+        assert lib.hdrer_project_run(r,4,progress,None)!=0
+        tuning.write_text("1 1 1 1")
+        assert lib.hdrer_project_run(r,4,progress,None)==0
+        brighter=cv.imread(str(root/"preview/preview.png"),cv.IMREAD_UNCHANGED)
+        assert brighter.mean()>preview.mean()
+        assert (root/"master/panorama.hdr").read_bytes()==original
+        lib.hdrer_project_view_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_float]
+        inspection=parent/"inspection.png"
+        assert lib.hdrer_project_view_v1(r,bytes(inspection),-1)==0
+        np.testing.assert_array_equal(cv.imread(str(inspection),cv.IMREAD_UNCHANGED),preview)
+        lib.hdrer_project_export_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int]
+        tiff=parent/"tuned.tiff"
+        assert lib.hdrer_project_export_v1(r,bytes(tiff),1,0)==0
+        np.testing.assert_array_equal(cv.imread(str(tiff),cv.IMREAD_UNCHANGED)[...,:3],brighter)
+        tuning.unlink()
         assert lib.hdrer_project_reset(r,2)==0
         assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
         assert not (root/"master").exists()
+        edits = root/"edits.v1"
+        edits.write_text("2\n1 0 0 0 0 0\n")
+        assert lib.hdrer_project_run(r,2,progress,None)!=0
+        edits.write_text("2\n" + "1 0 0 0 0 0\n"*2)
+        for stage in range(2,5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0
+        adjusted = rgbe.read(root/"master/panorama.hdr")
+        np.testing.assert_allclose(adjusted,hdr*2,rtol=.01,atol=.01)
+        assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+    local_bracket_project_test(lib,progress)
     stack_project_test(lib,progress,cancel)
     grouped_project_test(lib,callback,progress,cancel)
     print("Native project: frozen inputs, stage order, cancellation, export and rerun verified")
+
+
+def local_bracket_project_test(lib, progress):
+    """Exercise quality-mode registration with a controlled local depth shift."""
+    h,w=420,640
+    rng=np.random.default_rng(3491)
+    scene=cv.GaussianBlur(rng.uniform(.025,.65,(h,w)).astype(np.float32),(3,3),.65)
+    for _ in range(180):
+        x,y=rng.integers([10,10],[w-10,h-10])
+        cv.circle(scene,(int(x),int(y)),int(rng.integers(3,11)),float(rng.uniform(.025,.70)),-1)
+    Y,X=np.indices((h,w),dtype=np.float32)
+    transition=np.clip((X-350)/30,0,1)*np.clip((Y-160)/30,0,1)
+    observed=cv.remap(scene,X+3.2*transition,Y-1.6*transition,cv.INTER_LINEAR)
+    def encode(v, t):
+        v=np.clip(v*t,0,1)
+        srgb=np.where(v<=.0031308,12.92*v,1.055*v**(1/2.4)-.055)
+        return np.repeat(np.round(srgb*255).astype(np.uint8)[...,None],3,axis=2)
+    with tempfile.TemporaryDirectory() as folder:
+        parent=Path(folder);paths=[]
+        for i,(image,den) in enumerate(((encode(scene,1.),125),(encode(observed,1.5625),80))):
+            ok,png=cv.imencode(".png",image);assert ok
+            tiff=exif("<",den);chunk=b"eXIf"+tiff
+            data=png.tobytes()[:33]+struct.pack(">I",len(tiff))+chunk+struct.pack(">I",zlib.crc32(chunk))+png.tobytes()[33:]
+            f=parent/f"{i}.png";f.write_bytes(data);paths.append(bytes(f))
+        errors=[]
+        for quality, strength in ((False,0),(True,1),(True,0)):
+            root=parent/f'{int(quality)}-{strength}';r=bytes(root)
+            assert lib.hdrer_project_create(r,(C.c_char_p*2)(*paths),2,1)==0
+            if quality:
+                (root/"quality.v1").write_text("1 0 0")
+                (root/"bracket.v1").write_text(f"{strength} 1 1 0")
+            assert lib.hdrer_project_run(r,0,progress,None)==0
+            _,_,ref=map(int,(root/"register/size.txt").read_text().split())
+            valid=np.ones((h,w),bool)
+            linear=[]
+            for i,exposure in enumerate((1.,1.5625)):
+                directory=root/"register"/str(i)
+                raw=np.fromfile(directory/"bgr.u8",np.uint8).reshape(h,w,3)/255.
+                valid&=np.fromfile(directory/"mask.u8",np.uint8).reshape(h,w)!=0
+                linear.append(np.where(raw<=.04045,raw/12.92,((raw+.055)/1.055)**2.4)/exposure)
+            assert valid.mean()>.90
+            d=np.abs(linear[0]-linear[1]).mean(axis=2)
+            roi=np.zeros((h,w),bool);roi[35:-35,35:-35]=True
+            errors.append(float(np.mean(d[valid&roi])))
+            if quality:
+                controls=int((root/"register"/str(1-ref)/"bracket-local.txt").read_text().split()[0])
+                assert (controls>=3 if strength else controls==0),controls
+        print("Local bracket radiance disagreement global/local",errors)
+        assert errors[1]<=errors[0]*1.02,errors
+        np.testing.assert_allclose(errors[2],errors[0],rtol=1e-6)
 
 
 def stack_project_test(lib,progress,cancel):
@@ -219,6 +345,20 @@ def stack_project_test(lib,progress,cancel):
         assert lib.hdrer_project_reset(r,2)==0
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
         assert lib.hdrer_project_run(r,2,progress,None)==0
+        # Metadata-free display compositing: preserve unclipped additive float.
+        plain=parent/"plain.png"
+        assert cv.imwrite(str(plain),base)
+        duplicate=(C.c_char_p*3)(bytes(plain),bytes(plain),bytes(plain))
+        added=parent/"added"
+        assert lib.hdrer_project_create_stack(bytes(added),duplicate,3,3)==0
+        (added/"stack.v1").write_text("0 1 -2")
+        for stage in range(5):
+            assert lib.hdrer_project_run(bytes(added),stage,progress,None)==0,stage
+        linear=np.fromfile(added/"merge/hdr.f32",np.float32).reshape(base.shape)
+        assert linear.max()>1
+        display=cv.imread(str(added/"master/stack.png"),cv.IMREAD_UNCHANGED)
+        assert display.dtype==np.uint16 and display.max()<65535
+        assert not (added/"master/panorama.hdr").exists()
 
 def grouped_project_test(lib,callback,progress,cancel):
     lib.hdrer_project_create_grouped.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.POINTER(C.c_uint32),C.c_size_t,C.c_int]
@@ -238,9 +378,73 @@ def grouped_project_test(lib,callback,progress,cancel):
                 p=parent/f"{len(paths)}.png";p.write_bytes(data);paths.append(str(p).encode())
         root=parent/"panorama";r=str(root).encode()
         array=(C.c_char_p*4)(*paths);groups=(C.c_uint32*2)(2,2);count=C.c_uint32()
+        direct=parent/"single"
+        singles=(C.c_char_p*2)(*paths[::2])
+        sizes=(C.c_uint32*2)(1,1)
+        assert lib.hdrer_project_create_grouped(bytes(direct),singles,2,sizes,2,1)!=0
+        assert lib.hdrer_project_create_grouped(bytes(direct),singles,2,sizes,2,3)==0
+        for stage in range(5):
+            assert lib.hdrer_project_run(bytes(direct),stage,progress,None)==0,stage
+        image=cv.imread(str(direct/"master/panorama.png"),cv.IMREAD_UNCHANGED)
+        assert image.dtype==np.uint16 and 670<=image.shape[1]<=690
+        assert (direct/"merge/quality-0.txt").exists()
+        compound=parent/'compound'
+        assert lib.hdrer_project_create_grouped(bytes(compound),array,4,groups,2,5)==0
+        (compound/'composites.v1').write_text('2 0\n0 1 3\n0 1 -1\n')
+        assert lib.hdrer_project_run(bytes(compound),0,progress,None)!=0
+        (compound/'composites.v1').write_text('2 0\n0 1 3\n0 1 8\n')
+        for stage in range(5):
+            assert lib.hdrer_project_run(bytes(compound),stage,progress,None)==0,stage
+        comp=cv.imread(str(compound/'master/panorama.png'),cv.IMREAD_UNCHANGED)
+        assert comp.dtype==np.uint16 and 670<=comp.shape[1]<=690
+        assert not (compound/'master/panorama.hdr').exists()
+        lib.hdrer_project_export_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int]
+        tiff=parent/"quality.tiff";exr=parent/"quality.exr"
+        assert lib.hdrer_project_export_v1(bytes(direct),bytes(tiff),1,1)==0
+        assert lib.hdrer_project_export_v1(bytes(direct),bytes(exr),0,0)==0
+        rgba=cv.imread(str(tiff),cv.IMREAD_UNCHANGED)
+        assert rgba is not None and rgba.dtype==np.uint16 and rgba.shape[2]==4
+        assert np.all(rgba[:,:,3]==65535)
+        data=exr.read_bytes()
+        assert struct.unpack_from("<II",data)==(20000630,2)
+        pos=8;attrs={}
+        while data[pos]:
+            end=data.index(0,pos);name=data[pos:end].decode();pos=end+1
+            end=data.index(0,pos);pos=end+1
+            size=struct.unpack_from("<I",data,pos)[0];pos+=4
+            attrs[name]=data[pos:pos+size];pos+=size
+        _,_,x,y=struct.unpack("<iiii",attrs['dataWindow'])
+        width,height=x+1,y+1
+        assert width==image.shape[1] and height==image.shape[0]
+        offset=struct.unpack_from("<Q",data,pos+1)[0]
+        assert struct.unpack_from("<II",data,offset)==(0,width*16)
+        row=np.frombuffer(data,dtype="<f4",count=width*4,offset=offset+8).reshape(4,width)
+        mask=np.fromfile(direct/"merge/mask.u8",np.uint8).reshape(height,width)
+        linear=np.fromfile(direct/"merge/hdr.f32",np.float32).reshape(height,width,3)
+        np.testing.assert_array_equal(row[0],mask[0]!=0)
+        np.testing.assert_allclose(row[1:].T,linear[0]*(mask[0,:,None]!=0),atol=1e-7)
+        assert lib.hdrer_project_export_v1(bytes(direct),bytes(exr),0,0)!=0
+        assert exr.read_bytes()==data
+        # Ordinary JPEG inputs, with a known small display exposure offset.
+        jp=parent/"view-a.jpg";jq=parent/"view-b.jpg"
+        assert cv.imwrite(str(jp),scene[:,200:200+w])
+        assert cv.imwrite(str(jq),np.round(scene[:,:w]*1.10).astype(np.uint8))
+        balanced=parent/"balanced"
+        assert lib.hdrer_project_create_grouped(bytes(balanced),(C.c_char_p*2)(bytes(jp),bytes(jq)),2,sizes,2,3)==0
+        (balanced/"quality.v1").write_text("1 1 0")
+        for stage in range(3):
+            assert lib.hdrer_project_run(bytes(balanced),stage,progress,None)==0,stage
+        gains=(balanced/"merge/balance.txt").read_text().splitlines()
+        correction=list(map(float,gains[1].split()[-3:]))
+        assert all(.70<g<.95 for g in correction),correction
+        assert (balanced/"merge/mesh.txt").is_file()
         bad=(C.c_uint32*2)(3,2)
         assert lib.hdrer_project_create_grouped(r,array,4,bad,2,1)!=0 and not root.exists()
         assert lib.hdrer_project_create_grouped(r,array,4,groups,2,1)==0
+        settings=root/"brackets.v2"
+        settings.write_text("1 0\n0 1 1 1\n")
+        assert lib.hdrer_project_run(r,0,progress,None)!=0
+        settings.write_text("2 0\n0 1 1 1\n0 1 1 2\n")
         for stage in range(5):
             assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
             assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==stage+1
@@ -256,7 +460,11 @@ def grouped_project_test(lib,callback,progress,cancel):
         assert lib.hdrer_project_run(r,2,cancel,None)!=0
         assert not (root/"pending-merge").exists()
         assert (root/"input/3").read_bytes()==Path(paths[3].decode()).read_bytes()
+        (root/"quality.v1").write_text("1 1 0")
         assert lib.hdrer_project_run(r,2,progress,None)==0
+        assert (root/"merge/balance.txt").is_file()
+        assert (root/"merge/mesh.txt").is_file()
+        assert float((root/"merge/geometry.txt").read_text().splitlines()[0].split()[-1])>.9
         print("Grouped panorama: common response, full canvas, cancellation and rerun passed")
 
 

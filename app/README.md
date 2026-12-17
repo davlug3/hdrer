@@ -2,11 +2,56 @@
 
 Shared Flutter UI and Dart FFI client for the existing HDRer C ABI. This branch is experimental: no replacement of the existing native apps yet.
 
-The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with auto-detected angle and exposure assignment and **Start all automatic**), a Lightroom-style pre-process edit view (`PhotoEditView`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
+The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with reviewed angle assignments and **Use groups**), a Lightroom-style pre-process edit view (`PhotoEditView`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
 
-Remaining: physical Android/iOS device validation (including real-camera RAW brackets, moving subjects, memory limits, and timing), iOS CI runner symbol verification, automatic photo grouping polish, additional tests, and signed release builds. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
+Remaining: physical Android/iOS device validation (including real-camera RAW brackets, moving subjects, memory limits, and timing), iOS CI runner symbol verification, automatic photo grouping polish, additional tests, and signed release installation validation. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
 
 Do not ship until device validation and feature parity. Flutter and package versions are provisional until the SDK resolves the dependencies and the lockfile is committed.
+
+## Android installation without ADB
+
+Use the **HDRer-Android-Release** artifact from the Flutter mobile migration
+workflow. Extract the ZIP if needed and open `HDRer-Android-arm64.apk` in
+Android's Files app. Enable **Install unknown apps** for the app opening the
+APK if Android requests it. The APK requires Android 8.0+ and ARM64.
+Future APKs built with the same signing key and increasing workflow run number
+can update the release installation without ADB. Never substitute a debug APK.
+
+The stable release package is `com.hdrer.hdrer_studio.release` (launcher label
+HDRer), separate from the development package `com.hdrer.hdrer_studio`.
+The first release installs alongside the debug app. Its private projects and
+captures start empty; export existing work from the debug app before removing
+it. Subsequent release updates normally preserve app data. Device security and
+OEM installation policies still apply; use manual installation to validate.
+
+The workflow uses repository secrets `HDRER_ANDROID_KEYSTORE_B64` (base64
+PKCS12, alias `hdrer`) and `HDRER_ANDROID_KEYSTORE_PASSWORD` (same key/store
+password). Save the original keystore and password in secure backups; never
+commit them, rotate them casually, or generate new keys per run. The workflow
+signs and verifies the APK against the pinned public certificate fingerprint, checks the package/version and ARM64 libraries,
+and publishes its SHA-256 checksum. With no secrets, it publishes an explicitly
+named debug artifact instead. Retain the same workflow for monotonic version
+codes. Only use the signed release artifact for normal upgrades.
+
+## Offline diagnostics
+
+Tap the bug icon in the Studio app bar. Diagnostics show the latest 200 lines;
+two rotating private files store up to 1 MiB of app history. Export a TXT report
+through the system save picker, or clear the history without deleting projects.
+Reports include version, platform, requested camera settings and sensor limits,
+capture outcomes, native stage error statuses, stage duration and periodic
+process RSS/peak RSS. No system-wide logcat, photo contents, automatic uploads
+or network service. Error messages can still contain identifying details despite
+best-effort redaction; inspect the report before sharing. Fatal native crashes
+or OS process kills may not produce an error record; earlier flushed events
+should remain. Actual sensor metadata and CPU utilization are not yet logged.
+
+## Studio processing
+
+- **Organize** uses capture sets, explicit angle names and native alignment for 2–24 JPEG/PNG inputs. Review unassigned frames, ambiguous matches and excluded duplicates. For unlabelled RAW brackets, assign the angles manually. Exposure labels are hints. The engine reads actual shutter times from the originals.
+- **HDR Merge** creates a separate project for each angle. HDR is the default. Select an SDR stack explicitly for frames shot at one exposure. A completed result requires registration, calibration, merge, master and preview. Retry resumes an incomplete angle. Reopen a saved project to resume a frozen render.
+- **Edit** stores exposure, contrast, highlights, shadows, warmth and saturation per input in edits.v1. The editor shows an approximate bitmap preview. Full-resolution rendering applies adjustments in linear light. Original files stay unchanged. Changes invalidate draft results while retaining earlier saved projects.
+- **Stitch** needs at least two organized brackets. Reviewed brackets require all angle renders to be complete. Organized originals skip that review. Both rebuild the panorama from the input files with the saved adjustments and shared response, never from tone-mapped previews.
 
 ## Experimental RAW import
 

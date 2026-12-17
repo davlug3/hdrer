@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import re
 import plistlib
+import os
 
 app = Path(__file__).resolve().parents[1]
 platform = sys.argv[1]
@@ -16,7 +17,11 @@ if platform == "android":
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application""", 1)
-        manifest.write_text(xml)
+    if 'android.permission.RECORD_AUDIO' not in xml:
+        xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n    <application', 1)
+    if os.environ.get('HDRER_ANDROID_RELEASE') == '1':
+        xml = xml.replace('android:label="hdrer_studio"', 'android:label="HDRer"')
+    manifest.write_text(xml)
     activity, = (android / "src/main/kotlin").rglob("MainActivity.kt")
     source = activity.read_text()
     camera = (app / "platform/android/ProCamera.kt").read_text()
@@ -24,6 +29,7 @@ if platform == "android":
         assert re.search(r"class MainActivity\s*:\s*FlutterActivity\(\)\s*(?:\{\s*\})?\s*$", source), "Expected a generated Flutter activity"
         assert source.splitlines()[0].strip() == camera.splitlines()[0].strip()
         activity.write_text(camera)
+    (activity.parent / "ProVideo.kt").write_text((app / "platform/android/ProVideo.kt").read_text())
     notices = android / "src/main/assets/LibRaw"
     notices.mkdir(parents=True, exist_ok=True)
     for name in ("COPYRIGHT", "LICENSE.CDDL", "LICENSE.LGPL"):
@@ -48,7 +54,11 @@ if platform == "android":
         }""", 1)
         s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 26")
         s = s.replace("ndkVersion = flutter.ndkVersion", 'ndkVersion = "27.2.12479018"')
-        gradle.write_text(s)
+    if os.environ.get('HDRER_ANDROID_RELEASE') == '1':
+        s = re.sub(r'applicationId\s*=\s*"com\.hdrer\.hdrer_studio(?:\.release)?"',
+                   'applicationId = "com.hdrer.hdrer_studio.release"', s)
+        assert 'applicationId = "com.hdrer.hdrer_studio.release"' in s
+    gradle.write_text(s)
     dest = android / "src/main/cpp"
     dest.mkdir(parents=True, exist_ok=True)
     # cpp -> main -> src -> app -> android -> app -> repository
@@ -59,7 +69,8 @@ elif platform == "ios":
     runner = app / "ios"
     info = runner / "Runner/Info.plist"
     settings = plistlib.loads(info.read_bytes())
-    settings["NSCameraUsageDescription"] = "Capture RAW exposure brackets and stacks for your HDR projects."
+    settings["NSCameraUsageDescription"] = "Capture photos, exposure brackets and local videos."
+    settings["NSMicrophoneUsageDescription"] = "Record microphone audio in videos when you enable audio."
     info.write_bytes(plistlib.dumps(settings, sort_keys=False))
     delegate = runner / "Runner/AppDelegate.swift"
     source = delegate.read_text()
@@ -69,7 +80,14 @@ elif platform == "ios":
         call = registration.group(0)
         source = source.replace(call, call + "\n    ProCameraFactory.install(" + registration.group(1) + ")", 1)
         camera = (app / "platform/ios/ProCamera.swift").read_text()
-        delegate.write_text(source + "\n" + camera)
+        video = (app / "platform/ios/ProVideo.swift").read_text()
+        delegate.write_text(source + "\n" + camera + "\n" + video)
+    elif "final class ProVideoFactory" not in source:
+        # Upgrade the generated legacy camera bridge without replacing user code.
+        anchor = 'registrar.register(ProCameraFactory(registrar.messenger()), withId: proCameraID)'
+        assert anchor in source, "Missing legacy camera factory"
+        source = source.replace(anchor, anchor + '\n        registrar.register(ProVideoFactory(registrar.messenger()), withId: "hdrer/pro-video")\n        registrar.register(VideoReviewFactory(registrar.messenger()), withId: "hdrer/video-review")', 1)
+        delegate.write_text(source + "\n" + (app / "platform/ios/ProVideo.swift").read_text())
     podfile = runner / "Podfile"
     s = podfile.read_text()
     if "pod 'HDRerCore'" not in s:
@@ -84,7 +102,7 @@ elif platform == "ios":
     # no Swift/Objective-C source references them.
     symbols = ["create_grouped", "create_rotational", "create_calibrated",
                "create_stack", "completed", "run", "reset"]
-    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths", "hdrer_raw_version_v1"]
+    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths", "hdrer_raw_version_v1", "hdrer_raw_preview_v1", "hdrer_project_export_v1", "hdrer_project_view_v1"]
     flags = " ".join("-Wl,-u,_" + x + " -Wl,-exported_symbol,_" + x for x in symbols)
     for xcconfig in (runner / "Flutter").glob("*.xcconfig"):
         if xcconfig.name == "Generated.xcconfig":

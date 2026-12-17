@@ -18,6 +18,10 @@ hdrer_status hdrer_project_create(const char* root,const char* const* paths,size
  * and distinct shutter times within each group required. For multiple
  * groups, estimate one response from the first group, then perform
  * planar geometry and feather composition inside the merge stage.
+ * Direct panorama methods 3 (sRGB) and 4 (matched-exposure RAW) instead
+ * require 2..16 singletons. Output is a 16-bit sRGB panorama.png.
+ * Composite panorama methods 5 (sRGB) and 6 (RAW) use multiple groups
+ * with explicit composites.v1 rows and output 16-bit panorama.png, not HDR.
  * Existing single-angle projects remain compatible. */
 hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method);
@@ -34,7 +38,10 @@ hdrer_status hdrer_project_create_calibrated(const char* root,const char* const*
     const hdrer_rotation_camera* intrinsics,const hdrer_lens_distortion* distortion);
 /* Experimental SDR stack: 2..16 equal-exposure compatible JPEG/PNG inputs.
  * Add 10 to the stack mode for linear RAW input.
- * mode: 0 average, 1 majority, 2 clean plate. Uses inverse sRGB.
+ * mode: 0 average, 1 majority, 2 clean plate (equal exposure required);
+ * 3 additive, 4 lighten, 5 darken, 6 median, 7 well-exposed weighted blend,
+ * 8 screen (display composites; no radiance normalization). Additive sums
+ * remain unclipped in float EXR, while display exports report clipping.
  * Output master/stack.png is 16-bit SDR, never panorama.hdr. */
 hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode);
 /* Stage order: register, calibrate, merge/compose, master, preview.
@@ -47,6 +54,14 @@ hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_project_pro
 /* Invalidate stage and later generated artifacts. Caller MUST confirm.
  * Does not delete inputs. Export previous results before resetting. */
 hdrer_status hdrer_project_reset(const char* root,uint32_t stage);
+/* Export from the completed linear merge buffers. format 0: float EXR,
+ * 1: display-referred 16-bit TIFF. crop=1 selects largest covered rectangle.
+ * Both have coverage alpha; destination must not exist. */
+hdrer_status hdrer_project_export_v1(const char* root,const char* path,int format,int crop);
+/* Full-size demosaiced RAW inspection PNG (camera WB, display approximation). */
+/* Full-resolution display derivative; does not modify project masters. */
+hdrer_status hdrer_project_view_v1(const char* root,const char* path,float ev);
+hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest);
 #ifdef __cplusplus
 }
 #endif

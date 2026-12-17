@@ -64,11 +64,14 @@ ValidatedProjectConfig validateProjectCreation({
   required bool calibrated,
   required String lensText,
   required String focalText,
+  bool direct = false,
 }) {
   final totalPhotos = groups.fold<int>(0, (sum, group) => sum + group.length);
   if (groups.isEmpty ||
       groups.length > maxGroups ||
-      groups.any((g) => g.length < minPhotosPerGroup || g.length > maxPhotosPerGroup) ||
+      (direct
+          ? stack >= 0 || groups.length < 2 || groups.any((g) => g.length != 1)
+          : groups.any((g) => g.length < minPhotosPerGroup || g.length > maxPhotosPerGroup)) ||
       totalPhotos > maxTotalPhotos) {
     throw const FormatException('Check groups and focal ratio.');
   }

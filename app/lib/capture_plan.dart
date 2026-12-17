@@ -11,10 +11,35 @@ class SensorLimits {
     final limits = SensorLimits(read('minIso'), read('maxIso'), read('minNs'),
         read('maxNs'), read('maxFrames'), data['focus'] == true);
     if (limits.minIso < 1 || limits.maxIso < limits.minIso ||
-        limits.minNs < 1 || limits.maxNs <= limits.minNs || limits.maxFrames < 2) {
+        limits.minNs < 1 || limits.maxNs <= limits.minNs || limits.maxFrames < 1) {
       throw StateError('This camera cannot capture manual RAW sequences.');
     }
     return limits;
+  }
+
+  /// Custom offsets may be uneven and unordered. Never silently clamp.
+  List<int> customExposures(int iso, int baseNs, List<double> offsets) {
+    if (iso < minIso || iso > maxIso || offsets.isEmpty ||
+        offsets.length > maxFrames || offsets.length > 16 ||
+        offsets.any((v) => !v.isFinite || v.abs() > 16)) {
+      throw ArgumentError('Invalid custom exposure sequence.');
+    }
+    final times = offsets.map((v) => (baseNs * math.pow(2, v)).round()).toList();
+    if (times.any((v) => v < minNs || v > maxNs) ||
+        times.toSet().length != times.length) {
+      throw ArgumentError('Custom exposures exceed sensor range or duplicate a shutter time.');
+    }
+    return times;
+  }
+
+  List<int> isoSequence(List<int> gains, int baseNs) {
+    if (gains.isEmpty || gains.length > maxFrames || gains.length > 16 ||
+        baseNs < minNs || baseNs > maxNs ||
+        gains.any((v) => v < minIso || v > maxIso) ||
+        gains.toSet().length != gains.length) {
+      throw ArgumentError('Invalid ISO bracket.');
+    }
+    return List.filled(gains.length, baseNs);
   }
 
   List<int> exposures({required int iso, required int baseNs,

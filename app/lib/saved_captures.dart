@@ -20,7 +20,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
       if (dir is! Directory) continue;
       final files = await dir
           .list(followLinks: false)
-          .where((f) => f is File && f.path.endsWith('.dng'))
+          .where((f) => f is File && (f.path.endsWith('.dng') || f.path.endsWith('.jpg')))
           .cast<File>()
           .toList();
       files.sort((a, b) => a.path.compareTo(b.path));
@@ -40,13 +40,19 @@ class _SavedCapturesState extends State<SavedCaptures> {
         final out = File('${folder.path}/${file.uri.pathSegments.last}');
         await out.create(exclusive: true);
         await file.openRead().pipe(out.openWrite());
+        final meta = File(file.path.substring(0, file.path.length - 4) + '.json');
+        if (await meta.exists()) {
+          final metaOut = File('${folder.path}/${meta.uri.pathSegments.last}');
+          await metaOut.create(exclusive: true);
+          await meta.openRead().pipe(metaOut.openWrite());
+        }
       }
       if (messenger.mounted) {
         messenger.showSnackBar(SnackBar(content: Text('Saved to ${folder.path}')));
       }
     } catch (e) {
       if (messenger.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('Export stopped. \$e')));
+        messenger.showSnackBar(SnackBar(content: Text('Export stopped. $e')));
       }
     }
   }
@@ -60,7 +66,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Delete saved capture?'),
-        content: Text('Removes ${files.length} DNG file(s) in ${dir.uri.pathSegments.where((s) => s.isNotEmpty).last}.'),
+        content: Text('Removes ${files.length} photo(s) in ${dir.uri.pathSegments.where((s) => s.isNotEmpty).last}.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
@@ -81,7 +87,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
       }
     } catch (e) {
       if (messenger.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('Could not delete capture. \$e')));
+        messenger.showSnackBar(SnackBar(content: Text('Could not delete capture. $e')));
       }
     }
   }
@@ -96,11 +102,11 @@ class _SavedCapturesState extends State<SavedCaptures> {
               if (snapshot.hasError) return Center(child: Text(snapshot.error.toString()));
               if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
               final sets = snapshot.data!;
-              if (sets.isEmpty) return const Center(child: Text('No RAW captures yet.'));
+              if (sets.isEmpty) return const Center(child: Text('No camera captures yet.'));
               return ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  const Text('Original DNG files stay on this device after you delete a project.'),
+                  const Text('Original camera files stay on this device after you delete a project.'),
                   const SizedBox(height: 8),
                   for (final files in sets) _entry(context, files),
                 ],
@@ -119,7 +125,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${files.first.lastModifiedSync().toLocal().toString().split(".").first} · ${files.length} DNG'),
+            Text('${files.first.lastModifiedSync().toLocal().toString().split(".").first} · ${files.length} ${files.first.path.endsWith('.dng') ? 'DNG' : 'JPEG'}'),
             if (!complete) const Text('Interrupted capture • Export only'),
             Wrap(
               spacing: 8,

@@ -37,6 +37,32 @@ typedef _Cal = ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf
 typedef _Analyze = ffi.Int32 Function(ffi.Pointer<ffi.Pointer<Utf8>>, ffi.Size, ffi.Pointer<ffi.Uint32>, ffi.Pointer<ffi.Uint32>, ffi.Pointer<Analysis>, ffi.Pointer<ffi.NativeFunction<_Progress>>, ffi.Pointer<ffi.Void>);
 
 class Engine {
+  static Future<void> viewExposure(String root, String dest, double ev) =>
+    Isolate.run(() => using((arena) {
+      final result = open().lookupFunction<
+        ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Float),
+        int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, double)>('hdrer_project_view_v1')(
+          root.toNativeUtf8(allocator: arena), dest.toNativeUtf8(allocator: arena), ev);
+      if (result != 0) throw StateError('Exposure preview failed ($result).');
+    }));
+
+  static Future<void> rawPreview(String path, String dest) => Isolate.run(() => using((arena) {
+    final result = open().lookupFunction<
+      ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>),
+      int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>)>('hdrer_raw_preview_v1')(
+      path.toNativeUtf8(allocator: arena), dest.toNativeUtf8(allocator: arena));
+    if (result != 0) throw StateError('Full-resolution RAW preview unavailable ($result).');
+  }));
+
+  static Future<void> exportQuality(String root, String dest, int format, bool crop) =>
+    Isolate.run(() => using((arena) {
+      final result = open().lookupFunction<
+        ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Int32, ffi.Int32),
+        int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, int, int)>('hdrer_project_export_v1')(
+        root.toNativeUtf8(allocator: arena), dest.toNativeUtf8(allocator: arena), format, crop ? 1 : 0);
+      if (result != 0) throw StateError('High-bit-depth export failed ($result). Check storage and coverage.');
+    }));
+
   static bool hasRaw() {
     final lib = open();
     return lib.providesSymbol('hdrer_raw_version_v1') &&
@@ -97,7 +123,7 @@ class Engine {
           } else {
             code = lib.lookupFunction<_Create, int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Pointer<Utf8>>, int, ffi.Pointer<ffi.Uint32>, int,int)>('hdrer_project_create_grouped')(r,p,paths.length,sizes,groups.length,method);
           }
-          if (code != 0 && method==2) {
+          if (code != 0 && (method==2 || method==4 || method==6)) {
             throw StateError('RAW import failed. Check camera model, compression and sensor type. Use one RAW format with matching camera, ISO and aperture. Check shutter times for the selected workflow.');
           }
           if (code != 0) throw StateError('Project rejected (native status $code). Check photo metadata and grouping.');
@@ -123,7 +149,17 @@ class Engine {
     });
     final send = port.sendPort;
     try {
-      await Isolate.run(() {
+      await _runStage(root, stage, send);
+    } finally {
+      await sub.cancel();
+      port.close();
+    }
+  }
+
+  // Keep the worker closure in a separate scope: the UI callback and
+  // ReceivePort must never be captured by the isolate.
+  static Future<void> _runStage(String root, int stage, SendPort send) =>
+      Isolate.run(() {
         final callback = ffi.NativeCallable<_Progress>.isolateLocal((ffi.Pointer<ffi.Void> context, int done, int total) {
           send.send(total == 0 ? 0.0 : done / total);
           return File('$root/.flutter-cancel').existsSync() ? 1 : 0;
@@ -131,15 +167,21 @@ class Engine {
         try {
           using((arena) {
             final code = open().lookupFunction<_Run,int Function(ffi.Pointer<Utf8>,int,ffi.Pointer<ffi.NativeFunction<_Progress>>,ffi.Pointer<ffi.Void>)>('hdrer_project_run')(root.toNativeUtf8(allocator:arena),stage,callback.nativeFunction,ffi.nullptr);
-            if (code != 0) throw StateError('Stage stopped (native status $code)');
+            if (code != 0) {
+              if (File('$root/.flutter-cancel').existsSync()) throw StateError('Cancelled.');
+              final hint = switch (stage) {
+                0 => 'Registration failed. Check image dimensions, sharpness and overlap.',
+                1 => 'Calibration failed. Check exposure metadata and camera response.',
+                2 => 'Merge or stitch failed. Check overlap, moving subjects and lens settings.',
+                3 => 'Master write failed. Check available storage.',
+                _ => 'Preview generation failed. Check storage and output dimensions.',
+              };
+              throw StateError('$hint (native status $code)');
+            }
           });
         } finally {
           callback.close();
         }
       });
-    } finally {
-      await sub.cancel();
-      port.close();
-    }
-  }
+
 }

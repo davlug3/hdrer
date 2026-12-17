@@ -69,6 +69,18 @@ def test(lib, root):
     for f,ev in zip(files, [1, 2, 4]):
         dng(f, ev)
     paths = (C.c_char_p*3)(*(bytes(f) for f in files))
+    # Group from sensor proxies even without an embedded JPEG or filename hints.
+    ids = (C.c_uint32*3)()
+    duplicates = (C.c_uint32*3)()
+    report = (C.c_uint32*4)()
+    assert lib.hdrer_analyze_paths(paths,3,ids,duplicates,report,None,None)==0
+    assert report[0] == 1 and report[1] == 0 and list(ids)==[0,0,0], (list(report),list(ids))
+    lib.hdrer_raw_preview_v1.argtypes=[C.c_char_p,C.c_char_p]
+    preview=root/'raw-preview.png'
+    assert lib.hdrer_raw_preview_v1(bytes(files[0]),bytes(preview))==0
+    assert preview.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+    import struct
+    assert struct.unpack(">II",preview.read_bytes()[16:24])==(640,480)
     project = root/'hdr'
     def run(p, stage):
         result = lib.hdrer_project_run(bytes(p), stage, None, None)
@@ -98,6 +110,25 @@ def test(lib, root):
     assert np.isfinite(data).all() and data[110,110].min()>1
     np.testing.assert_allclose(data[110,110]/data[280,110],1200/501,rtol=.001)
     assert np.all(data[370,110]>data[280,110])
+    original = (project/'master/panorama.hdr').read_bytes()
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    (project/'edits.v1').write_text('3\n' + '1 0 0 0 0 0\n'*3)
+    for stage in range(2,5):
+        run(project, stage)
+    edited = np.fromfile(project/'merge/hdr.f32', np.float32).reshape(data.shape)
+    np.testing.assert_allclose(edited,data*2,rtol=1e-5)
+    assert (project/'master/panorama.hdr').read_bytes()!=original
+    np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    (project/'quality.v1').write_text('1 0 0')
+    (project/'brackets.v2').write_text('1 1\n1 1.5 0 1\n')
+    run(project,2)
+    assert (project/'merge/motion.txt').is_file()
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    (project/'brackets.v2').write_text('1 0\n1 1 1 2\n')
+    run(project,2)
+    assert not (project/'merge/motion.txt').exists()
+    np.testing.assert_array_equal(valid.ravel(),np.fromfile(project/'merge/mask.u8',np.uint8))
     other = [root/'b1.dng', root/'b2.dng']
     for f, ev in zip(other, [1,2]):
         dng(f, ev, shift=-192)
@@ -109,6 +140,20 @@ def test(lib, root):
         run(panorama, stage)
     assert int((panorama/'merge/size.txt').read_text().split()[0]) > 800
     assert (panorama/'merge/raw-stats-1.txt').is_file()
+    composite=root/'composite'
+    assert lib.hdrer_project_create_grouped(bytes(composite),sources,4,groups,2,6)==0
+    (composite/'composites.v1').write_text('2 0\n0 1 3\n0 1 7\n')
+    for stage in range(5):
+        run(composite,stage)
+    assert (composite/'master/panorama.png').is_file()
+    assert not (composite/'master/panorama.hdr').exists()
+    direct = root/'single-raw'
+    singles = (C.c_char_p*2)(bytes(files[0]),bytes(other[0]))
+    assert lib.hdrer_project_create_grouped(bytes(direct),singles,2,(C.c_uint32*2)(1,1),2,4)==0
+    for stage in range(5):
+        run(direct, stage)
+    assert (direct/'master/panorama.png').is_file()
+    assert not (direct/'master/panorama.hdr').exists()
     dng(files[0], 1, iso=200)
     bad = root/'bad'
     assert lib.hdrer_project_create(bytes(bad),paths,3,2) != 0 and not bad.exists()

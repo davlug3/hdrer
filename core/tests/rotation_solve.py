@@ -26,6 +26,10 @@ assert abs(ratio.value-f/w)<.15,ratio.value
 cams=(Camera*2)();loop=C.c_double()
 assert lib.hdrer_rotation_solve(refs,(C.c_double*2)(f,f),2,cams,C.byref(loop))==0
 np.testing.assert_allclose(np.array(cams[1].rotation).reshape(3,3),R,atol=.025)
+lib.hdrer_rotation_estimate_radial.argtypes=[C.POINTER(Ref),C.POINTER(Camera),C.c_size_t,C.POINTER(C.c_double)]
+radial=C.c_double()
+assert lib.hdrer_rotation_estimate_radial(refs,cams,2,C.byref(radial))==0
+assert abs(radial.value)<=.02,radial.value
 for projection in [0,1]:
     canvas=Canvas()
     assert lib.hdrer_rotation_bounds(cams,2,projection,f,200000000,C.byref(canvas))==0
@@ -102,9 +106,12 @@ with tempfile.TemporaryDirectory() as tmp:
     root=parent/"calibrated";r=str(root).encode()
     assert lib.hdrer_project_create_calibrated(r,(C.c_char_p*4)(*distorted_paths),4,(C.c_uint32*2)(2,2),2,1,0,ks,ds)==0
     assert (root/"project.txt").read_text().startswith("HDRER5 ")
+    (root/"quality.v1").write_text("1 0 1")
     for stage in range(5):
         assert lib.hdrer_project_run(r,stage,progress,None)==0,("calibrated",stage)
     assert (root/"master/panorama.hdr").stat().st_size>0
+    assert (root/"merge/level.txt").is_file()
+    assert (root/"merge/mesh.txt").is_file()
     print("Calibrated distorted HDR project passed")
     array=(C.c_char_p*4)(*paths);groups=(C.c_uint32*2)(2,2)
     for projection in [0,1]:

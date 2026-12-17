@@ -16,17 +16,21 @@ import io.flutter.plugin.common.*
 import io.flutter.plugin.platform.*
 import java.io.File
 import java.io.FileOutputStream
+import org.json.JSONObject
 
 private const val CAMERA = "hdrer/pro-camera"
+private const val VIDEO = "hdrer/pro-video"
 
 class MainActivity : FlutterActivity() {
     private var permission: ((Boolean) -> Unit)? = null
-    fun authorize(callback: (Boolean) -> Unit) {
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    fun authorize(callback: (Boolean) -> Unit) = authorizePermission(Manifest.permission.CAMERA, callback)
+    fun authorizeAudio(callback: (Boolean) -> Unit) = authorizePermission(Manifest.permission.RECORD_AUDIO, callback)
+    private fun authorizePermission(name: String, callback: (Boolean) -> Unit) {
+        if (checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED)
             return callback(true)
         if (permission != null) return callback(false)
         permission = callback
-        requestPermissions(arrayOf(Manifest.permission.CAMERA), 7142)
+        requestPermissions(arrayOf(name), 7142)
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, grants: IntArray) {
@@ -45,6 +49,17 @@ class MainActivity : FlutterActivity() {
                 override fun create(context: Context, id: Int, args: Any?): PlatformView =
                     RawCamera(this@MainActivity, context,
                         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "$CAMERA/$id"))
+            })
+        flutterEngine.platformViewsController.registry.registerViewFactory(VIDEO,
+            object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                override fun create(context: Context, id: Int, args: Any?): PlatformView =
+                    VideoCamera(this@MainActivity, context,
+                        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "$VIDEO/$id"))
+            })
+        flutterEngine.platformViewsController.registry.registerViewFactory("hdrer/video-review",
+            object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                override fun create(context: Context, id: Int, args: Any?): PlatformView =
+                    VideoReviewView(context, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/video-review/$id"))
             })
     }
 }
@@ -66,6 +81,41 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var frame: Image? = null
     private var metadata: TotalCaptureResult? = null
     private var authorized = false
+    private var selectedId: String? = null
+    private var captureFormat = ImageFormat.RAW_SENSOR
+    private var jpegQuality = 100.toByte()
+    private var awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
+    private var awbLock = false
+    private var aperture: Float? = null
+    private var autoExposure = false
+    private var evIndex = 0
+    private var sequenceIso = emptyList<Int>()
+    private var torch = false
+    private fun eligibleIds(): List<String> = manager.cameraIdList.filter { id ->
+        val c = manager.getCameraCharacteristics(id)
+        val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+        c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+        (captureFormat != ImageFormat.RAW_SENSOR || CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps) &&
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps &&
+            c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(captureFormat)?.isNotEmpty() == true
+    }
+    private fun cameras(): List<Map<String, Any>> = eligibleIds().map { id ->
+        val c = manager.getCameraCharacteristics(id)
+        val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
+            CameraCharacteristics.LENS_FACING_BACK -> "Rear"
+            CameraCharacteristics.LENS_FACING_FRONT -> "Front"
+            else -> "External"
+        }
+        val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString("/") ?: "?"
+        mapOf("id" to id, "label" to "$facing · $focal mm · camera $id")
+    }
+    private fun validateExposure(gain: Int, time: Long) {
+        val isos = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
+        val times = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
+        require(isos.contains(gain) && times.contains(time) &&
+            time <= info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!) { "Exposure outside camera range." }
+    }
     private var opening = false
     @Volatile private var closed = false
     private var previewW = 0
@@ -92,7 +142,15 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "close" -> { shutdown(); result.success(null) }
+                "cameras" -> try {
+                    val format = call.argument<String>("format") ?: "dng"
+                    require(format == "dng" || format == "jpg")
+                    require(!opening)
+                    captureFormat = if (format == "jpg") ImageFormat.JPEG else ImageFormat.RAW_SENSOR
+                    result.success(cameras())
+                } catch (e: Exception) { result.error("camera", e.message, null) }
                 "start" -> {
+                    selectedId = call.argument<String>("cameraId")
                     pending = result
                     activity.authorize { ok ->
                         if (closed) return@authorize
@@ -110,7 +168,30 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         try {
                             iso = call.argument<Number>("iso")!!.toInt()
                             shutter = call.argument<Number>("ns")!!.toLong()
-                            focus = call.argument<Number>("focus")?.let { (1f-it.toFloat())*minFocus }
+                            validateExposure(iso, shutter)
+                            val pos = call.argument<Number>("focus")?.toFloat()
+                            require(pos == null || (minFocus > 0f && pos in 0f..1f))
+                            focus = pos?.let { (1f-it)*minFocus }
+                            autoExposure = call.argument<Boolean>("autoExposure") ?: false
+                            evIndex = call.argument<Number>("evIndex")?.toInt() ?: 0
+                            val evRange = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)!!
+                            require(evRange.contains(evIndex) && (autoExposure || evIndex == 0))
+                            require(!autoExposure || CaptureRequest.CONTROL_AE_MODE_ON in
+                                (info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf()))
+                            awbMode = call.argument<Number>("awbMode")?.toInt() ?: CaptureRequest.CONTROL_AWB_MODE_AUTO
+                            require(awbMode != CaptureRequest.CONTROL_AWB_MODE_OFF &&
+                                awbMode in (info.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf()))
+                            awbLock = call.argument<Boolean>("awbLock") ?: false
+                            require(!awbLock || info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true)
+                            aperture = call.argument<Number>("aperture")?.toFloat()
+                            aperture?.let { requested ->
+                                require((info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: floatArrayOf()).any { candidate -> candidate == requested })
+                            }
+                            val quality = call.argument<Number>("quality")?.toInt() ?: 100
+                            require(quality in 1..100)
+                            jpegQuality = quality.toByte()
+                            torch = call.argument<Boolean>("torch") ?: false
+                            require(!torch || info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
                             if (call.method == "adjust") {
                                 preview()
                                 result.success(null)
@@ -119,16 +200,36 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 require(folder.isDirectory && folder.parentFile?.name == "captures" &&
                                     folder.path.startsWith(File(activity.applicationInfo.dataDir).canonicalPath + "/"))
                                 val requestedTimes = call.argument<List<Number>>("times")!!.map { it.toLong() }
-                                require(requestedTimes.size in 2..7)
+                                require(requestedTimes.size in 1..7)
+                                val gains = call.argument<List<Number>>("isos")?.map { it.toInt() } ?: List(requestedTimes.size) { iso }
+                                require(gains.size == requestedTimes.size)
+                                require(!autoExposure || requestedTimes.size == 1) { "Automatic exposure is only supported for single shots." }
+                                requestedTimes.zip(gains).forEach { (t, g) -> validateExposure(g, t) }
+                                sequenceIso = gains
                                 frame?.close()
                                 frame = null
                                 metadata = null
                                 saved.clear()
                                 sequence = requestedTimes
                                 orientation = when (rotation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
-                                if (minFocus > 0f && focus == null) focus = lens
+                                if (sequence.size > 1 && minFocus > 0f && focus == null) {
+                                    focus = requireNotNull(lens) { "Wait for autofocus before capturing a sequence." }
+                                }
+                                if (sequence.size > 1 && awbMode == CaptureRequest.CONTROL_AWB_MODE_AUTO) {
+                                    require(info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) {
+                                        "Select a fixed white balance preset before capturing a sequence."
+                                    }
+                                    awbLock = true
+                                }
                                 pending = result
-                                next()
+                                // Stop unlocked preview requests from interleaving with the bracket.
+                                session!!.stopRepeating()
+                                // Apply sequence locks before the first still request.
+                                session!!.capture(request(shutter.coerceAtMost(100000000L).coerceAtLeast(info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!.lower),false),
+                                    object : CameraCaptureSession.CaptureCallback() {
+                                        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) { next() }
+                                        override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) { fail("Could not apply capture settings.") }
+                                    }, worker)
                             }
                         } catch (e: Exception) {
                             if (pending == null) result.error("settings", e.message, null)
@@ -189,20 +290,16 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         if (closed || !authorized || opening) return
         opening = true
         try {
-            val id = manager.cameraIdList.firstOrNull { id ->
-                val c = manager.getCameraCharacteristics(id)
-                val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
-                c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
-                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps &&
-                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps &&
-                    c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                        ?.getOutputSizes(ImageFormat.RAW_SENSOR)?.isNotEmpty() == true
-            } ?: return fail("A rear camera with manual exposure and RAW capture is required. You can still import files.")
+            val ids = eligibleIds()
+            val id = selectedId?.takeIf { it in ids } ?: if (selectedId == null)
+                ids.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
+                else null
+            if (id == null) return fail("Selected camera cannot capture the requested manual format.")
             info = manager.getCameraCharacteristics(id)
             sensorAngle = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             minFocus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
             val map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
-            val size = map.getOutputSizes(ImageFormat.RAW_SENSOR).maxByOrNull { it.width.toLong()*it.height }!!
+            val size = map.getOutputSizes(captureFormat).maxByOrNull { it.width.toLong()*it.height }!!
             val outputs = map.getOutputSizes(SurfaceTexture::class.java)
             val previewSize = outputs.filter { it.width <= 1920 && it.height <= 1080 }
                 .minByOrNull { kotlin.math.abs(it.width.toDouble()/it.height-size.width.toDouble()/size.height) +
@@ -212,7 +309,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             texture.setDefaultBufferSize(previewW,previewH)
             transform()
             surface = Surface(texture)
-            reader = ImageReader.newInstance(size.width,size.height,ImageFormat.RAW_SENSOR,2).also {
+            reader = ImageReader.newInstance(size.width,size.height,captureFormat,2).also {
                 it.setOnImageAvailableListener({ source ->
                     if (!closed) try {
                         val image = source.acquireNextImage() ?: return@setOnImageAvailableListener
@@ -232,7 +329,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     try {
                         camera.createCaptureSession(listOf(surface!!,reader!!.surface),
                             object : CameraCaptureSession.StateCallback() {
-                                override fun onConfigureFailed(s: CameraCaptureSession) = fail("RAW preview unsupported.")
+                                override fun onConfigureFailed(s: CameraCaptureSession) = fail("Selected capture format and preview combination is unsupported.")
                                 override fun onConfigured(s: CameraCaptureSession) {
                                     if (closed) { s.close(); return }
                                     session = s
@@ -242,7 +339,15 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                         val maximum = minOf(time.upper, info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!)
                                         pending?.success(mapOf("minIso" to gain.lower, "maxIso" to gain.upper,
                                             "minNs" to time.lower, "maxNs" to maximum, "maxFrames" to 7,
-                                            "focus" to (minFocus > 0f), "camera" to "${size.width} × ${size.height}"))
+                                            "focus" to (minFocus > 0f), "camera" to "${size.width} × ${size.height}",
+                                            "autoExposure" to (CaptureRequest.CONTROL_AE_MODE_ON in (info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf())),
+                                            "evMin" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.lower ?: 0),
+                                            "evMax" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.upper ?: 0),
+                                            "evStep" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: 0.0),
+                                            "awbModes" to (info.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.filter { it != CaptureRequest.CONTROL_AWB_MODE_OFF } ?: emptyList<Int>()),
+                                            "awbLock" to (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true),
+                                            "apertures" to (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList() ?: emptyList<Float>()),
+                                            "torch" to (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)))
                                         pending = null
                                     } catch (e: Exception) { fail("Manual ranges unavailable.") }
                                 }
@@ -255,15 +360,32 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         } catch (e: Exception) { fail(e.message ?: "Camera unavailable.") }
     }
 
-    private fun request(time: Long, still: Boolean): CaptureRequest {
+    private fun request(time: Long, still: Boolean, gain: Int = iso): CaptureRequest {
         val kind = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
         return device!!.createCaptureRequest(kind).apply {
             addTarget(if (still) reader!!.surface else surface!!)
-            set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF)
-            set(CaptureRequest.SENSOR_EXPOSURE_TIME,time)
-            set(CaptureRequest.SENSOR_SENSITIVITY,iso)
-            val maxDuration = info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!
-            set(CaptureRequest.SENSOR_FRAME_DURATION,minOf(maxDuration,maxOf(time,33333333L)))
+            if (still && captureFormat == ImageFormat.JPEG) {
+                set(CaptureRequest.JPEG_QUALITY,jpegQuality)
+                set(CaptureRequest.JPEG_ORIENTATION,when (orientation) { 6 -> 90; 3 -> 180; 8 -> 270; else -> 0 })
+            }
+            if (autoExposure) {
+                set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON)
+                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,evIndex)
+            } else {
+                set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF)
+                set(CaptureRequest.SENSOR_EXPOSURE_TIME,time)
+                set(CaptureRequest.SENSOR_SENSITIVITY,gain)
+                val maxDuration = info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!
+                set(CaptureRequest.SENSOR_FRAME_DURATION,minOf(maxDuration,maxOf(time,33333333L)))
+            }
+            set(CaptureRequest.CONTROL_AWB_MODE,awbMode)
+            if (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) set(CaptureRequest.CONTROL_AWB_LOCK,awbLock)
+            aperture?.let { set(CaptureRequest.LENS_APERTURE,it) }
+            if (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
+                set(CaptureRequest.FLASH_MODE,if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+            if (focus == null && CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in
+                (info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()))
+                set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             focus?.let {
                 set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF)
                 set(CaptureRequest.LENS_FOCUS_DISTANCE,it)
@@ -283,7 +405,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     private fun next() {
         if (closed) return
-        session!!.capture(request(sequence[saved.size],true),object : CameraCaptureSession.CaptureCallback() {
+        session!!.capture(request(sequence[saved.size],true,sequenceIso[saved.size]),object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) =
                 fail("Exposure failed. Check saved captures.")
             override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
@@ -297,19 +419,47 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         val result = metadata ?: return
         frame = null
         metadata = null
-        val output = File(folder, "frame-${saved.size+1}.dng")
+        val extension = if (captureFormat == ImageFormat.JPEG) "jpg" else "dng"
+        val output = File(folder, "frame-${saved.size+1}.$extension")
         val tmp = File(folder, "frame.part")
         try {
             image.use {
                 require(result.get(CaptureResult.SENSOR_TIMESTAMP) == image.timestamp) { "RAW timestamp mismatch." }
                 require(tmp.createNewFile() && !output.exists())
-                DngCreator(info,result).use { dng ->
-                    dng.setOrientation(orientation)
-                    FileOutputStream(tmp).use { stream -> dng.writeImage(stream,image); stream.fd.sync() }
+                if (captureFormat == ImageFormat.RAW_SENSOR) {
+                    DngCreator(info,result).use { dng ->
+                        dng.setOrientation(orientation)
+                        FileOutputStream(tmp).use { stream -> dng.writeImage(stream,image); stream.fd.sync() }
+                    }
+                } else {
+                    val bytes = image.planes[0].buffer
+                    FileOutputStream(tmp).use { stream ->
+                        val outputChannel = stream.channel
+                        while (bytes.hasRemaining()) outputChannel.write(bytes)
+                        stream.fd.sync()
+                    }
                 }
                 require(tmp.renameTo(output))
             }
-            require(output.exists() && output.length() > 0L) { "Empty DNG output." }
+            require(output.exists() && output.length() > 0L) { "Empty camera output." }
+            val sidecar = File(folder, "frame-${saved.size+1}.json")
+            val record = JSONObject()
+                .put("schema", 1)
+                .put("file", output.name)
+                .put("cameraId", selectedId)
+                .put("sensorTimestampNs", result.get(CaptureResult.SENSOR_TIMESTAMP))
+                .put("actualExposureNs", result.get(CaptureResult.SENSOR_EXPOSURE_TIME))
+                .put("actualIso", result.get(CaptureResult.SENSOR_SENSITIVITY))
+                .put("actualAperture", result.get(CaptureResult.LENS_APERTURE)?.toDouble())
+                .put("focusDiopters", result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.toDouble())
+                .put("requestedIso", if (autoExposure) JSONObject.NULL else sequenceIso[saved.size])
+                .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[saved.size])
+                .put("automaticExposure", autoExposure)
+            require(sidecar.createNewFile()) { "Capture metadata already exists." }
+            FileOutputStream(sidecar).use { stream ->
+                stream.write(record.toString().toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
             saved.add(output.canonicalPath)
             if (saved.size == sequence.size) {
                 pending?.success(saved.toList())
