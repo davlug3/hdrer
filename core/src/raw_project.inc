@@ -250,7 +250,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       save(dir / "alignment.txt", std::to_string(stats.inliers) +
            " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
       BracketWarp residual;
-      if(c.best&&!c.direct&&c.stack_mode<0&&c.local_strength>0){
+      if(c.best&&!c.direct&&(c.stack_mode<0||c.stack_tuned)&&c.local_strength>0){
         Map reference_flags(out / std::to_string(ref) / "mask.u8");
         cv::Mat reference(h,w,CV_8UC3,target->data), reference_ok(h,w,CV_8U,reference_flags.data);
         residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);residual.strength=c.local_strength;

@@ -20,6 +20,8 @@ hdrer_status hdrer_project_create(const char* root,const char* const* paths,size
  * planar geometry and feather composition inside the merge stage.
  * Direct panorama methods 3 (sRGB) and 4 (matched-exposure RAW) instead
  * require 2..16 singletons. Output is a 16-bit sRGB panorama.png.
+ * Composite panorama methods 5 (sRGB) and 6 (RAW) use multiple groups
+ * with explicit composites.v1 rows and output 16-bit panorama.png, not HDR.
  * Existing single-angle projects remain compatible. */
 hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method);
@@ -36,7 +38,10 @@ hdrer_status hdrer_project_create_calibrated(const char* root,const char* const*
     const hdrer_rotation_camera* intrinsics,const hdrer_lens_distortion* distortion);
 /* Experimental SDR stack: 2..16 equal-exposure compatible JPEG/PNG inputs.
  * Add 10 to the stack mode for linear RAW input.
- * mode: 0 average, 1 majority, 2 clean plate. Uses inverse sRGB.
+ * mode: 0 average, 1 majority, 2 clean plate (equal exposure required);
+ * 3 additive, 4 lighten, 5 darken, 6 median, 7 well-exposed weighted blend,
+ * 8 screen (display composites; no radiance normalization). Additive sums
+ * remain unclipped in float EXR, while display exports report clipping.
  * Output master/stack.png is 16-bit SDR, never panorama.hdr. */
 hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode);
 /* Stage order: register, calibrate, merge/compose, master, preview.

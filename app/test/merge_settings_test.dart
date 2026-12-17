@@ -30,6 +30,17 @@ void main() {
       encodeBracketSettings([first, second], .5));
   });
 
+  test('compositing mode selection is independent from HDR algorithms', () {
+    const a = MergeSettings(algorithm: MergeAlgorithm.additive, outputEv: -1);
+    const b = MergeSettings(algorithm: MergeAlgorithm.screen);
+    expect(a.algorithm.isHdr, isFalse);
+    expect(a.algorithm.stackMode, 3);
+    expect(MergeAlgorithm.fromStack(1), MergeAlgorithm.majority);
+    expect(MergeSettings.fromJson(a.toJson()).algorithm, MergeAlgorithm.additive);
+    expect(encodeStackSettings(a), '1.0 1.0 -1.0\n');
+    expect(encodeCompositeSettings([a, b], 0), '2 0.0\n1.0 1.0 3\n1.0 1.0 8\n');
+  });
+
   testWidgets('settings reset and apply only on confirmation', (tester) async {
     MergeSettings? result;
     final initial = const MergeSettings(outputEv: 2, feather: false);

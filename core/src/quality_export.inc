@@ -81,7 +81,7 @@ void write_tiff(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t 
         if(hdr)check(hdrer_tone_u16(bgr+start*3,mask+start,crop.w,key,ev,codes.data()));
         else for(size_t j=0;j<size_t(crop.w)*3;++j){
             float v=bgr[start*3+j];require(std::isfinite(v));
-            v=std::clamp(v,0.f,1.f);
+            v=std::clamp(v*std::exp2(ev),0.f,1.f);
             codes[j]=uint16_t(std::lround(65535*(v<=.0031308f?12.92f*v:1.055f*std::pow(v,1.f/2.4f)-.055f)));
         }
         row.clear();

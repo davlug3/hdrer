@@ -345,6 +345,20 @@ def stack_project_test(lib,progress,cancel):
         assert lib.hdrer_project_reset(r,2)==0
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
         assert lib.hdrer_project_run(r,2,progress,None)==0
+        # Metadata-free display compositing: preserve unclipped additive float.
+        plain=parent/"plain.png"
+        assert cv.imwrite(str(plain),base)
+        duplicate=(C.c_char_p*3)(bytes(plain),bytes(plain),bytes(plain))
+        added=parent/"added"
+        assert lib.hdrer_project_create_stack(bytes(added),duplicate,3,3)==0
+        (added/"stack.v1").write_text("0 1 -2")
+        for stage in range(5):
+            assert lib.hdrer_project_run(bytes(added),stage,progress,None)==0,stage
+        linear=np.fromfile(added/"merge/hdr.f32",np.float32).reshape(base.shape)
+        assert linear.max()>1
+        display=cv.imread(str(added/"master/stack.png"),cv.IMREAD_UNCHANGED)
+        assert display.dtype==np.uint16 and display.max()<65535
+        assert not (added/"master/panorama.hdr").exists()
 
 def grouped_project_test(lib,callback,progress,cancel):
     lib.hdrer_project_create_grouped.argtypes=[C.c_char_p,C.POINTER(C.c_char_p),C.c_size_t,C.POINTER(C.c_uint32),C.c_size_t,C.c_int]
@@ -374,6 +388,16 @@ def grouped_project_test(lib,callback,progress,cancel):
         image=cv.imread(str(direct/"master/panorama.png"),cv.IMREAD_UNCHANGED)
         assert image.dtype==np.uint16 and 670<=image.shape[1]<=690
         assert (direct/"merge/quality-0.txt").exists()
+        compound=parent/'compound'
+        assert lib.hdrer_project_create_grouped(bytes(compound),array,4,groups,2,5)==0
+        (compound/'composites.v1').write_text('2 0\n0 1 3\n0 1 -1\n')
+        assert lib.hdrer_project_run(bytes(compound),0,progress,None)!=0
+        (compound/'composites.v1').write_text('2 0\n0 1 3\n0 1 8\n')
+        for stage in range(5):
+            assert lib.hdrer_project_run(bytes(compound),stage,progress,None)==0,stage
+        comp=cv.imread(str(compound/'master/panorama.png'),cv.IMREAD_UNCHANGED)
+        assert comp.dtype==np.uint16 and 670<=comp.shape[1]<=690
+        assert not (compound/'master/panorama.hdr').exists()
         lib.hdrer_project_export_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int]
         tiff=parent/"quality.tiff";exr=parent/"quality.exr"
         assert lib.hdrer_project_export_v1(bytes(direct),bytes(tiff),1,1)==0

@@ -2,9 +2,21 @@
 enum MergeAlgorithm {
   reference('Reference deghost'),
   consensus('Consensus deghost'),
-  staticHdr('Static weighted HDR');
-  const MergeAlgorithm(this.label);
+  staticHdr('Static weighted HDR'),
+  average('Average stack', 0),
+  majority('Consensus stack', 1),
+  cleanPlate('Clean plate', 2),
+  additive('Additive · sum', 3),
+  lighten('Lighten · maximum', 4),
+  darken('Darken · minimum', 5),
+  median('Median stack', 6),
+  exposureBlend('Well-exposed blend', 7),
+  screen('Screen blend', 8);
+  const MergeAlgorithm(this.label, [this.stackMode = -1]);
   final String label;
+  final int stackMode;
+  bool get isHdr => stackMode < 0;
+  static MergeAlgorithm fromStack(int mode) => values.firstWhere((a) => a.stackMode == mode, orElse: () => consensus);
 }
 
 class MergeSettings {
@@ -64,3 +76,9 @@ class MergeSettings {
 // Per-angle display EV never enters the grouped radiance render.
 String encodeBracketSettings(List<MergeSettings> angles, double outputEv) =>
     '${angles.length} $outputEv\n${angles.map((a) => a.bracketRow).join('\n')}\n';
+
+String encodeStackSettings(MergeSettings settings) =>
+    '${settings.localStrength} ${settings.motionTolerance} ${settings.outputEv}\n';
+
+String encodeCompositeSettings(List<MergeSettings> angles, double outputEv) =>
+    '${angles.length} $outputEv\n${angles.map((a) => '${a.localStrength} ${a.motionTolerance} ${a.algorithm.stackMode}').join('\n')}\n';

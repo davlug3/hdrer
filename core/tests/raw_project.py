@@ -140,6 +140,13 @@ def test(lib, root):
         run(panorama, stage)
     assert int((panorama/'merge/size.txt').read_text().split()[0]) > 800
     assert (panorama/'merge/raw-stats-1.txt').is_file()
+    composite=root/'composite'
+    assert lib.hdrer_project_create_grouped(bytes(composite),sources,4,groups,2,6)==0
+    (composite/'composites.v1').write_text('2 0\n0 1 3\n0 1 7\n')
+    for stage in range(5):
+        run(composite,stage)
+    assert (composite/'master/panorama.png').is_file()
+    assert not (composite/'master/panorama.hdr').exists()
     direct = root/'single-raw'
     singles = (C.c_char_p*2)(bytes(files[0]),bytes(other[0]))
     assert lib.hdrer_project_create_grouped(bytes(direct),singles,2,(C.c_uint32*2)(1,1),2,4)==0
