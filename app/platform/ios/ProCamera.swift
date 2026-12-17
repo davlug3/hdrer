@@ -10,6 +10,8 @@ final class ProCameraFactory: NSObject, FlutterPlatformViewFactory {
     static func install(_ registry: FlutterPluginRegistry) {
         guard let registrar = registry.registrar(forPlugin: "HDRerProCamera") else { return }
         registrar.register(ProCameraFactory(registrar.messenger()), withId: proCameraID)
+        registrar.register(ProVideoFactory(registrar.messenger()), withId: "hdrer/pro-video")
+        registrar.register(VideoReviewFactory(registrar.messenger()), withId: "hdrer/video-review")
     }
     func create(withFrame frame: CGRect, viewIdentifier id: Int64,
                 arguments args: Any?) -> FlutterPlatformView {

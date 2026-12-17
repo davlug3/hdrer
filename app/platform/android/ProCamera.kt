@@ -19,15 +19,18 @@ import java.io.FileOutputStream
 import org.json.JSONObject
 
 private const val CAMERA = "hdrer/pro-camera"
+private const val VIDEO = "hdrer/pro-video"
 
 class MainActivity : FlutterActivity() {
     private var permission: ((Boolean) -> Unit)? = null
-    fun authorize(callback: (Boolean) -> Unit) {
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    fun authorize(callback: (Boolean) -> Unit) = authorizePermission(Manifest.permission.CAMERA, callback)
+    fun authorizeAudio(callback: (Boolean) -> Unit) = authorizePermission(Manifest.permission.RECORD_AUDIO, callback)
+    private fun authorizePermission(name: String, callback: (Boolean) -> Unit) {
+        if (checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED)
             return callback(true)
         if (permission != null) return callback(false)
         permission = callback
-        requestPermissions(arrayOf(Manifest.permission.CAMERA), 7142)
+        requestPermissions(arrayOf(name), 7142)
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, grants: IntArray) {
@@ -46,6 +49,17 @@ class MainActivity : FlutterActivity() {
                 override fun create(context: Context, id: Int, args: Any?): PlatformView =
                     RawCamera(this@MainActivity, context,
                         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "$CAMERA/$id"))
+            })
+        flutterEngine.platformViewsController.registry.registerViewFactory(VIDEO,
+            object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                override fun create(context: Context, id: Int, args: Any?): PlatformView =
+                    VideoCamera(this@MainActivity, context,
+                        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "$VIDEO/$id"))
+            })
+        flutterEngine.platformViewsController.registry.registerViewFactory("hdrer/video-review",
+            object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                override fun create(context: Context, id: Int, args: Any?): PlatformView =
+                    VideoReviewView(context, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/video-review/$id"))
             })
     }
 }

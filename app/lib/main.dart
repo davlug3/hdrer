@@ -14,6 +14,7 @@ import 'studio_workspace.dart';
 import 'raw_formats.dart';
 import 'pro_camera.dart';
 import 'saved_captures.dart';
+import 'saved_videos.dart';
 import 'package:haptic_feedback/haptic_feedback.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pub_semver/pub_semver.dart';
@@ -856,6 +857,8 @@ class _StudioState extends State<Studio> {
       if (Platform.isAndroid || Platform.isIOS) ...[
         FilledButton.tonalIcon(onPressed: busy ? null : () => captureFromCamera(), icon: const Icon(Icons.camera_alt_outlined), label: const Text('+ Camera')),
         TextButton.icon(onPressed: busy ? null : () => captureFromCamera(saved: true), icon: const Icon(Icons.photo_library_outlined), label: const Text('Saved captures')),
+        TextButton.icon(onPressed: busy ? null : () => Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const SavedVideos())),
+          icon: const Icon(Icons.videocam_outlined), label: const Text('Videos')),
       ],
       DropdownButton<int>(value:stack,items:const [
         DropdownMenuItem(value:-1,child:Text('Default: HDR brackets')),
