@@ -1,4 +1,4 @@
-name: Flutter mobile migration
+name: Android Build
 on:
   workflow_dispatch:
   push:
@@ -91,35 +91,4 @@ jobs:
         with:
           name: HDRer-Flutter-Android-Debug
           path: app/build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-  ios:
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - run: sh mobile/fetch-libraw.sh
-      - run: sh mobile/fetch-opencv.sh ios
-      - working-directory: app
-        run: |
-          flutter config --no-enable-swift-package-manager
-          flutter create --empty --platforms=ios --org com.hdrer --project-name hdrer_studio --no-pub .
-          flutter pub get
-          if [ ! -f ios/Podfile ]; then
-            flutter build ios --config-only --no-codesign
-          fi
-          python platform/configure.py ios
-          flutter build ios --release --no-codesign
-          for symbol in hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_analyze_paths hdrer_raw_version_v1 hdrer_raw_preview_v1 hdrer_project_export_v1 hdrer_project_view_v3 hdrer_project_gpu_proof_v1; do
-            nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_${symbol}$"
-          done
-          mkdir -p Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -qry HDRer-Flutter-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HDRer-Flutter-iOS
-          path: app/HDRer-Flutter-unsigned.ipa
           if-no-files-found: error
