@@ -249,6 +249,13 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
                                 h, a.step, H.val, &stats));
       save(dir / "alignment.txt", std::to_string(stats.inliers) +
            " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
+      BracketWarp residual;
+      if(c.best&&!c.direct){
+        Map reference_flags(out / std::to_string(ref) / "mask.u8");
+        cv::Mat reference(h,w,CV_8UC3,target->data), reference_ok(h,w,CV_8U,reference_flags.data);
+        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);
+      }
+      save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
       size_t covered = 0;
       for (int y = 0; y < h; y += 32) {
         int rows = std::min(32, h - y);
@@ -257,6 +264,18 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
             valid(rows, w, CV_8U, mask.ptr<uint8_t>() + off);
         cv::Mat cov(rows, w, CV_8U, coverage.ptr<uint8_t>() + off);
         auto T = cv::Matx33d(1, 0, 0, 0, 1, -y, 0, 0, 1) * H;
+        if(residual.active()){
+          cv::Mat mx,my;
+          bracket_coordinates(residual,H.inv(),w,y,rows,mx,my);
+          cv::remap(src,dst,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+          cv::remap(ok,valid,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+          cv::compare(valid,255,valid,cv::CMP_EQ);
+          bracket_geometry(mx,my,src.size(),cov);
+          cv::bitwise_and(valid,cov,valid);
+          covered+=cv::countNonZero(cov);
+          tick(cb,ctx,n,c.count);
+          continue;
+        }
         cv::warpPerspective(src, dst, T, dst.size(), cv::INTER_LINEAR);
         // Distinguish sensor clipping from missing geometric coverage.
         cv::warpPerspective(ok, valid, T, dst.size(), cv::INTER_LINEAR,

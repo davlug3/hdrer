@@ -81,12 +81,12 @@ class RenderPlan {
       }
       sources.add(files);
     }
-    final registration = jsonEncode([1, sources, method, stack,
+    final registration = jsonEncode([2, sources, method, stack,
       if (method == 2 && stack >= 0) edits]);
     final key = jsonEncode([registration, projection, config.focalRatio,
       config.lensProfile, edits, 2, balance, level]);
     final angles = <String, String>{};
-    final angleKeys = [for (final group in sources) jsonEncode([1,[group],method,-1])];
+    final angleKeys = [for (final group in sources) jsonEncode([2,[group],method,-1])];
     Directory? seed;
     await for (final entry in parent.list(followLinks: false)) {
       if (entry is! Directory) continue;

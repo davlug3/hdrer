@@ -180,6 +180,7 @@ double score(const cv::Mat& im){
     cv::Scalar m,d;cv::meanStdDev(sharp,m,d);
     return std::log1p(d[0]*d[0])*usable;
 }
+#include "bracket_alignment.inc"
 #include "raw_project.inc"
 void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer_project_progress cb,void* ctx){
 #ifdef HDRER_WITH_LIBRAW
@@ -205,10 +206,15 @@ void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer
                 double H[9];hdrer_registration_info info{};
                 if(hdrer_register_pair(a.data,a.cols,a.rows,a.step,b.data,w,h,b.step,H,&info)!=HDRER_OK){failed=true;break;}
                 save(dir/"alignment.txt",std::to_string(info.inliers)+" inliers, median error "+std::to_string(info.median_error_proxy_px)+" proxy px");
+                BracketWarp residual;
+                cv::Matx33d global(H);
+                if(c.best&&!c.direct)residual=estimate_bracket_warp(a,b,global);
+                save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
                 size_t valid=0;
                 for(uint32_t first=0;first<h;first+=32){
                     uint32_t rows=std::min(32u,h-first);size_t offset=size_t(first)*w;
-                    check(hdrer_warp_rows(a.data,a.cols,a.rows,a.step,w,h,H,first,rows,color.ptr<uint8_t>()+offset*3,mask.ptr<uint8_t>()+offset));
+                    if(residual.active())warp_bracket_u8(a,global,residual,w,h,first,rows,color.ptr<uint8_t>()+offset*3,mask.ptr<uint8_t>()+offset);
+                    else check(hdrer_warp_rows(a.data,a.cols,a.rows,a.step,w,h,H,first,rows,color.ptr<uint8_t>()+offset*3,mask.ptr<uint8_t>()+offset));
                     for(size_t j=0;j<size_t(rows)*w;++j)valid+=mask.ptr<uint8_t>()[offset+j]!=0;
                     tick(cb,ctx,uint32_t(c.count*(attempt+1)+i),uint32_t(c.count*4));
                 }
