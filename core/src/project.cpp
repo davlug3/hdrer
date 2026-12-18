@@ -19,6 +19,8 @@
 #include <limits>
 #ifdef HDRER_WITH_LIBRAW
 #include <libraw/libraw.h>
+#include <pthread.h>
+#include <exception>
 #include "raw_metadata.h"
 #include <zlib.h>
 #endif
