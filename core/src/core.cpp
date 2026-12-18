@@ -80,7 +80,7 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         develop(i,o.value);
         for(size_t c=0;c<3;++c){
             float v=std::max(o.value[c],epsilon);
-            if(o.well>12&&p.anchor_score>12&&
+            if(algorithm!=2&&o.well>12&&p.anchor_score>12&&
                std::abs(std::log2(std::max(original[c],epsilon))-std::log2(std::max(originalAnchor[c],epsilon)))>stops)p.motion=1;
             numerator[c]+=std::log(v)*weight;
         }
@@ -149,6 +149,23 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
         if(!std::isfinite(max_lut/f.seconds))return HDRER_NUMERIC_ERROR;
     }
     try{
+        // Static HDR has no motion mask or halo. Stream directly to output.
+        if(algorithm==2){
+            hdrer_merge_stats total{};
+            for(uint32_t y=first;y<first+rows;++y)
+                for(uint32_t x=0;x<width;++x){
+                    const auto p=reconstruct(frames,count,lut,reference,x,y,width,height,stops,edits,algorithm);
+                    if(!valid_color(p.result))return HDRER_NUMERIC_ERROR;
+                    const size_t dst=size_t(y-first)*width+x;
+                    std::copy(p.result.begin(),p.result.end(),output+dst*3);
+                    coverage[dst]=p.covered;
+                    total.covered_pixels+=p.covered;
+                    total.missing_channels+=p.missing;
+                    total.no_coherent_pixels+=p.no_coherent;
+                }
+            if(stats)*stats=total;
+            return HDRER_OK;
+        }
         uint32_t top=first>3?first-3:0,bottom=std::min(height,first+rows+3);
         std::vector<Pixel> pixels(size_t(bottom-top)*width);
         for(uint32_t y=top;y<bottom;++y)

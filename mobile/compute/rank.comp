@@ -4,6 +4,8 @@ layout(local_size_x=64) in;
 layout(std430,binding=0) buffer Tile { uint data[]; };
 void main(){
     uint id=gl_GlobalInvocationID.x;
+#define HDRER_FLOAT(v) uintBitsToFloat(v)
+#define HDRER_BITS(v) floatBitsToUint(v)
 #define HDRER_KERNEL(body) body
 #include "rank.inc"
 }

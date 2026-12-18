@@ -9,9 +9,16 @@ struct Host {
     void thread(unsigned id){
         using uint=uint32_t;
         auto* data=words();
+using std::max; using std::log; using std::exp;
+        auto as_float=[](uint32_t v){float x; std::memcpy(&x,&v,4); return x;};
+        auto as_bits=[](float v){uint32_t x; std::memcpy(&x,&v,4); return x;};
+#define HDRER_FLOAT(v) as_float(v)
+#define HDRER_BITS(v) as_bits(v)
 #define HDRER_KERNEL(body) body
 #include "../../mobile/compute/rank.inc"
 #undef HDRER_KERNEL
+#undef HDRER_FLOAT
+#undef HDRER_BITS
     }
     bool run(unsigned n){
         for(unsigned i=0;i<n+63;++i)thread(i);
@@ -48,6 +55,24 @@ int main(){
                cpu!=gpu||a!=b)return 3;
 #endif
         }
+    // Exercise HDR shader with unequal weights, missing observations and HDR values.
+    Host hdr;
+    auto* words=hdr.words();
+    auto bits=[](float v){uint32_t u; std::memcpy(&u,&v,4); return u;};
+    auto value=[](uint32_t u){float v; std::memcpy(&v,&u,4); return v;};
+    words[0]=2; words[1]=3; words[2]=100;
+    for(unsigned f=0;f<3;++f){
+        auto* in=words+4+8*f;
+        for(unsigned c=0;c<3;++c)in[c]=bits(f==0?4.f:16.f);
+        in[3]=bits(f==0?1.f:f==1?3.f:0.f);
+        in[7]=0;
+    }
+    if(!hdr.run(2))return 6;
+    auto* result=words+4+4*3*2;
+    for(unsigned c=0;c<3;++c)
+        if(std::abs(value(result[c])-std::sqrt(128.f))>1e-5f)return 7;
+    if(value(result[3])!=4.f||result[7]!=1||result[15]!=2)return 8;
+    for(unsigned c=0;c<4;++c)if(result[8+c]!=0)return 9;
     Host host;
     masks[stride]=1;
     input[3*stride]=std::numeric_limits<float>::infinity();

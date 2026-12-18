@@ -2,7 +2,10 @@
 #include "dispatch.h"
 
 namespace {
-#define HDRER_KERNEL(body) #body
+#define HDRER_KERNEL_STRING(body) #body
+#define HDRER_KERNEL(body) HDRER_KERNEL_STRING(body)
+#define HDRER_FLOAT(v) as_type<float>(v)
+#define HDRER_BITS(v) as_type<uint>(v)
 constexpr char source[] =
     "#include <metal_stdlib>\nusing namespace metal;\n"
     "kernel void rankStack(device uint* data [[buffer(0)]],"
