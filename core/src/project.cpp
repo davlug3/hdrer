@@ -19,6 +19,7 @@
 #include <limits>
 #ifdef HDRER_WITH_LIBRAW
 #include <libraw/libraw.h>
+#include "raw_metadata.h"
 #include <zlib.h>
 #endif
 extern "C" int hdrer_raw_version_v1(){

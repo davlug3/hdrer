@@ -11,7 +11,7 @@ int hdrer_raw_version_v1(void);
 /* Optional OpenCV/POSIX workflow. New private app-owned directory only.
  * Source paths are copied; original files are never modified.
  * Method 0: calibrated Debevec; 1: explicit standard inverse sRGB.
- * Method 2: linear DNG/NEF/ARW/CR2/CR3/RAF via LibRaw. Never mix input types.
+ * Method 2: linear compatible integer CFA RAW via LibRaw. Never mix input types.
  * 2..16 JPEG/PNG or supported RAW inputs, compatible EXIF shutter brackets. */
 hdrer_status hdrer_project_create(const char* root,const char* const* paths,size_t count,int method);
 /* Explicit consecutive angle groups, 2..16 brackets per group, <=64

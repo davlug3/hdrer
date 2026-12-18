@@ -13,7 +13,7 @@ struct RawProfile {
     const auto maker = d.idata.maker_index;
     const std::string codec(unpack);
     xtrans = d.idata.filters == LIBRAW_XTRANS;
-    require(d.idata.filters > 1000 || xtrans);
+    if(!(d.idata.filters > 1000 || xtrans))throw Failure("Unsupported non-Bayer/non-X-Trans sensor layout");
     // Retain the original DNG/NEF cache identifiers. Gate new formats by
     // decoder and sensor layout even for extensionless project copies.
     if (d.idata.dng_version && !xtrans)
@@ -36,7 +36,7 @@ struct RawProfile {
              codec == "fuji_compressed_load_raw()")
       format = "RAF";
     else
-      throw Failure("Unsupported RAW sensor or compression");
+      format = "CFA-" + std::to_string(maker) + "-" + std::to_string(d.idata.filters) + "-" + codec;
     auto &s = d.sizes;
     require(s.width && s.height && s.raw_width <= 32766 &&
             s.raw_height <= 32766 &&
@@ -78,6 +78,7 @@ struct RawProfile {
 RawProfile open_raw(LibRaw &decoder, const fs::path &path) {
   const int code=decoder.open_file(path.c_str());
   if(code!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw: ")+libraw_strerror(code));
+  hdrer_recover_dng_exposure(decoder,path.c_str());
   RawProfile p;
   p.read(decoder);
   return p;
@@ -144,8 +145,9 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
   p.gamm[0] = p.gamm[1] = 1;
   p.user_flip = 0;
   std::copy_n(profile.wb, 4, p.user_mul);
-  require(decoder.unpack() == LIBRAW_SUCCESS && d.rawdata.raw_image &&
-          d.sizes.raw_pitch >= 2u * s.raw_width);
+  const int unpack_status=decoder.unpack();
+  if(unpack_status!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw unpack: ")+libraw_strerror(unpack_status));
+  if(!d.rawdata.raw_image||d.sizes.raw_pitch<2u*s.raw_width)throw Failure("Unsupported RAW sample storage: expected integer CFA mosaic");
   cv::Mat clean(s.height, s.width, CV_8U);
   for (int y = 0; y < s.height; y++) {
     auto row = d.rawdata.raw_image +

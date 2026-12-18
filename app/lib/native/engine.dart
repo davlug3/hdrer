@@ -279,7 +279,12 @@ class Engine {
         ffi.nullptr,
       );
       if (code != 0) {
-        throw StateError('Analysis failed ($code)');
+        var detail = '';
+        try {
+          final diagnostic = _eng.dylib.lookupFunction<ffi.Pointer<Utf8> Function(), ffi.Pointer<Utf8> Function()>('hdrer_analysis_error_v1')();
+          if (diagnostic != ffi.nullptr) detail = diagnostic.toDartString();
+        } catch (_) {}
+        throw StateError('Analysis failed ($code). $detail');
       }
       final r = report.ref;
       final groups = List.generate(r.group_count, (_) => <String>[]);

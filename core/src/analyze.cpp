@@ -11,16 +11,22 @@
 #include <memory>
 #include <vector>
 #include <new>
+#include <string>
+#include <stdexcept>
+static thread_local std::string analysis_error;
+extern "C" const char* hdrer_analysis_error_v1(){return analysis_error.c_str();}
 #ifdef HDRER_WITH_LIBRAW
 #include <libraw/libraw.h>
+#include "raw_metadata.h"
 #include <cstdio>
 
 // Use the sensor image, not the potentially cropped embedded JPEG.
 static bool raw_proxy(const char* path, hdrer_photo_info& meta, cv::Mat& proxy) {
     LibRaw decoder;
-    if(decoder.open_file(path)!=LIBRAW_SUCCESS)return false;
+    int rc=decoder.open_file(path); if(rc!=LIBRAW_SUCCESS)throw std::runtime_error(std::string("LibRaw open: ")+libraw_strerror(rc));
+    hdrer_recover_dng_exposure(decoder,path);
     auto& d=decoder.imgdata;
-    if(!(d.other.shutter>0&&d.other.iso_speed>0&&d.other.aperture>0))return false;
+    if(!(d.other.shutter>0&&d.other.iso_speed>0&&d.other.aperture>0))throw std::runtime_error("Missing or invalid shutter, ISO or aperture metadata");
     meta={};
     meta.width=d.sizes.flip&4?d.sizes.height:d.sizes.width;
     meta.height=d.sizes.flip&4?d.sizes.width:d.sizes.height;
@@ -31,7 +37,8 @@ static bool raw_proxy(const char* path, hdrer_photo_info& meta, cv::Mat& proxy) 
     meta.present=HDRER_EXIF_SHUTTER|HDRER_EXIF_APERTURE|HDRER_EXIF_ISO|HDRER_EXIF_MAKE|HDRER_EXIF_MODEL;
     if(d.other.focal_len>0){meta.focal_mm=d.other.focal_len;meta.present|=HDRER_EXIF_FOCAL;}
     d.params.half_size=1;d.params.output_bps=8;d.params.use_camera_wb=1;
-    if(decoder.unpack()!=LIBRAW_SUCCESS||decoder.dcraw_process()!=LIBRAW_SUCCESS)return false;
+    rc=decoder.unpack(); if(rc!=LIBRAW_SUCCESS)throw std::runtime_error(std::string("LibRaw unpack: ")+libraw_strerror(rc));
+    rc=decoder.dcraw_process(); if(rc!=LIBRAW_SUCCESS)throw std::runtime_error(std::string("LibRaw process: ")+libraw_strerror(rc));
     int error=0;
     std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)>
         im(decoder.dcraw_make_mem_image(&error),LibRaw::dcraw_clear_mem);
@@ -67,6 +74,7 @@ bool near_identity(const double* h,uint32_t w,uint32_t height){
 }
 extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t count,
     uint32_t* ids,uint32_t* duplicates,hdrer_analysis* report,hdrer_project_progress cb,void* ctx){
+    analysis_error.clear();
     if(!paths||!ids||!duplicates||!report||count<2||count>24)return HDRER_INVALID_ARGUMENT;
     try{
         std::vector<Input> photos(count);
@@ -77,6 +85,7 @@ extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t coun
         auto tick=[&](){return !cb||!cb(ctx,done,total);};
         if(!tick())return HDRER_NUMERIC_ERROR;
         for(size_t i=0;i<count;++i){
+            analysis_error="Frame "+std::to_string(i+1)+(paths[i]?" ("+std::filesystem::path(paths[i]).filename().string()+")":"")+": ";
             if(!paths[i]||!std::filesystem::is_regular_file(paths[i]))return HDRER_INVALID_ARGUMENT;
             auto& p=photos[i];p.size=std::filesystem::file_size(paths[i]);
             if(!p.size||p.size>256u*1024u*1024u)return HDRER_INVALID_ARGUMENT;
@@ -93,7 +102,7 @@ extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t coun
 #ifdef HDRER_WITH_LIBRAW
                 if(hdrer_photo_metadata(bytes.data(),bytes.size(),&p.meta)!=HDRER_OK){
                     std::vector<uint8_t>().swap(bytes);
-                    if(!raw_proxy(paths[i],p.meta,p.proxy))return HDRER_INVALID_ARGUMENT;
+                    if(!raw_proxy(paths[i],p.meta,p.proxy)){analysis_error+="Unsupported RAW preview output";return HDRER_INVALID_ARGUMENT;}
                 }else
 #endif
                 {
@@ -173,5 +182,6 @@ extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t coun
         done=total;if(!tick())return HDRER_NUMERIC_ERROR;
         *report=result;return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(const std::exception& e){analysis_error+=e.what();return HDRER_INVALID_ARGUMENT;}
     catch(...){return HDRER_NUMERIC_ERROR;}
 }

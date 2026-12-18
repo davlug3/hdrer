@@ -471,9 +471,9 @@ class _StudioState extends State<Studio> {
     if (rawMode && !Engine.hasRaw()) throw StateError('This build does not include LibRaw.');
 
     final allowedExts = switch (_formatFilter) {
-      1 => ['dng', 'nef', 'arw', 'cr2', 'cr3', 'raf'],
+      1 => rawExtensions.toList(),
       2 => ['jpg', 'jpeg', 'png'],
-      _ => ['jpg', 'jpeg', 'png', 'dng', 'nef', 'arw', 'cr2', 'cr3', 'raf'],
+      _ => ['jpg', 'jpeg', 'png', ...rawExtensions],
     };
     final picked = await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:allowedExts);
     if (picked == null) { return; }
@@ -1142,7 +1142,7 @@ class _StudioState extends State<Studio> {
         value: _formatFilter,
         items: const [
           DropdownMenuItem(value: 0, child: Text('Format: RAW / JPG / PNG')),
-          DropdownMenuItem(value: 1, child: Text('Format: RAW (DNG/NEF/ARW/CR2/CR3/RAF)')),
+          DropdownMenuItem(value: 1, child: Text('Format: RAW (LibRaw compatible)')),
           DropdownMenuItem(value: 2, child: Text('Format: JPG / PNG')),
         ],
         onChanged: busy ? null : (v) { if (v != null) { setState(() { _formatFilter = v; }); } },

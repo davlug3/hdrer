@@ -17,6 +17,7 @@ typedef struct hdrer_analysis {
  * Suggestions require compatible EXIF and complete pairwise groups.
  * Multi-angle HDR also requires a verified connected proxy panorama.
  * No project is created; review grouping before processing. */
+const char* hdrer_analysis_error_v1(void);
 hdrer_status hdrer_analyze_paths(const char* const* paths,size_t count,
     uint32_t* group_ids,uint32_t* duplicate_of,hdrer_analysis* report,
     hdrer_project_progress progress,void* context);
