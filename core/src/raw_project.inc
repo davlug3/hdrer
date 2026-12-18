@@ -122,7 +122,7 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
 }
 // Keep the camera channels in 16 bits until after demosaicing. Scaling by
 // the largest daylight coefficient reserves white-balance headroom.
-void develop_raw(const fs::path &root, size_t index, float seconds,
+void develop_raw_impl(const fs::path &root, size_t index, float seconds,
                  cv::Mat &linear, cv::Mat &valid, cv::Mat &proxy) {
   LibRaw decoder;
   auto profile = open_raw(decoder, input(root, index));
@@ -148,15 +148,16 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
   note("RAW: unpacking sensor mosaic");
   const int unpack_status=decoder.unpack();
   if(unpack_status!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw unpack: ")+libraw_strerror(unpack_status));
-  if(!d.rawdata.raw_image||d.sizes.raw_pitch<2u*s.raw_width)throw Failure("Unsupported RAW sample storage: expected integer CFA mosaic");
-  if(d.sizes.raw_pitch%2 || s.width+s.left_margin>d.sizes.raw_width ||
-      s.height+s.top_margin>d.sizes.raw_height)
+  const auto &storage=d.rawdata.sizes;
+  if(!d.rawdata.raw_image||storage.raw_pitch<2u*storage.raw_width)throw Failure("Unsupported RAW sample storage: expected integer CFA mosaic");
+  if(storage.raw_pitch%2 || s.width+s.left_margin>storage.raw_width ||
+      s.height+s.top_margin>storage.raw_height)
     throw Failure("RAW mosaic bounds invalid after unpack");
   note("RAW: building sensor clipping mask");
   cv::Mat clean(s.height, s.width, CV_8U);
   for (int y = 0; y < s.height; y++) {
     auto row = d.rawdata.raw_image +
-               size_t(y + s.top_margin) * (d.sizes.raw_pitch / 2) +
+               size_t(y + s.top_margin) * (storage.raw_pitch / 2) +
                s.left_margin;
     auto mask = clean.ptr<uint8_t>(y);
     for (int x = 0; x < s.width; x++)
@@ -202,6 +203,40 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
             cv::saturate_cast<uint8_t>(255 * std::sqrt(std::max(0.f, value)));
       }
     }
+}
+// LibRaw full-resolution demosaicing must not depend on the Dart FFI
+// caller's native stack size. Keep processing sequential and preserve AHD.
+void develop_raw(const fs::path &root, size_t index, float seconds,
+                 cv::Mat &linear, cv::Mat &valid, cv::Mat &proxy) {
+#if defined(__ANDROID__)
+  struct Work {
+    const fs::path &root;
+    size_t index;
+    float seconds;
+    cv::Mat &linear, &valid, &proxy;
+    StatusReporter *reporter;
+    std::exception_ptr error;
+  } work{root,index,seconds,linear,valid,proxy,current_status,{}};
+  pthread_attr_t attr;
+  if(pthread_attr_init(&attr)!=0)throw Failure("Cannot initialize RAW worker");
+  const int stack_status=pthread_attr_setstacksize(&attr,16u*1024u*1024u);
+  if(stack_status!=0){pthread_attr_destroy(&attr);throw Failure("Cannot allocate RAW worker stack");}
+  pthread_t worker;
+  const int start=pthread_create(&worker,&attr,[](void *arg)->void*{
+    auto &w=*static_cast<Work*>(arg);
+    current_status=w.reporter;
+    try{develop_raw_impl(w.root,w.index,w.seconds,w.linear,w.valid,w.proxy);}
+    catch(...){w.error=std::current_exception();}
+    current_status=nullptr;
+    return nullptr;
+  },&work);
+  pthread_attr_destroy(&attr);
+  if(start!=0)throw Failure("Cannot start RAW worker");
+  pthread_join(worker,nullptr);
+  if(work.error)std::rethrow_exception(work.error);
+#else
+  develop_raw_impl(root,index,seconds,linear,valid,proxy);
+#endif
 }
 #endif
 void project_info(const fs::path &root, size_t i, int method,
