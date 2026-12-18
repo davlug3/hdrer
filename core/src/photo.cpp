@@ -113,7 +113,18 @@ extern "C" hdrer_status hdrer_photo_decode(const uint8_t* bytes,size_t size,hdre
     try{
         auto im=cv::imdecode(cv::Mat(1,int(size),CV_8U,const_cast<uint8_t*>(bytes)),
             cv::IMREAD_COLOR|cv::IMREAD_IGNORE_ORIENTATION);
-        if(im.empty()||im.type()!=CV_8UC3||uint32_t(im.cols)!=meta.width||uint32_t(im.rows)!=meta.height)
+        if(im.empty()||im.type()!=CV_8UC3)return HDRER_INVALID_ARGUMENT;
+        switch(meta.orientation){
+        case 2: cv::flip(im,im,1);break;
+        case 3: cv::rotate(im,im,cv::ROTATE_180);break;
+        case 4: cv::flip(im,im,0);break;
+        case 5: cv::transpose(im,im);break;
+        case 6: cv::rotate(im,im,cv::ROTATE_90_CLOCKWISE);break;
+        case 7: cv::transpose(im,im);cv::flip(im,im,-1);break;
+        case 8: cv::rotate(im,im,cv::ROTATE_90_COUNTERCLOCKWISE);break;
+        default: break;
+        }
+        if(uint32_t(im.cols)!=meta.width||uint32_t(im.rows)!=meta.height)
             return HDRER_INVALID_ARGUMENT;
         *photo=new hdrer_photo{im};return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
