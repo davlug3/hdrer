@@ -1,8 +1,0 @@
-cmake_minimum_required(VERSION 3.22)
-project(hdrer_android LANGUAGES C CXX)
-set(HDRER_WITH_OPENCV ON CACHE BOOL "" FORCE)
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-add_subdirectory(../../../../../core ${CMAKE_CURRENT_BINARY_DIR}/core)
-add_library(hdrer_jni SHARED bridge.cpp)
-target_link_libraries(hdrer_jni PRIVATE hdrer_core)
-target_compile_features(hdrer_jni PRIVATE cxx_std_17)

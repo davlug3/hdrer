@@ -20,6 +20,8 @@ Android APKs can be installed directly; iOS unsigned IPA builds require signing 
 
 ## Build Android (ARM64)
 
+The Flutter project in `app/` is the only Android application. The former standalone root `android/` project is retired.
+
 Requires Flutter stable, Python 3, JDK 17, Android SDK command-line tools and a shell (Linux/WSL).
 
 ```sh

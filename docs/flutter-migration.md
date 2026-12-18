@@ -1,5 +1,7 @@
 # Flutter migration
 
+The standalone root `android/` application is retired. Android builds now use `app/` exclusively. The original source remains in Git history; the standalone iOS application is retained for now. The acceptance gates below record the original migration plan, not a claim that device parity is verified.
+
 Preserve core C++17 / OpenCV 5.1, Python reference, native Android and native iOS. Add app/ as the shared Flutter frontend. Build a shared native library on Android with the existing CMake project and export the C ABI; on iOS link the static core into the Runner and retain its FFI symbols. No network processing.
 
 Acceptance gates:

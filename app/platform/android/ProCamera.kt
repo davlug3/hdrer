@@ -59,6 +59,7 @@ class MainActivity : FlutterActivity() {
                     metrics["totalRam"] = mem.totalMem
                     metrics["availableRam"] = mem.availMem
                 }
+                metrics.putAll(readGpuStats())
                 reply.success(metrics)
             } catch (e: Exception) { reply.error("resources", e.message, null) }
         }
@@ -79,6 +80,54 @@ class MainActivity : FlutterActivity() {
                 override fun create(context: Context, id: Int, args: Any?): PlatformView =
                     VideoReviewView(context, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/video-review/$id"))
             })
+    }
+
+    /** Read GPU utilization from sysfs. Tries Qualcomm KGSL paths first, then generic devfreq. */
+    private fun readGpuStats(): Map<String, Any> {
+        val result = mutableMapOf<String, Any>()
+        val kgslBusyPaths = listOf(
+            "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+            "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_busy_percentage"
+        )
+        for (path in kgslBusyPaths) {
+            val busy = readSysfsInt(path)
+            if (busy != null) {
+                result["gpuBusyPercent"] = busy
+                break
+            }
+        }
+        if (!result.containsKey("gpuBusyPercent")) {
+            val devfreqDirs = listOf(
+                "/sys/class/devfreq",
+                "/sys/class/kgsl/kgsl-3d0/devfreq"
+            )
+            for (dirPath in devfreqDirs) {
+                val dir = java.io.File(dirPath)
+                val files = dir.listFiles() ?: continue
+                for (child in files) {
+                    val cur = readSysfsLong("${child.path}/cur_freq")
+                    val max = readSysfsLong("${child.path}/max_freq")
+                    if (cur != null && max != null && max > 0) {
+                        result["gpuBusyPercent"] = ((cur.toDouble() / max) * 100).toInt()
+                        break
+                    }
+                }
+                if (result.containsKey("gpuBusyPercent")) break
+            }
+        }
+        return result
+    }
+
+    private fun readSysfsInt(path: String): Int? {
+        return readSysfsLong(path)?.toInt()
+    }
+
+    private fun readSysfsLong(path: String): Long? {
+        return try {
+            java.io.File(path).readText().trim().toLongOrNull()
+        } catch (_: Exception) {
+            null
+        }
     }
 }
 

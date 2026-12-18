@@ -107,7 +107,7 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
   final clock = Stopwatch()..start();
   Timer? timer;
   bool pending = false, foreground = true, details = false;
-  int? lastCpu, lastTime, ram, peak, totalRam, availableRam, free, totalStorage;
+  int? lastCpu, lastTime, ram, peak, totalRam, availableRam, free, totalStorage, gpuBusy;
   double? cpu;
 
   @override
@@ -165,6 +165,7 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
       ram = rss; peak = maxRss;
       totalRam = number('totalRam'); availableRam = number('availableRam');
       free = number('freeBytes'); totalStorage = number('totalBytes');
+      gpuBusy = number('gpuBusyPercent');
     });
   }
 
@@ -220,6 +221,8 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
                         Expanded(child: Text('RAM ${resourceSize(ram)}',
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
+                        Expanded(child: Text('GPU ${gpuBusy == null ? '—' : '${gpuBusy}%'}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
                         Expanded(child: Text('Free ${resourceSize(free)}',
                           textAlign: TextAlign.end, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
                         const SizedBox(width: 4),
@@ -228,7 +231,7 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
                       if (details) ...[
                         Text('App CPU · all ${Platform.numberOfProcessors} logical cores · App RAM (RSS)',
                           style: theme.textTheme.labelSmall),
-                        Text('Peak ${resourceSize(peak)} · Device RAM ${resourceSize(totalRam)}${availableRam == null ? '' : ' · Available ${resourceSize(availableRam)}'}',
+                        Text('GPU ${gpuBusy == null ? 'unavailable' : '${gpuBusy}%'} utilization · Peak ${resourceSize(peak)} · Device RAM ${resourceSize(totalRam)}${availableRam == null ? '' : ' · Available ${resourceSize(availableRam)}'}',
                           style: theme.textTheme.labelSmall),
                         Text('App volume: ${resourceSize(free)} free / ${resourceSize(totalStorage)} total',
                           style: theme.textTheme.labelSmall),
