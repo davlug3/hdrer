@@ -73,6 +73,14 @@ int main(){
         if(std::abs(value(result[c])-std::sqrt(128.f))>1e-5f)return 7;
     if(value(result[3])!=4.f||result[7]!=1||result[15]!=2)return 8;
     for(unsigned c=0;c<4;++c)if(result[8+c]!=0)return 9;
+#ifdef HDRER_TEST_ICD
+    // Compare the real Vulkan dispatch against the host HDR shader.
+    words[0]=2; words[1]=3; words[2]=100;
+    if(!hdrer::compute_hdr_tile(words,2,3))return 10;
+    for(unsigned c=0;c<3;++c)
+        if(std::abs(value(result[c])-std::sqrt(128.f))>1e-4f)return 11;
+    if(value(result[3])!=4.f||result[7]!=1||result[15]!=2)return 12;
+#endif
     Host host;
     masks[stride]=1;
     input[3*stride]=std::numeric_limits<float>::infinity();

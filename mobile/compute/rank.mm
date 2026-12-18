@@ -57,3 +57,8 @@ bool hdrer::compute_stack(const hdrer_stack_frame* frames,size_t count,unsigned 
         catch(...){return false;}
     }
 }
+
+bool hdrer::compute_hdr_tile(uint32_t* words,unsigned pixels,unsigned count) noexcept {
+    try {return submit_hdr_tile<MetalRank>(words,pixels,count);}
+    catch(...){return false;}
+}

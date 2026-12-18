@@ -1,5 +1,8 @@
 #include "photo_edits.h"
 #include "consensus_anchor.h"
+#ifdef HDRER_STACK_COMPUTE
+#include "stack_compute.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -149,6 +152,52 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
         if(!std::isfinite(max_lut/f.seconds))return HDRER_NUMERIC_ERROR;
     }
     try{
+#ifdef HDRER_STACK_COMPUTE
+        // Initially accelerate only unedited static brackets. CPU handles
+        // uncovered/clipped pixels and remains the fallback for any failed tile.
+        if(algorithm==2&&!edits&&count>=3&&count<=16&&uint64_t(width)*rows>=8192){
+            const unsigned total_pixels=width*rows;
+            std::vector<uint32_t> words(4+size_t(4*count+8)*std::min(total_pixels,rank_tile));
+            hdrer_merge_stats total{};
+            bool success=true;
+            auto bits=[](float v){uint32_t u; std::memcpy(&u,&v,4); return u;};
+            auto value=[](uint32_t u){float v; std::memcpy(&v,&u,4); return v;};
+            for(unsigned base=0;base<total_pixels&&success;base+=rank_tile){
+                unsigned n=std::min(rank_tile,total_pixels-base);
+                for(size_t k=0;k<count;++k){
+                    size_t f=k==0?reference:k<=reference?k-1:k;
+                    for(unsigned i=0;i<n;++i){
+                        unsigned x=(base+i)%width,y=first+(base+i)/width;
+                        auto o=observe(frames[f],lut,x,y);
+                        auto* dst=words.data()+4+4*(k*n+i);
+                        for(unsigned c=0;c<3;++c)dst[c]=bits(o.value[c]);
+                        float w=float(o.well)/127.f;
+                        dst[3]=bits(o.good?w*w:0.f);
+                    }
+                }
+                if(!compute_hdr_tile(words.data(),n,unsigned(count))){success=false;break;}
+                auto* result=words.data()+4+4*count*n;
+                for(unsigned i=0;i<n;++i){
+                    unsigned x=(base+i)%width,y=first+(base+i)/width;
+                    size_t dst=base+i;
+                    if(value(result[8*i+3])>0){
+                        for(unsigned c=0;c<3;++c)output[3*dst+c]=value(result[8*i+c]);
+                        coverage[dst]=1;
+                        ++total.covered_pixels;
+                    }else{
+                        auto p=reconstruct(frames,count,lut,reference,x,y,width,height,stops,nullptr,algorithm);
+                        if(!valid_color(p.result))return HDRER_NUMERIC_ERROR;
+                        std::copy(p.result.begin(),p.result.end(),output+3*dst);
+                        coverage[dst]=p.covered;
+                        total.covered_pixels+=p.covered;
+                        total.missing_channels+=p.missing;
+                        total.no_coherent_pixels+=p.no_coherent;
+                    }
+                }
+            }
+            if(success){if(stats)*stats=total;return HDRER_OK;}
+        }
+#endif
         // Static HDR has no motion mask or halo. Stream directly to output.
         if(algorithm==2){
             hdrer_merge_stats total{};

@@ -4,6 +4,32 @@
 #include <cstdio>
 
 namespace hdrer {
+// Dispatch a prepared HDR tile using the existing bounded buffer.
+template<class Device>
+bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count){
+    if(!words||!pixels||pixels>rank_tile||!count||count>16)return false;
+    static std::mutex mutex;
+    std::unique_lock<std::mutex> lock(mutex,std::try_to_lock);
+    if(!lock)return false;
+    static Device gpu;
+    auto* data=gpu.words();
+    if(!data)return false;
+    const size_t input=4+size_t(4)*count*pixels;
+    std::copy_n(words,input,data);
+    data[0]=pixels; data[1]=count; data[2]=100;
+    auto* result=data+input;
+    for(unsigned i=0;i<pixels;++i)result[8*i+7]=0;
+    if(!gpu.run(pixels))return false;
+    for(unsigned i=0;i<pixels;++i){
+        if(result[8*i+7]!=i+1)return false;
+        for(unsigned c=0;c<4;++c){
+            float v; std::memcpy(&v,result+8*i+c,4);
+            if(!std::isfinite(v)||v<0)return false;
+        }
+    }
+    std::copy_n(result,size_t(8)*pixels,words+input);
+    return true;
+}
 template<class Device>
 bool submit_rank(const hdrer_stack_frame* frames,size_t count,unsigned width,
                  unsigned first,unsigned rows,hdrer_stack_mode mode,float* out,uint8_t* mask){
