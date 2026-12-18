@@ -4,14 +4,23 @@
 #include <cstdio>
 
 namespace hdrer {
+// Share one device and mapped buffer across HDR and stacking.
+template<class Device> struct ComputeContext {
+    std::mutex mutex;
+    Device gpu;
+};
+template<class Device> ComputeContext<Device>& compute_context(){
+    static ComputeContext<Device> context;
+    return context;
+}
 // Dispatch a prepared HDR tile using the existing bounded buffer.
 template<class Device>
 bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count){
     if(!words||!pixels||pixels>rank_tile||!count||count>16)return false;
-    static std::mutex mutex;
-    std::unique_lock<std::mutex> lock(mutex,std::try_to_lock);
+    auto& context=compute_context<Device>();
+    std::unique_lock<std::mutex> lock(context.mutex,std::try_to_lock);
     if(!lock)return false;
-    static Device gpu;
+    auto& gpu=context.gpu;
     auto* data=gpu.words();
     if(!data)return false;
     const size_t input=4+size_t(4)*count*pixels;
@@ -33,10 +42,10 @@ bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count){
 template<class Device>
 bool submit_rank(const hdrer_stack_frame* frames,size_t count,unsigned width,
                  unsigned first,unsigned rows,hdrer_stack_mode mode,float* out,uint8_t* mask){
-    static std::mutex mutex;
-    std::unique_lock<std::mutex> lock(mutex,std::try_to_lock);
+    auto& context=compute_context<Device>();
+    std::unique_lock<std::mutex> lock(context.mutex,std::try_to_lock);
     if(!lock)return false;
-    static Device gpu;
+    auto& gpu=context.gpu;
     // One small known-answer check per mode. Calling the public scalar
     // implementation here stays below its dispatch threshold.
     static unsigned verified=0;

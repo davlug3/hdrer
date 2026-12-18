@@ -1,5 +1,6 @@
 #include "../../mobile/compute/dispatch.h"
 #include <vector>
+#include "../src/photo_edits.h"
 #include <limits>
 #include <cstdio>
 
@@ -81,6 +82,32 @@ int main(){
         if(std::abs(value(result[c])-std::sqrt(128.f))>1e-4f)return 11;
     if(value(result[3])!=4.f||result[7]!=1||result[15]!=2)return 12;
 #endif
+    // Compare production static HDR strips against single-row CPU reference.
+    {
+        constexpr unsigned W=521,H=70,N=W*H;
+        std::vector<uint8_t> raw(3*N*3),valid(3*N),cpuMask(N),gpuMask(N);
+        std::vector<float> cpuHDR(3*N),gpuHDR(3*N);
+        float lut[768]; hdrer_frame bracket[3];
+        for(unsigned i=0;i<768;++i)lut[i]=float(i/3+1)/256.f;
+        for(unsigned f=0;f<3;++f){
+            bracket[f]={raw.data()+3*N*f,valid.data()+N*f,3*W,W,float(1u<<f)/100.f};
+            for(unsigned i=0;i<N;++i){
+                valid[N*f+i]=(i%17 && (i+f)%5)?255:0;
+                for(unsigned c=0;c<3;++c)raw[3*(N*f+i)+c]=(i%13==0)?255:uint8_t((i*(f+1)+c*13)%256);
+            }
+        }
+        hdrer_merge_stats expected{},actual{};
+        for(unsigned y=0;y<H;++y){
+            hdrer_merge_stats row{};
+            if(hdrer::merge_edited(bracket,3,W,H,y,1,lut,1,.4f,cpuHDR.data()+3*W*y,cpuMask.data()+W*y,&row,nullptr,false,2)!=HDRER_OK)return 13;
+            expected.covered_pixels+=row.covered_pixels;
+            expected.missing_channels+=row.missing_channels;
+            expected.no_coherent_pixels+=row.no_coherent_pixels;
+        }
+        if(hdrer::merge_edited(bracket,3,W,H,0,H,lut,1,.4f,gpuHDR.data(),gpuMask.data(),&actual,nullptr,false,2)!=HDRER_OK)return 14;
+        if(cpuMask!=gpuMask||expected.covered_pixels!=actual.covered_pixels||expected.missing_channels!=actual.missing_channels||expected.no_coherent_pixels!=actual.no_coherent_pixels||actual.motion_pixels)return 15;
+        for(unsigned i=0;i<3*N;++i)if(std::abs(cpuHDR[i]-gpuHDR[i])>1e-5f*std::max(1.f,cpuHDR[i]))return 16;
+    }
     Host host;
     masks[stride]=1;
     input[3*stride]=std::numeric_limits<float>::infinity();
