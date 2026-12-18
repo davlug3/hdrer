@@ -107,7 +107,6 @@ extern "C" hdrer_status hdrer_analyze_paths(const char* const* paths,size_t coun
 #endif
                 {
                 if(hdrer_photo_metadata(bytes.data(),bytes.size(),&p.meta)!=HDRER_OK){analysis_error+="Image metadata parsing failed";return HDRER_INVALID_ARGUMENT;}
-                if(p.meta.orientation!=0&&p.meta.orientation!=1){analysis_error+="Unsupported EXIF orientation "+std::to_string(p.meta.orientation);return HDRER_INVALID_ARGUMENT;}
                 hdrer_photo* raw=nullptr;
                 auto status=hdrer_photo_decode(bytes.data(),bytes.size(),&raw);
                 if(status!=HDRER_OK){analysis_error+="Image decoding failed (status "+std::to_string(status)+")";return status;}
