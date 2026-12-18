@@ -44,6 +44,23 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/diagnostics").setMethodCallHandler { call, reply ->
+            if (call.method != "previousExit") { reply.notImplemented(); return@setMethodCallHandler }
+            try {
+                val am = getSystemService(android.app.ActivityManager::class.java)
+                val exit = if (Build.VERSION.SDK_INT >= 30)
+                    am?.getHistoricalProcessExitReasons(packageName, 0, 1)?.firstOrNull()
+                else null
+                reply.success(if (Build.VERSION.SDK_INT >= 30 && exit != null) mapOf(
+                    "timestamp" to exit.timestamp,
+                    "reason" to exit.reason,
+                    "status" to exit.status,
+                    "pssKiB" to exit.pss,
+                    "rssKiB" to exit.rss,
+                    "importance" to exit.importance
+                ) else null)
+            } catch (e: Exception) { reply.error("diagnostics", e.message, null) }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/resources").setMethodCallHandler { call, reply ->
             if (call.method != "sample") { reply.notImplemented(); return@setMethodCallHandler }
             try {
@@ -59,6 +76,8 @@ class MainActivity : FlutterActivity() {
                     metrics["totalRam"] = mem.totalMem
                     metrics["availableRam"] = mem.availMem
                 }
+                metrics["nativeHeapBytes"] = Debug.getNativeHeapAllocatedSize()
+                metrics["lowMemory"] = mem.lowMemory
                 metrics.putAll(readGpuStats())
                 reply.success(metrics)
             } catch (e: Exception) { reply.error("resources", e.message, null) }
