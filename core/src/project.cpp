@@ -1070,8 +1070,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
                 require(fs::file_size(paths[i])<=256u*1024u*1024u);
                 require(fs::copy_file(paths[i],input(r,i)));
                 try{project_info(r,i,composite?method-4:direct?method-2:method,info[i]);}catch(const std::exception& e){throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): "+e.what());}
-                // No silent orientation mismatch: first prototype requires normal orientation.
-                if(info[i].orientation!=0&&info[i].orientation!=1)throw Failure("Frame "+std::to_string(i+1)+": unsupported EXIF orientation "+std::to_string(info[i].orientation));
+                // JPEG/PNG decoding normalizes EXIF orientation.
             }
             if(intrinsics){
                 size_t offset=0;
@@ -1141,7 +1140,7 @@ extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* 
                 require(paths[i]&&fs::is_regular_file(paths[i])&&fs::file_size(paths[i])<=256u*1024u*1024u);
                 require(fs::copy_file(paths[i],input(r,i)));
                 try{project_info(r,i,method,info[i]);}catch(const std::exception& e){throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): "+e.what());}
-                if(info[i].orientation!=0&&info[i].orientation!=1)throw Failure("Frame "+std::to_string(i+1)+": unsupported EXIF orientation "+std::to_string(info[i].orientation));
+                // JPEG/PNG decoding normalizes EXIF orientation.
                 require(info[i].width==info[0].width&&info[i].height==info[0].height);
             }
             // Display composites do not infer exposure or normalize radiance.
