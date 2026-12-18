@@ -61,6 +61,7 @@ bool rank_tiles(Backend& gpu,const hdrer_stack_frame* frames,size_t count,
     return true;
 }
 bool compute_hdr_tile(uint32_t*,unsigned,unsigned) noexcept;
+bool compute_motion_tile(uint32_t*,unsigned,unsigned) noexcept;
 bool compute_stack(const hdrer_stack_frame*,size_t,unsigned,unsigned,unsigned,
                    hdrer_stack_mode,float*,uint8_t*) noexcept;
 }

@@ -94,6 +94,11 @@ int main(){
     const unsigned expectedMotion[]={0,1,0,0}, expectedQuality[]={192,192,64,0};
     for(unsigned i=0;i<4;++i)
         if(result[8*i]!=expectedMotion[i]||result[8*i+1]!=expectedQuality[i]||result[8*i+7]!=i+1)return 18;
+#ifdef HDRER_TEST_ICD
+    if(!hdrer::compute_motion_tile(words,4,3))return 19;
+    for(unsigned i=0;i<4;++i)
+        if(result[8*i]!=expectedMotion[i]||result[8*i+1]!=expectedQuality[i]||result[8*i+7]!=i+1)return 20;
+#endif
     // Compare production static HDR strips against single-row CPU reference.
     {
         constexpr unsigned W=521,H=70,N=W*H;
@@ -119,6 +124,36 @@ int main(){
         if(hdrer::merge_edited(bracket,3,W,H,0,H,lut,1,.4f,gpuHDR.data(),gpuMask.data(),&actual,nullptr,false,2)!=HDRER_OK)return 14;
         if(cpuMask!=gpuMask||expected.covered_pixels!=actual.covered_pixels||expected.missing_channels!=actual.missing_channels||expected.no_coherent_pixels!=actual.no_coherent_pixels||actual.motion_pixels)return 15;
         for(unsigned i=0;i<3*N;++i)if(std::abs(cpuHDR[i]-gpuHDR[i])>1e-5f*std::max(1.f,cpuHDR[i]))return 16;
+    }
+    // Motion-aware strip parity including halo boundaries and feathering.
+    {
+        constexpr unsigned W=521,H=70,N=W*H;
+        std::vector<uint8_t> raw(9*N),valid(3*N,255),a(N),b(N);
+        std::vector<float> cpu(3*N),gpu(3*N);
+        hdrer_frame frames[3]; float lut[768];
+        for(unsigned i=0;i<768;++i)lut[i]=float(i/3+1)/256.f;
+        for(unsigned f=0;f<3;++f){
+            frames[f]={raw.data()+3*N*f,valid.data()+N*f,3*W,W,float(1u<<f)};
+            for(unsigned i=0;i<N;++i){
+                unsigned x=i%W,y=i/W;
+                unsigned v=(20+(x+y)%30)*(1u<<f)-1;
+                if(f==1&&x>100&&x<160&&y>20&&y<45)v+=70;
+                if(i%97==0)v=255;
+                if(i%113==0)valid[f*N+i]=0;
+                for(unsigned c=0;c<3;++c)raw[3*(f*N+i)+c]=uint8_t(v);
+            }
+        }
+        for(int algorithm:{0,1})for(bool feather:{false,true}){
+            hdrer_merge_stats expected{},actual{};
+            for(unsigned y=0;y<H;++y){
+                hdrer_merge_stats row{};
+                if(hdrer::merge_edited(frames,3,W,H,y,1,lut,1,.4f,cpu.data()+3*W*y,a.data()+W*y,&row,nullptr,feather,algorithm)!=HDRER_OK)return 21;
+                expected.covered_pixels+=row.covered_pixels;expected.motion_pixels+=row.motion_pixels;
+                expected.missing_channels+=row.missing_channels;expected.no_coherent_pixels+=row.no_coherent_pixels;
+            }
+            if(hdrer::merge_edited(frames,3,W,H,0,H,lut,1,.4f,gpu.data(),b.data(),&actual,nullptr,feather,algorithm)!=HDRER_OK)return 22;
+            if(a!=b||cpu!=gpu||expected.covered_pixels!=actual.covered_pixels||expected.motion_pixels!=actual.motion_pixels||expected.missing_channels!=actual.missing_channels||expected.no_coherent_pixels!=actual.no_coherent_pixels)return 23;
+        }
     }
     Host host;
     masks[stride]=1;

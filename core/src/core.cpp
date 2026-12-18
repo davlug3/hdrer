@@ -41,7 +41,7 @@ Observation observe(const hdrer_frame& f,const float* lut,uint32_t x,uint32_t y)
 }
 
 Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
-                  size_t reference,uint32_t x,uint32_t y,uint32_t width,uint32_t height,float stops,const hdrer::PhotoEdit* edits,int algorithm) {
+                  size_t reference,uint32_t x,uint32_t y,uint32_t width,uint32_t height,float stops,const hdrer::PhotoEdit* edits,int algorithm,int classified=-1) {
     Pixel p{};
     Color fallback{},numerator{},originalAnchor{};
     std::array<bool,3> recoverable{};
@@ -83,12 +83,13 @@ Pixel reconstruct(const hdrer_frame* frames,size_t count,const float* lut,
         develop(i,o.value);
         for(size_t c=0;c<3;++c){
             float v=std::max(o.value[c],epsilon);
-            if(algorithm!=2&&o.well>12&&p.anchor_score>12&&
+            if(classified<0&&algorithm!=2&&o.well>12&&p.anchor_score>12&&
                std::abs(std::log2(std::max(original[c],epsilon))-std::log2(std::max(originalAnchor[c],epsilon)))>stops)p.motion=1;
             numerator[c]+=std::log(v)*weight;
         }
         denominator+=weight;
     }
+    if(classified>=0)p.motion=uint8_t(classified);
     // Only contested pixels need the extra consensus search. Keep the
     // original reference on tied support or without a strict majority.
     if(algorithm==1&&p.motion&&count>=3){
@@ -217,6 +218,34 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
         }
         uint32_t top=first>3?first-3:0,bottom=std::min(height,first+rows+3);
         std::vector<Pixel> pixels(size_t(bottom-top)*width);
+        bool classified=false;
+#ifdef HDRER_STACK_COMPUTE
+        if(!edits&&count>=3&&count<=16&&pixels.size()>=8192){
+            try {
+                std::vector<uint32_t> words(4+size_t(4*count+8)*std::min<size_t>(pixels.size(),rank_tile));
+                auto bits=[](float v){uint32_t u;std::memcpy(&u,&v,4);return u;};
+                classified=true;
+                for(size_t base=0;base<pixels.size();base+=rank_tile){
+                    unsigned n=unsigned(std::min<size_t>(rank_tile,pixels.size()-base));
+                    words[3]=bits(stops);
+                    for(size_t k=0;k<count;++k){
+                        size_t f=k==0?reference:k<=reference?k-1:k;
+                        for(unsigned i=0;i<n;++i){
+                            auto o=observe(frames[f],lut,(base+i)%width,top+(base+i)/width);
+                            auto* dst=words.data()+4+4*(k*n+i);
+                            for(unsigned c=0;c<3;++c)dst[c]=bits(o.value[c]);
+                            dst[3]=o.good?unsigned(o.well):0u;
+                        }
+                    }
+                    if(!compute_motion_tile(words.data(),n,unsigned(count))){classified=false;break;}
+                    auto* result=words.data()+4+4*count*n;
+                    for(unsigned i=0;i<n;++i)
+                        pixels[base+i]=reconstruct(frames,count,lut,reference,(base+i)%width,top+(base+i)/width,width,height,stops,edits,algorithm,int(result[8*i]));
+                }
+            }catch(const std::bad_alloc&){classified=false;}
+        }
+#endif
+        if(!classified)
         for(uint32_t y=top;y<bottom;++y)
             for(uint32_t x=0;x<width;++x)
                 pixels[size_t(y-top)*width+x]=reconstruct(frames,count,lut,reference,x,y,width,height,stops,edits,algorithm);

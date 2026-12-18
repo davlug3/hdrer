@@ -15,8 +15,8 @@ template<class Device> ComputeContext<Device>& compute_context(){
 }
 // Dispatch a prepared HDR tile using the existing bounded buffer.
 template<class Device>
-bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count){
-    if(!words||!pixels||pixels>rank_tile||!count||count>16)return false;
+bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count,unsigned mode=100){
+    if((mode!=100&&mode!=101)||!words||!pixels||pixels>rank_tile||!count||count>16)return false;
     auto& context=compute_context<Device>();
     std::unique_lock<std::mutex> lock(context.mutex,std::try_to_lock);
     if(!lock)return false;
@@ -25,12 +25,13 @@ bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count){
     if(!data)return false;
     const size_t input=4+size_t(4)*count*pixels;
     std::copy_n(words,input,data);
-    data[0]=pixels; data[1]=count; data[2]=100;
+    data[0]=pixels; data[1]=count; data[2]=mode;
     auto* result=data+input;
     for(unsigned i=0;i<pixels;++i)result[8*i+7]=0;
     if(!gpu.run(pixels))return false;
     for(unsigned i=0;i<pixels;++i){
         if(result[8*i+7]!=i+1)return false;
+        if(mode==101){if(result[8*i]>1||result[8*i+1]>255)return false;continue;}
         for(unsigned c=0;c<4;++c){
             float v; std::memcpy(&v,result+8*i+c,4);
             if(!std::isfinite(v)||v<0)return false;

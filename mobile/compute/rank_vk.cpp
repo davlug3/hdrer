@@ -162,3 +162,9 @@ bool hdrer::compute_hdr_tile(uint32_t* words,unsigned pixels,unsigned count) noe
     try {return submit_hdr_tile<VulkanRank>(words,pixels,count);}
     catch(...){return false;}
 }
+
+namespace hdrer {
+bool compute_motion_tile(uint32_t* words,unsigned pixels,unsigned count) noexcept {
+    try {return submit_hdr_tile<VulkanRank>(words,pixels,count,101);} catch(...){return false;}
+}
+}
