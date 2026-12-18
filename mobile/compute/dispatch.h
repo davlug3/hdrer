@@ -31,8 +31,8 @@ bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count,unsigned mod
     if(!gpu.run(pixels))return false;
     for(unsigned i=0;i<pixels;++i){
         if(result[8*i+7]!=i+1)return false;
-        if(mode==101){if(result[8*i]>1||result[8*i+1]>255)return false;continue;}
-        for(unsigned c=0;c<4;++c){
+        if(mode==101&& (result[8*i]>1||result[8*i+1]>255))return false;
+        for(unsigned c=mode==101?2u:0u;c<(mode==101?6u:4u);++c){
             float v; std::memcpy(&v,result+8*i+c,4);
             if(!std::isfinite(v)||v<0)return false;
         }
