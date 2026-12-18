@@ -10,7 +10,7 @@ struct Host {
     void thread(unsigned id){
         using uint=uint32_t;
         auto* data=words();
-using std::max; using std::log; using std::exp;
+using std::max; using std::log; using std::exp; using std::log2; using std::abs;
         auto as_float=[](uint32_t v){float x; std::memcpy(&x,&v,4); return x;};
         auto as_bits=[](float v){uint32_t x; std::memcpy(&x,&v,4); return x;};
 #define HDRER_FLOAT(v) as_float(v)
@@ -82,6 +82,18 @@ int main(){
         if(std::abs(value(result[c])-std::sqrt(128.f))>1e-4f)return 11;
     if(value(result[3])!=4.f||result[7]!=1||result[15]!=2)return 12;
 #endif
+    // Motion: consistent, contested, clipped, and uncovered samples.
+    words[0]=4; words[1]=3; words[2]=101; words[3]=bits(.5f);
+    for(unsigned f=0;f<3;++f)for(unsigned i=0;i<4;++i){
+        auto* in=words+4+4*(4*f+i);
+        for(unsigned c=0;c<3;++c)in[c]=bits(f==1&&i==1?8.f:2.f);
+        in[3]=i==3?0u:i==2&&f==0?0u:64u;
+    }
+    if(!hdr.run(4))return 17;
+    result=words+4+4*3*4;
+    const unsigned expectedMotion[]={0,1,0,0}, expectedQuality[]={192,192,64,0};
+    for(unsigned i=0;i<4;++i)
+        if(result[8*i]!=expectedMotion[i]||result[8*i+1]!=expectedQuality[i]||result[8*i+7]!=i+1)return 18;
     // Compare production static HDR strips against single-row CPU reference.
     {
         constexpr unsigned W=521,H=70,N=W*H;
