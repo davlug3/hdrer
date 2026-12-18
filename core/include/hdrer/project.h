@@ -24,6 +24,8 @@ hdrer_status hdrer_project_create(const char* root,const char* const* paths,size
  * Composite panorama methods 5 (sRGB) and 6 (RAW) use multiple groups
  * with explicit composites.v1 rows and output 16-bit panorama.png, not HDR.
  * Existing single-angle projects remain compatible. */
+/* Thread-local diagnostic from the most recent project creation. */
+const char* hdrer_project_create_error_v1(void);
 hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,
     const uint32_t* group_sizes,size_t group_count,int method);
 /* Experimental partial rotational panorama. projection: 0 spherical,

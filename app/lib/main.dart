@@ -180,6 +180,7 @@ class _StudioState extends State<Studio> {
   List<String> projects = [];
   double progress = 0;
   ActivityLease? _activity;
+  bool taskFailed = false;
   String status = 'Ready. Select or create a project in Projects.';
   final stages = ['Register photos', 'Calibrate response', 'Merge / stitch', 'Write master', 'Generate preview'];
 
@@ -308,6 +309,7 @@ class _StudioState extends State<Studio> {
     for (final row in data['groups']) {
       final g = AngleMergeGroup(angleLabel: row['label'],
         photoPaths: (row['paths'] as List).cast<String>().map(w.resolve).toList());
+      if (row['note'] is String && (row['note'] as String).startsWith('Failed:')) g.note = row['note'] as String;
       g.settings = MergeSettings.fromJson(row['settings'] ?? data['mergeSettings']);
       if (data['mergeSelectionVersion'] != 1 && data['stack'] is int && data['stack'] >= 0) {
         g.settings = g.settings!.copyWith(algorithm: MergeAlgorithm.fromStack(data['stack']));
@@ -398,7 +400,7 @@ class _StudioState extends State<Studio> {
   Future<void> task(Future<void> Function() action, {String label = 'Working', bool showLoading = true}) async {
     if (busy) { return; }
 
-    setState(() { busy = true; progress = 0; });
+    setState(() { busy = true; progress = 0; taskFailed = false; });
     final activity = showLoading ? GlobalActivity.begin(label) : null;
     _activity = activity;
     final clock = Stopwatch()..start();
@@ -412,7 +414,7 @@ class _StudioState extends State<Studio> {
     } catch (e) {
       DiagnosticLog.event('task', 'Failed: $e');
       await HapticsHelper.error();
-      if (mounted) { setState(() => status = e.toString()); }
+      if (mounted) { setState(() { status = e.toString(); taskFailed = true; }); }
 
     } finally {
       sampler.cancel();
@@ -896,11 +898,16 @@ class _StudioState extends State<Studio> {
 
   Future<void> mergeAngleGroup(int index) => task(() async {
     final group=_angleGroups[index];
+    try {
     final settings=angleSettings(group).copyWith(outputEv: 0);
     final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:settings.algorithm.stackMode,settings:settings);
     final path=await plan.cached((await ensureWorkspace()).folder);
     await prepareDevelopment(path, angleDevelopment(group));
     await render(path,hdr:plan.stack<0,group:group,through:stepProcessing?0:null);
+    } catch (e) {
+      if (mounted) setState(() => group.note = 'Failed: $e');
+      rethrow;
+    }
   }, label: 'Merging angle');
 
   Future<void> runStitch({required StitchSourceMode sourceMode}) => task(() async {
@@ -1184,7 +1191,7 @@ class _StudioState extends State<Studio> {
           Row(children: [
             Text(_angleGroups[gIdx].angleLabel, style: Theme.of(context).textTheme.titleMedium),
             const Spacer(),
-            Text(_angleGroups[gIdx].merged ? 'Merged' : 'Pending', style: monoStyle.copyWith(fontSize: 12, color: _angleGroups[gIdx].merged ? StudioColors.accentSuccess : StudioColors.textMuted)),
+            Text(_angleGroups[gIdx].note.startsWith('Failed:') ? 'Failed' : _angleGroups[gIdx].merged ? 'Merged' : 'Pending', style: monoStyle.copyWith(fontSize: 12, color: _angleGroups[gIdx].note.startsWith('Failed:') ? StudioColors.accentDanger : _angleGroups[gIdx].merged ? StudioColors.accentSuccess : StudioColors.textMuted)),
           ]),
           const SizedBox(height: 6),
           Text('${_angleGroups[gIdx].photoPaths.length} photo(s) · ${_angleGroups[gIdx].note}'),
@@ -1390,9 +1397,9 @@ class _StudioState extends State<Studio> {
         children: [
           Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Container(width: 8, height: 8, decoration: BoxDecoration(color: busy ? StudioColors.accentPrimary : StudioColors.accentSuccess, shape: BoxShape.circle)),
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: busy ? StudioColors.accentPrimary : taskFailed ? StudioColors.accentDanger : StudioColors.accentSuccess, shape: BoxShape.circle)),
               const SizedBox(width: 8),
-              Text(busy ? 'BENCH ACTIVE' : 'NOMINAL', style: monoStyle.copyWith(fontSize: 11, color: StudioColors.textAccent)),
+              Text(busy ? 'BENCH ACTIVE' : taskFailed ? 'ERROR' : 'NOMINAL', style: monoStyle.copyWith(fontSize: 11, color: StudioColors.textAccent)),
               const Spacer(),
               Text(root == null ? 'NO PROJECT' : root!.split('/').last, style: monoStyle.copyWith(fontSize: 11, color: StudioColors.textMuted)),
             ]),

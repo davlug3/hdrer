@@ -379,18 +379,13 @@ class Engine {
           method,
         );
       }
-      if (code != 0 && (method == 2 || method == 4 || method == 6)) {
-        throw StateError(
-          'RAW import failed. Check camera model, compression and sensor '
-          'type. Use one RAW format with matching camera, ISO and aperture. '
-          'Check shutter times for the selected workflow.',
-        );
-      }
       if (code != 0) {
-        throw StateError(
-          'Project rejected (native status $code). Check photo metadata '
-          'and grouping.',
-        );
+        var detail = '';
+        try {
+          final diagnostic = _eng.dylib.lookupFunction<ffi.Pointer<Utf8> Function(), ffi.Pointer<Utf8> Function()>('hdrer_project_create_error_v1')();
+          if (diagnostic != ffi.nullptr) detail = diagnostic.toDartString();
+        } catch (_) { /* Older native libraries lack this optional diagnostic. */ }
+        throw StateError('Project rejected (native status $code). ${detail.isEmpty ? "Check input files, exposure metadata and grouping." : detail}');
       }
     });
   });

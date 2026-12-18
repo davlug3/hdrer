@@ -1040,7 +1040,19 @@ void preview(const fs::path& root,const fs::path& out,Size s,float ev,hdrer_proj
     fs::remove(out/"scratch.u16");
 }
 }
+static thread_local std::string create_error;
+extern "C" const char* hdrer_project_create_error_v1(){return create_error.c_str();}
+static void validate_create_exposure(const std::vector<hdrer_photo_info>& info,const char* const* paths){
+    for(size_t i=0;i<info.size();++i){
+        float t=0; if(hdrer_photo_exposure_schedule(&info[i],1,&t)!=HDRER_OK)
+            throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): missing or invalid exposure metadata");
+        if(i){hdrer_photo_info pair[]={info[0],info[i]};float times[2];
+            if(hdrer_photo_exposure_schedule(pair,2,times)!=HDRER_OK)
+                throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): exposure metadata incompatible with frame 1");}
+    }
+}
 static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio,const hdrer_rotation_camera* intrinsics=nullptr,const hdrer_lens_distortion* distortion=nullptr){
+    create_error.clear();
     if(!root||!paths||!groups||!group_count||group_count>16||count<2||count>64||(method<0||method>6))return HDRER_INVALID_ARGUMENT;
     const bool direct=method==3||method==4, composite=method>=5;
     if(composite&&group_count<2)return HDRER_INVALID_ARGUMENT;
@@ -1056,7 +1068,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
                 require(paths[i]&&fs::is_regular_file(paths[i]));
                 require(fs::file_size(paths[i])<=256u*1024u*1024u);
                 require(fs::copy_file(paths[i],input(r,i)));
-                project_info(r,i,composite?method-4:direct?method-2:method,info[i]);
+                try{project_info(r,i,composite?method-4:direct?method-2:method,info[i]);}catch(const std::exception& e){throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): "+e.what());}
                 // No silent orientation mismatch: first prototype requires normal orientation.
                 require(info[i].orientation==0||info[i].orientation==1);
             }
@@ -1076,7 +1088,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
                 if(method==5&&status!=HDRER_OK){
                     std::fill(times.begin(),times.end(),1.f);
                     save(r/"display-unit-weights.txt","No measured compatible exposure schedule; display-only composite.\n");
-                }else check(status);
+                }else if(status!=HDRER_OK){validate_create_exposure(info,paths);throw Failure("Incompatible exposure schedule");}
             }
             if(direct){
                 if(method==4)require(*std::min_element(times.begin(),times.end())==*std::max_element(times.begin(),times.end()));
@@ -1085,7 +1097,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
             size_t start=0;
             for(size_t i=0;i<group_count;++i){
                 auto begin=times.begin()+start,end=begin+groups[i];
-                require(direct||composite||*std::min_element(begin,end)<*std::max_element(begin,end));start+=groups[i];
+                if(!direct&&!composite&&*std::min_element(begin,end)==*std::max_element(begin,end))throw Failure("Angle "+std::to_string(i+1)+": HDR requires different shutter times");start+=groups[i];
             }
             std::ofstream out(r/"project.txt");out<<(intrinsics?"HDRER5 ":projection>=0?"HDRER4 ":group_count==1?"HDRER1 ":"HDRER2 ")<<count<<" "<<method<<" "<<std::setprecision(9);
             for(auto t:times)out<<t<<" ";
@@ -1096,6 +1108,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
             return HDRER_OK;
         }catch(...){fs::remove_all(r);throw;}
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(const std::exception& e){create_error=e.what();return HDRER_INVALID_ARGUMENT;}
     catch(...){return HDRER_INVALID_ARGUMENT;}
 }
 extern "C" hdrer_status hdrer_project_create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method){
@@ -1115,6 +1128,7 @@ extern "C" hdrer_status hdrer_project_create(const char* root,const char* const*
     return hdrer_project_create_grouped(root,paths,count,&group,1,method);
 }
 extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode){
+    create_error.clear();
     int method=1;
     if(mode>=10&&mode<=18){method=2;mode-=10;}
     if(!root||!paths||count<2||count>16||mode<0||mode>8)return HDRER_INVALID_ARGUMENT;
@@ -1125,13 +1139,13 @@ extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* 
             for(size_t i=0;i<count;++i){
                 require(paths[i]&&fs::is_regular_file(paths[i])&&fs::file_size(paths[i])<=256u*1024u*1024u);
                 require(fs::copy_file(paths[i],input(r,i)));
-                project_info(r,i,method,info[i]);
+                try{project_info(r,i,method,info[i]);}catch(const std::exception& e){throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): "+e.what());}
                 require(info[i].orientation==0||info[i].orientation==1);
                 require(info[i].width==info[0].width&&info[i].height==info[0].height);
             }
             // Display composites do not infer exposure or normalize radiance.
             // RAW development still requires measured metadata and a common profile.
-            if(method==2||mode<=2)check(hdrer_photo_exposure_schedule(info.data(),count,times.data()));
+            if(method==2||mode<=2){if(hdrer_photo_exposure_schedule(info.data(),count,times.data())!=HDRER_OK){validate_create_exposure(info,paths);throw Failure("Incompatible exposure schedule");}}
             else std::fill(times.begin(),times.end(),1.f); // unused by display blending
             if(mode<=2)for(auto t:times)require(t==times[0]);
             std::ofstream out(r/"project.txt");out<<"HDRER3 "<<count<<" "<<method<<" "<<std::setprecision(9);
@@ -1139,6 +1153,7 @@ extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* 
             out<<mode;out.close();require(bool(out));return HDRER_OK;
         }catch(...){fs::remove_all(r);throw;}
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(const std::exception& e){create_error=e.what();return HDRER_INVALID_ARGUMENT;}
     catch(...){return HDRER_INVALID_ARGUMENT;}
 }
 extern "C" hdrer_status hdrer_project_completed(const char* root,uint32_t* value){

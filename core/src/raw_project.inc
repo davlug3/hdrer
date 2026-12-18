@@ -76,7 +76,8 @@ struct RawProfile {
   }
 };
 RawProfile open_raw(LibRaw &decoder, const fs::path &path) {
-  require(decoder.open_file(path.c_str()) == LIBRAW_SUCCESS);
+  const int code=decoder.open_file(path.c_str());
+  if(code!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw: ")+libraw_strerror(code));
   RawProfile p;
   p.read(decoder);
   return p;
@@ -115,7 +116,7 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
   else {
     std::ifstream in(path);
     std::string line;
-    require(std::getline(in, line) && line == profile.key());
+    if(!std::getline(in,line)||line!=profile.key())throw Failure("RAW sensor, compression or color profile differs from frame 1");
   }
 }
 // Keep the camera channels in 16 bits until after demosaicing. Scaling by
