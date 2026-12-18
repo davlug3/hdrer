@@ -145,9 +145,14 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
   p.gamm[0] = p.gamm[1] = 1;
   p.user_flip = 0;
   std::copy_n(profile.wb, 4, p.user_mul);
+  note("RAW: unpacking sensor mosaic");
   const int unpack_status=decoder.unpack();
   if(unpack_status!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw unpack: ")+libraw_strerror(unpack_status));
   if(!d.rawdata.raw_image||d.sizes.raw_pitch<2u*s.raw_width)throw Failure("Unsupported RAW sample storage: expected integer CFA mosaic");
+  if(d.sizes.raw_pitch%2 || s.width+s.left_margin>d.sizes.raw_width ||
+      s.height+s.top_margin>d.sizes.raw_height)
+    throw Failure("RAW mosaic bounds invalid after unpack");
+  note("RAW: building sensor clipping mask");
   cv::Mat clean(s.height, s.width, CV_8U);
   for (int y = 0; y < s.height; y++) {
     auto row = d.rawdata.raw_image +
@@ -161,8 +166,10 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
   // Expand clipped sites over a larger neighborhood for the 6x6 CFA.
   int footprint = profile.xtrans ? 17 : 9;
   cv::erode(clean, clean, cv::Mat::ones(footprint, footprint, CV_8U));
+  note("RAW: full-resolution LibRaw demosaic");
   require(decoder.dcraw_process() == LIBRAW_SUCCESS && d.image &&
           d.sizes.iwidth == s.width && d.sizes.iheight == s.height);
+  note("RAW: converting demosaiced pixels to linear radiance");
   for (int y = 0; y < s.height; y++)
     for (int x = 0; x < s.width; x++) {
       int u = x, v = y;
@@ -178,6 +185,7 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
         u = s.height - 1 - y;
         v = x;
       }
+      if(u<0||v<0||u>=linear.cols||v>=linear.rows)throw Failure("RAW orientation mapping outside output");
       const auto px = d.image[size_t(y) * s.width + x];
       auto &ok = valid.at<uint8_t>(v, u);
       ok = clean.at<uint8_t>(y, x);
