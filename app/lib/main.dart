@@ -159,7 +159,8 @@ class Studio extends StatefulWidget {
   State<Studio> createState() => _StudioState();
 }
 
-class _StudioState extends State<Studio> {
+class _StudioState extends State<Studio> with WidgetsBindingObserver {
+  static const _lastWorkspaceKey = "last_workspace";
   final List<ImportedPhotoItem> _importedPhotos = [];
   final List<AngleMergeGroup> _angleGroups = [];
   final focal = TextEditingController();
@@ -209,11 +210,41 @@ class _StudioState extends State<Studio> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _lensFocus.addListener(_onLensFocus);
-    refresh();
+    unawaited(_restoreLastWorkspace());
     lens.addListener(_geometryChanged);
     focal.addListener(_geometryChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkChangelogAfterInit());
+  }
+
+  Future<void> _restoreLastWorkspace() async {
+    if (!mounted) return;
+    setState(() => busy = true);
+    try {
+      await refresh();
+      final prefs = await SharedPreferences.getInstance();
+      final path = prefs.getString(_lastWorkspaceKey);
+      if (path != null && projects.contains(path) &&
+          File('$path/workspace.json').existsSync() && mounted) {
+        await restore(StudioWorkspace(Directory(path)));
+        if (mounted && root != null && completed < 5) {
+          setState(() => status = 'Interrupted project restored. Resume from checkpoint $completed of 5.');
+        }
+      }
+    } catch (e) {
+      DiagnosticLog.event('recovery', 'Restore failed: $e');
+      if (mounted) setState(() => status = 'Could not restore last workspace. Open it from Projects.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      if (!busy && !restoring) unawaited(persist());
+    }
   }
 
   Future<void> _checkChangelogAfterInit() async {
@@ -248,6 +279,7 @@ class _StudioState extends State<Studio> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _lensFocus.removeListener(_onLensFocus);
     _lensFocus.dispose();
     listScroll.dispose();
@@ -294,7 +326,12 @@ class _StudioState extends State<Studio> {
         'mergeSettings': mergeSettings.toJson(), 'panoramaDevelopment': panoramaDevelopment.toJson(),
         'source': _stitchSource.index, 'active': w.relative(root),
         'panorama': w.relative(stitchedOutputPath),
+        'tab': tab, 'stepProcessing': stepProcessing, 'formatFilter': _formatFilter,
       });
+      if (workspace == w) {
+        final prefs = await SharedPreferences.getInstance();
+        if (workspace == w) await prefs.setString(_lastWorkspaceKey, w.folder.path);
+      }
       if (mounted && !projects.contains(w.folder.path) && workspace == w) await refresh();
     } catch (error) {
       if (mounted) setState(() => status = 'Workspace save failed: $error');
@@ -358,7 +395,11 @@ class _StudioState extends State<Studio> {
         balanceOverlap = data['balance'] == true; levelHorizon = data['level'] == true;
         calibrated = data['calibrated']; lens.text = data['lens']; focal.text = data['focal'];
         _stitchSource = StitchSourceMode.values[data['source']];
-        tab = groups.isEmpty ? 1 : 2;
+        final savedTab = data['tab'];
+        tab = savedTab is int && savedTab >= 0 && savedTab < 5 ? savedTab : (groups.isEmpty ? 1 : 2);
+        stepProcessing = data['stepProcessing'] == true;
+        final savedFilter = data['formatFilter'];
+        _formatFilter = savedFilter is int && savedFilter >= 0 && savedFilter <= 2 ? savedFilter : 0;
         status = missing == 0 ? 'Workspace restored.' : '$missing original(s) missing. Reimport before processing.';
       });
     } finally { restoring = false; }
@@ -458,6 +499,10 @@ class _StudioState extends State<Studio> {
 
   Future<void> newProjectDraft() async {
     FocusManager.instance.primaryFocus?.unfocus();
+    await persist();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_lastWorkspaceKey);
+    if (!mounted) return;
     setState(() {
       workspace=null;
       projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; mergeSettings=const MergeSettings(algorithm: MergeAlgorithm.consensus); panoramaDevelopment=const DevelopmentSettings(); lens.clear(); focal.clear();
@@ -655,10 +700,15 @@ class _StudioState extends State<Studio> {
         final name = checkpointNames[stage];
         _activity?.beginStage(stage + 1, checkpointNames.length, name);
         DiagnosticLog.event('processing', 'Checkpoint ${stage + 1}/5: $name');
+        await persist();
+        DiagnosticLog.resources();
         await Engine.run(projectRoot, stage, report, onDetail: (message) {
           _activity?.describe(message);
           DiagnosticLog.event('processing', message);
         });
+        DiagnosticLog.resources();
+        DiagnosticLog.event('processing', 'Checkpoint ${stage + 1}/5 returned');
+        await persist();
       }
       if (through != null) {
         if (rerun) { pipeline.invalidateCheckpoint(through); }
@@ -1067,6 +1117,7 @@ class _StudioState extends State<Studio> {
       if(workspace?.folder.path==path)await persist();
       await candidate.delete(recursive: true);
       if(workspace?.folder.path==path){
+        await (await SharedPreferences.getInstance()).remove(_lastWorkspaceKey);
         workspace=null;
         invalidate();
         _importedPhotos.clear();
@@ -1086,6 +1137,7 @@ class _StudioState extends State<Studio> {
       return;
     }
     final n = await Engine.completed(path);
+    await (await SharedPreferences.getInstance()).remove(_lastWorkspaceKey);
     workspace=null;
     if (mounted) setState(() { invalidate(); _importedPhotos.clear(); root = path; completed = n; tab = n==5?4:2; status = 'Project opened.'; });
   }, label: 'Opening project');
@@ -1099,6 +1151,7 @@ class _StudioState extends State<Studio> {
     }
     HapticsHelper.light();
     setState(() => tab = next);
+    unawaited(persist());
   }
   Widget _buildProjectsWindow() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Row(children: [
