@@ -14,6 +14,10 @@ template<class Device> ComputeContext<Device>& compute_context(){
     return context;
 }
 // Dispatch a prepared HDR tile using the existing bounded buffer.
+// For mode 101 (motion classification) the caller must store the motion
+// threshold as float bits in words[3] before calling; the kernel reads it
+// from data[3]. words[0..2] are overwritten by this function (pixels,
+// count, mode).
 template<class Device>
 bool submit_hdr_tile(uint32_t* words,unsigned pixels,unsigned count,unsigned mode=100){
     if((mode!=100&&mode!=101)||!words||!pixels||pixels>rank_tile||!count||count>16)return false;

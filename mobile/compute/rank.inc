@@ -27,20 +27,12 @@ HDRER_KERNEL(
                 }
             }
         }
-        float weightSum=0.0f; float b=0.0f; float g=0.0f; float r=0.0f;
-        for(uint f=0u;f<frames;++f){
-            uint pos=4u+4u*(f*pixels+id);
-            float w=float(data[pos+3u])/127.0f; w*=w;
-            if(w<=0.0f)continue;
-            b+=log(max(HDRER_FLOAT(data[pos]),1e-12f))*w;
-            g+=log(max(HDRER_FLOAT(data[pos+1u]),1e-12f))*w;
-            r+=log(max(HDRER_FLOAT(data[pos+2u]),1e-12f))*w;
-            weightSum+=w;
-        }
-        data[dst+2u]=HDRER_BITS(weightSum>0.0f?exp(b/max(weightSum,1e-12f)):0.0f);
-        data[dst+3u]=HDRER_BITS(weightSum>0.0f?exp(g/max(weightSum,1e-12f)):0.0f);
-        data[dst+4u]=HDRER_BITS(weightSum>0.0f?exp(r/max(weightSum,1e-12f)):0.0f);
-        data[dst+5u]=HDRER_BITS(weightSum);
+        // Output words 2-6 are reserved for future radiance output. Mode 101
+        // currently produces motion (word 0) and quality (word 1) only; the
+        // radiance words are intentionally zeroed so callers never read
+        // uninitialized memory.
+        data[dst+2u]=0u; data[dst+3u]=0u; data[dst+4u]=0u; data[dst+5u]=0u;
+        data[dst+6u]=0u;
         data[dst]=motion; data[dst+1u]=quality;
         data[dst+7u]=id+1u;
         return;

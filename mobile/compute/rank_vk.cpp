@@ -113,6 +113,7 @@ struct VulkanRank {
     bool run(unsigned pixels){
         ready=false;
         CHECK(vkResetFences(device,1,&fence));
+        CHECK(vkResetCommandBuffer(cmd, 0));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         CHECK(vkBeginCommandBuffer(cmd,&begin));
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);

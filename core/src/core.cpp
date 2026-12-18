@@ -227,6 +227,8 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
                 classified=true;
                 for(size_t base=0;base<pixels.size();base+=rank_tile){
                     unsigned n=unsigned(std::min<size_t>(rank_tile,pixels.size()-base));
+                    // words[3] carries the motion threshold (float bits) read by
+                    // the mode-101 kernel from data[3]; see submit_hdr_tile.
                     words[3]=bits(stops);
                     for(size_t k=0;k<count;++k){
                         size_t f=k==0?reference:k<=reference?k-1:k;

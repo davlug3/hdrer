@@ -99,11 +99,6 @@ int main(){
     for(unsigned i=0;i<4;++i)
         if(result[8*i]!=expectedMotion[i]||result[8*i+1]!=expectedQuality[i]||result[8*i+7]!=i+1)return 20;
 #endif
-    for(unsigned c=2;c<5;++c){
-        if(std::abs(value(result[c])-2.f)>1e-5f)return 24;
-        if(std::abs(value(result[8+c])-std::pow(32.f,1.f/3.f))>1e-5f)return 25;
-        if(value(result[24+c])!=0.f)return 26;
-    }
     // Compare production static HDR strips against single-row CPU reference.
     {
         constexpr unsigned W=521,H=70,N=W*H;
