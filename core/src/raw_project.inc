@@ -410,7 +410,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       }
     }
     cv::Mat source(s.h,s.w,CV_8U,motion->data),dest(s.h,s.w,CV_8U,expanded->data);
-    cv::dilate(source,dest,cv::Mat::ones(7,7,CV_8U));
+    cv::dilate(source,dest,cv::Mat::ones(21,21,CV_8U));
   }
   note("Merging RAW radiance rows");
   for (size_t j = 0; j < area; j++) {
@@ -450,6 +450,16 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
     if (best == c.count) {
       clipped.ptr<uint8_t>()[j] = seen ? 255 : 0;
       missing += seen;
+      // Preserve a measured lower bound rather than render clipped highlights black.
+      if(seen){
+        size_t shortest=c.count;
+        for(size_t i=0;i<c.count;++i)if(coverage[i]->ptr<uint8_t>()[j]&&(shortest==c.count||c.times[i]<c.times[shortest]))shortest=i;
+        if(shortest!=c.count){
+          auto src=colors[shortest]->ptr<float>()+3*j;
+          for(int k=0;k<3;++k)hdr.ptr<float>()[3*j+k]=std::max(0.f,src[k]/c.times[shortest]);
+          valid.ptr<uint8_t>()[j]=255;
+        }
+      }
       continue;
     }
     if (masks[s.ref]->ptr<uint8_t>()[j])
@@ -458,7 +468,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto p = colors[i]->ptr<float>() + 3 * j;
       return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
     };
-    if(c.algorithm==1&&(!expanded||expanded->ptr<uint8_t>()[j])){
+    if(c.algorithm==1&&(!expanded||expanded->ptr<uint8_t>()[j])&&!masks[s.ref]->ptr<uint8_t>()[j]){
       auto usable=[&](size_t i){return masks[i]->ptr<uint8_t>()[j]!=0;};
       auto agree=[&](size_t i,size_t k){
         auto a=sample(i),b=sample(k);
@@ -482,12 +492,16 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
     // contribute to the transition.
     float alpha=0;
     if(expanded&&expanded->ptr<uint8_t>()[j]){
+      // Prefer temporal consistency across the entire motion halo.
+      if(masks[s.ref]->ptr<uint8_t>()[j])alpha=1.f;
+      else {
       int x=int(j%s.w),y=int(j/s.w),distance=3;
       for(int yy=std::max(0,y-2);yy<=std::min(int(s.h)-1,y+2);++yy)
         for(int xx=std::max(0,x-2);xx<=std::min(int(s.w)-1,x+2);++xx)
           if(motion->ptr<uint8_t>()[size_t(yy)*s.w+xx])
             distance=std::min(distance,std::max(std::abs(xx-x),std::abs(yy-y)));
       alpha=distance<=1||!c.feather?1.f:float(4-distance)/3.f;
+      }
     }
     cv::Vec3d sum(0, 0, 0);
     double weight = 0;
