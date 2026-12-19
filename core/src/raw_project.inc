@@ -51,8 +51,11 @@ struct RawProfile {
       if (x && x < limit)
         limit = x;
     require(white > 0 && white <= 65535);
+    const bool camera_wb = std::isfinite(d.color.cam_mul[0]) && d.color.cam_mul[0]>0 &&
+        std::isfinite(d.color.cam_mul[1]) && d.color.cam_mul[1]>0 &&
+        std::isfinite(d.color.cam_mul[2]) && d.color.cam_mul[2]>0;
     for (int i = 0; i < 3; i++) {
-      wb[i] = d.color.pre_mul[i];
+      wb[i] = camera_wb ? d.color.cam_mul[i]/d.color.cam_mul[1] : d.color.pre_mul[i]/d.color.pre_mul[1];
       require(std::isfinite(wb[i]) && wb[i] > 0);
       double sum = 0;
       for (int j = 0; j < 3; j++) {
@@ -61,7 +64,7 @@ struct RawProfile {
       }
       require(std::isfinite(sum) && sum > 0 && sum < 100);
     }
-    wb[3] = wb[1];
+    wb[3] = camera_wb && std::isfinite(d.color.cam_mul[3]) && d.color.cam_mul[3]>0 ? d.color.cam_mul[3]/d.color.cam_mul[1] : wb[1];
   }
   std::string key() const {
     std::ostringstream out;
@@ -136,7 +139,7 @@ void develop_raw_impl(const fs::path &root, size_t index, float seconds,
           linear.rows == (s.flip & 4 ? s.width : s.height));
   auto &p = d.params;
   p.output_bps = 16;
-  p.output_color = 0;
+  p.output_color = 1;
   p.no_auto_bright = 1;
   p.adjust_maximum_thr = 0;
   p.use_auto_wb = p.use_camera_wb = 0;
@@ -194,10 +197,8 @@ void develop_raw_impl(const fs::path &root, size_t index, float seconds,
         if (px[j] == 65535)
           ok = 0;
       for (int k = 0; k < 3; k++) {
-        float value = 0;
-        for (int j = 0; j < 3; j++)
-          value += profile.rgb[2 - k][j] * px[j];
-        value /= 65535.f;
+        // LibRaw already converted camera RGB to linear sRGB primaries.
+        const float value = px[2-k] / 65535.f;
         linear.ptr<float>(v)[3 * u + k] = value;
         proxy.ptr<uint8_t>(v)[3 * u + k] =
             cv::saturate_cast<uint8_t>(255 * std::sqrt(std::max(0.f, value)));
