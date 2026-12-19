@@ -106,7 +106,8 @@ def test(lib, root):
     data = np.fromfile(project/'merge/hdr.f32', np.float32).reshape(480,640,3)
     valid = np.fromfile(project/'merge/mask.u8', np.uint8).reshape(480,640)
     clipped = np.fromfile(project/'merge/clipped.u8', np.uint8).reshape(480,640)
-    assert valid[110,110] and not valid[210,110] and clipped[210,110]
+    assert valid[110,110] and valid[210,110] and clipped[210,110]
+    assert data[210,110].max() > 0, 'Clipped highlights must retain measured brightness'
     assert np.isfinite(data).all() and data[110,110].min()>1
     np.testing.assert_allclose(data[110,110]/data[280,110],1200/501,rtol=.001)
     assert np.all(data[370,110]>data[280,110])
