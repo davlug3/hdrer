@@ -456,7 +456,10 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
         for(size_t i=0;i<c.count;++i)if(coverage[i]->ptr<uint8_t>()[j]&&(shortest==c.count||c.times[i]<c.times[shortest]))shortest=i;
         if(shortest!=c.count){
           auto src=colors[shortest]->ptr<float>()+3*j;
-          for(int k=0;k<3;++k)hdr.ptr<float>()[3*j+k]=std::max(0.f,src[k]/c.times[shortest]);
+          cv::Vec3d lower(src[0]/double(c.times[shortest]),src[1]/double(c.times[shortest]),src[2]/double(c.times[shortest]));
+          if(!c.edits.empty())c.edits[shortest].develop(lower.val,c.times[shortest],j%s.w,j/s.w,s.w,s.h,
+            [&](int x,int y,std::array<double,3>& p){const auto n=size_t(y)*s.w+x;if(!coverage[shortest]->ptr<uint8_t>()[n])return false;for(int k=0;k<3;++k)p[k]=colors[shortest]->ptr<float>()[3*n+k]/double(c.times[shortest]);return true;});
+          for(int k=0;k<3;++k){require(std::isfinite(lower[k])&&lower[k]<=std::numeric_limits<float>::max());hdr.ptr<float>()[3*j+k]=float(std::max(0.,lower[k]));}
           valid.ptr<uint8_t>()[j]=255;
         }
       }
