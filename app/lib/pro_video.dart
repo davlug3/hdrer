@@ -139,11 +139,13 @@ class _ProVideoState extends State<ProVideo> with WidgetsBindingObserver {
     polling = true;
     try {
       final m = await channel!.invokeMapMethod<Object?, Object?>('metrics');
-      if (active && recording) setState(() {
+      if (active && recording) {
+        setState(() {
         audioLevel = (m?['audioLevel'] as num?)?.toDouble();
         audioKind = m?['audioKind'] as String?;
         storageBytes = (m?['storageBytes'] as num?)?.toInt();
       });
+      }
     } catch (_) { if (active && recording) setState(() {}); }
     finally { polling = false; }
   }

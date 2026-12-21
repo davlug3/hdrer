@@ -43,7 +43,7 @@ _EngineHandle _openEngine() {
 
 /// Lazily-initialized engine handle. The ABI version is negotiated on first
 /// access; a mismatch throws before any engine call is made.
-late final _EngineHandle _engineInstance = _openEngine();
+final _EngineHandle _engineInstance = _openEngine();
 _EngineHandle get _eng => _engineInstance;
 
 /// Cancellations are signalled by the presence of a `.flutter-cancel` file
@@ -103,10 +103,11 @@ class Engine {
       final result = maxEdge == 0
         ? _eng.api.hdrer_project_view_v2(source, target, ev, tone.index, channel, overlay, cube, stats)
         : _eng.api.hdrer_project_view_v3(source, target, ev, tone.index, channel, overlay, cube, maxEdge, stats);
-      if (result != 0)
+      if (result != 0) {
         throw StateError(
           'Display render failed ($result). Check the project and LUT format.',
         );
+      }
       final s = stats.ref;
       return DisplayStats(
         s.width,
@@ -142,8 +143,9 @@ class Engine {
             bgr,
             valid,
           );
-          if (result != 0)
+          if (result != 0) {
             throw StateError('Pixel inspection failed ($result).');
+          }
           return valid.value == 0 ? null : [bgr[2], bgr[1], bgr[0]];
         }),
       );
@@ -177,10 +179,11 @@ class Engine {
             ? ffi.nullptr
             : icc.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
       );
-      if (result != 0)
+      if (result != 0) {
         throw StateError(
           'Color export failed ($result). Check output settings, ICC profile, LUT and storage.',
         );
+      }
     }),
   );
 
@@ -193,8 +196,9 @@ class Engine {
             index,
             info,
           );
-          if (result != 0)
+          if (result != 0) {
             throw StateError('Source metadata unavailable ($result).');
+          }
           final m = info.ref;
           String txt(ffi.Array<ffi.Char> chars) {
             final bytes = <int>[];
@@ -208,7 +212,7 @@ class Engine {
               (m.present & flag) != 0 ? value : 'Unknown';
           return <String, String>{
             'Dimensions': m.width > 0 && m.height > 0
-                ? m.width.toString() + ' × ' + m.height.toString()
+                ? '${m.width} × ${m.height}'
                 : 'Unknown',
             'Shutter (s)': known(1, m.seconds.toStringAsPrecision(5)),
             'Aperture': known(2, m.f_number.toStringAsFixed(1)),

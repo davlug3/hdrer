@@ -15,7 +15,9 @@ class NativeProgressReport {
     final stage = int.tryParse(lines[0]);
     if (stage == null || stage < 0 || stage > 4 ||
         !RegExp(r'^-?\d+-\d+$').hasMatch(lines[1]) ||
-        lines[2].isEmpty || lines[2].length > 300) return null;
+        lines[2].isEmpty || lines[2].length > 300) {
+      return null;
+    }
     return NativeProgressReport(stage, lines[1], lines[2]);
   }
 

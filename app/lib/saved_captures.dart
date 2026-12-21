@@ -43,7 +43,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
         final out = File('${folder.path}/${file.uri.pathSegments.last}');
         await out.create(exclusive: true);
         await file.openRead().pipe(out.openWrite());
-        final meta = File(file.path.substring(0, file.path.length - 4) + '.json');
+        final meta = File('${file.path.substring(0, file.path.length - 4)}.json');
         if (await meta.exists()) {
           final metaOut = File('${folder.path}/${meta.uri.pathSegments.last}');
           await metaOut.create(exclusive: true);

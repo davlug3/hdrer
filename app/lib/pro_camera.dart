@@ -257,7 +257,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       setState(() => status = 'Saving ${times.length} ${s.format.toUpperCase()} frames • Hold steady');
       final files = await channel!.invokeListMethod<String>('capture', {
         ...settings, 'times': times, 'isos': isos, 'directory': dir.path,
-        if (focuses != null) 'focusPositions': focuses,
+        'focusPositions': focuses,
       }).timeout(Duration(seconds: 45 + times.fold<int>(0, (a,b) => a+b) ~/ 1000000000 + (focuses == null ? 0 : 5 * focuses.length)));
       if (closed) return;
       final got = files?.length ?? 0;
@@ -505,7 +505,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             : mode == 'single' && s.autoExposure
                 ? 'Automatic single exposure'
                 : List.generate(times.length, (idx) =>
-                    '${shutterLabel(times![idx])} · ISO ${isos![idx]}' + (focuses == null ? '' : ' · Focus ${(focuses[idx]*100).round()}%')).join('  |  '),
+                    '${shutterLabel(times![idx])} · ISO ${isos![idx]}${focuses == null ? '' : ' · Focus ${(focuses[idx]*100).round()}%'}').join('  |  '),
       ),
       const SizedBox(height: 12),
       FilledButton.icon(icon: const Icon(Icons.camera_alt),

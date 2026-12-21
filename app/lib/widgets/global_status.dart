@@ -221,7 +221,7 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
                         Expanded(child: Text('RAM ${resourceSize(ram)}',
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
-                        Expanded(child: Text('GPU ${gpuBusy == null ? '—' : '${gpuBusy}%'}',
+                        Expanded(child: Text('GPU ${gpuBusy == null ? '—' : '$gpuBusy%'}',
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
                         Expanded(child: Text('Free ${resourceSize(free)}',
                           textAlign: TextAlign.end, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
@@ -231,7 +231,7 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
                       if (details) ...[
                         Text('App CPU · all ${Platform.numberOfProcessors} logical cores · App RAM (RSS)',
                           style: theme.textTheme.labelSmall),
-                        Text('GPU ${gpuBusy == null ? 'unavailable' : '${gpuBusy}%'} utilization · Peak ${resourceSize(peak)} · Device RAM ${resourceSize(totalRam)}${availableRam == null ? '' : ' · Available ${resourceSize(availableRam)}'}',
+                        Text('GPU ${gpuBusy == null ? 'unavailable' : '$gpuBusy%'} utilization · Peak ${resourceSize(peak)} · Device RAM ${resourceSize(totalRam)}${availableRam == null ? '' : ' · Available ${resourceSize(availableRam)}'}',
                           style: theme.textTheme.labelSmall),
                         Text('App volume: ${resourceSize(free)} free / ${resourceSize(totalStorage)} total',
                           style: theme.textTheme.labelSmall),

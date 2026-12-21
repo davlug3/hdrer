@@ -28,9 +28,13 @@ Future<bool> registrationReady(String dir, int count, {required bool raw}) async
       final frame = '$dir/$i';
       if (await File('$frame/mask.u8').length() != pixels) return false;
       if ((!raw || i == size[2]) &&
-          await File('$frame/bgr.u8').length() != pixels * 3) return false;
+          await File('$frame/bgr.u8').length() != pixels * 3) {
+        return false;
+      }
       if (raw && (await File('$frame/linear.f32').length() != pixels * 12 ||
-          await File('$frame/coverage.u8').length() != pixels)) return false;
+          await File('$frame/coverage.u8').length() != pixels)) {
+        return false;
+      }
     }
     return true;
   } catch (_) {

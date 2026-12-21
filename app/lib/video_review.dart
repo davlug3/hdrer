@@ -38,11 +38,13 @@ class _VideoReviewState extends State<VideoReview> with WidgetsBindingObserver {
     polling = true;
     try {
       final data = await channel?.invokeMapMethod<Object?,Object?>('state');
-      if (mounted && data != null) setState(() {
+      if (mounted && data != null) {
+        setState(() {
         duration = (data['duration'] as num).toInt().clamp(0, 1 << 40).toInt();
         position = (data['position'] as num).toInt().clamp(0,duration).toInt();
         playing = data['playing'] == true;
       });
+      }
     } catch (e) { if (mounted) { setState(() => error = e.toString()); timer?.cancel(); } }
     finally { polling = false; }
   }

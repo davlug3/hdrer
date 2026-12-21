@@ -29,15 +29,15 @@ void main() {
   ) async {
     final root = Directory.systemTemp.createTempSync('hdrer-view-test-');
     addTearDown(() => root.deleteSync(recursive: true));
-    Directory(root.path + '/preview').createSync();
-    Directory(root.path + '/master').createSync();
-    File(root.path + '/master/panorama.hdr').writeAsStringSync('test only');
-    final path = root.path + '/preview/preview.png';
+    Directory('${root.path}/preview').createSync();
+    Directory('${root.path}/master').createSync();
+    File('${root.path}/master/panorama.hdr').writeAsStringSync('test only');
+    final path = '${root.path}/preview/preview.png';
     final bytes = base64Decode(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2BQAAAAASUVORK5CYII=',
     );
     File(path).writeAsBytesSync(bytes);
-    final reference = root.path + '/reference.png';
+    final reference = '${root.path}/reference.png';
     File(reference).writeAsBytesSync(bytes);
     await tester.runAsync(() async {
       await tester.pumpWidget(

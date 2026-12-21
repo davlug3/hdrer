@@ -718,11 +718,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         }, run: runVerbose);
         final done = await Engine.completed(path);
         if (done < 5) {
-          if (mounted) setState(() {
+          if (mounted) {
+            setState(() {
             completed = done;
             status = '${checkpointNames[done - 1]} completed.';
             if (group != null) group.note = 'Checkpoint $done of 5 completed.';
           });
+          }
           return;
         }
       }
@@ -814,7 +816,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         }
         if (await Engine.completed(path) != 5) throw StateError('Finish the master before developing its preview.');
         await evictPreview(path);
-        if (mounted) setState(() {
+        if (mounted) {
+          setState(() {
           if (path == root) completed = 5;
           if (group != null) {
             group.merged = true;
@@ -823,9 +826,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           previewRevision++;
           status = 'Development applied. Linear master unchanged.';
         });
+        }
       } catch (_) {
         final done = await Engine.completed(path).catchError((Object _) => 0);
-        if (mounted) setState(() {
+        if (mounted) {
+          setState(() {
           if (path == root) completed = done;
           if (group != null && done < 5) {
             group.merged = false;
@@ -833,6 +838,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             group.note = 'Preview incomplete. Resume to retry.';
           }
         });
+        }
         rethrow;
       }
     }, label: 'Developing image');
@@ -923,6 +929,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final group = _angleGroups[index];
       final output = group.mergedOutputPath;
       if (output == null || !File(output).existsSync()) return;
+      if (!mounted) return;
       final tune = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ResultViewer(path: output, title: group.angleLabel,
           originals: List.of(group.photoPaths), previousPath: group.previousOutputPath,
@@ -937,6 +944,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     while (mounted && stitchedOutputPath != null) {
       final preview = '${File(stitchedOutputPath!).parent.parent.path}/preview/preview.png';
       if (!File(preview).existsSync()) return;
+      if (!mounted) return;
       final develop = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ResultViewer(path: preview, title: 'Panorama', canTune: !busy,
           originals: _angleGroups.expand((g) => g.photoPaths).toList(),
@@ -1361,9 +1369,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         ListTile(title: const Text('Output primaries'), trailing: DropdownButton<OutputSpace>(
           value: outputSpace, items: [for(final space in OutputSpace.values)
             DropdownMenuItem(value: space,child:Text(space.label))],
-          onChanged: busy ? null : (space) { if(space!=null) setState(() {
+          onChanged: busy ? null : (space) { if(space!=null) {
+            setState(() {
             outputSpace=space; outputTransfer=space.transfers.first;
-          }); })),
+          });
+          } })),
         Card(child: ListTile(title: const Text('OpenEXR · 32-bit float'),
           subtitle: const Text('Selected linear primaries, coverage alpha. No tone mapping or LUT.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(0), child: const Text('Export')))),

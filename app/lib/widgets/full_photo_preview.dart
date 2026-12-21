@@ -61,11 +61,13 @@ class _FullPhotoPreviewState extends State<FullPhotoPreview> {
     future: _image,
     builder: (context, snapshot) {
       if (snapshot.hasError) return Center(child: Text(snapshot.error.toString()));
-      if (!snapshot.hasData) return const Center(child: Column(
+      if (!snapshot.hasData) {
+        return const Center(child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [CircularProgressIndicator(), SizedBox(height: 12),
           Text('Developing full-resolution RAW…')],
       ));
+      }
       Widget image = Image.file(snapshot.data!, fit: BoxFit.contain,
         errorBuilder: (_, _, _) => const Center(child: Text('Cannot decode preview.')));
       if (widget.colorMatrix != null) {

@@ -84,8 +84,8 @@ class _ResultViewerState extends State<ResultViewer> {
   String referenceLabel(int i) => i < 0
       ? 'Previous'
       : i < widget.originals.length
-      ? 'Original ' + (i + 1).toString()
-      : 'Intermediate ' + (i - widget.originals.length + 1).toString();
+      ? 'Original ${i + 1}'
+      : 'Intermediate ${i - widget.originals.length + 1}';
 
   @override
   void initState() {
@@ -110,8 +110,9 @@ class _ResultViewerState extends State<ResultViewer> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           (File('$root/merge/hdr.f32').existsSync() ||
-              widget.renderer != Engine.viewDisplay))
+              widget.renderer != Engine.viewDisplay)) {
         refresh();
+      }
     });
   }
 
@@ -211,10 +212,7 @@ class _ResultViewerState extends State<ResultViewer> {
       if (!mounted) return;
       temp ??= await Directory.systemTemp.createTemp('hdrer-view-');
       next = File(
-        temp!.path +
-            '/proof-' +
-            DateTime.now().microsecondsSinceEpoch.toString() +
-            '.png',
+        '${temp!.path}/proof-${DateTime.now().microsecondsSinceEpoch}.png',
       );
       final reduced = !fullDetail && widget.renderer == Engine.viewDisplay;
       final report = reduced
@@ -236,17 +234,19 @@ class _ResultViewerState extends State<ResultViewer> {
       }
     } catch (e) {
       if (next != null && await next.exists()) await next.delete();
-      if (mounted)
+      if (mounted) {
         setState(() {
           error = '$e — last successful image shown';
           showDraft = false;
         });
+      }
     } finally {
       activity.close();
-      if (mounted)
+      if (mounted) {
         setState(() => busy = false);
-      else
+      } else {
         await cleanup();
+      }
     }
   }
 
@@ -281,8 +281,9 @@ class _ResultViewerState extends State<ResultViewer> {
     final s = stats;
     if (!inspect || s == null || busy || canShowDraft) return;
     final box = fitted(size);
-    if (!box.contains(p) || (compare == 2 && p.dx < size.width * divider))
+    if (!box.contains(p) || (compare == 2 && p.dx < size.width * divider)) {
       return;
+    }
     final x = ((p.dx - box.left) * s.width / box.width).floor().clamp(
       0,
       s.width - 1,
@@ -293,17 +294,13 @@ class _ResultViewerState extends State<ResultViewer> {
     );
     try {
       final rgb = await Engine.inspectPixel(root, x, y);
-      if (mounted)
+      if (mounted) {
         setState(
           () => pixel = rgb == null
               ? '($x, $y) · no coverage'
-              : '($x, $y) · Linear R ' +
-                    rgb[0].toStringAsPrecision(5) +
-                    ' G ' +
-                    rgb[1].toStringAsPrecision(5) +
-                    ' B ' +
-                    rgb[2].toStringAsPrecision(5),
+              : '($x, $y) · Linear R ${rgb[0].toStringAsPrecision(5)} G ${rgb[1].toStringAsPrecision(5)} B ${rgb[2].toStringAsPrecision(5)}',
         );
+      }
     } catch (e) {
       if (mounted) setState(() => pixel = '$e');
     }
@@ -343,29 +340,32 @@ class _ResultViewerState extends State<ResultViewer> {
                     for (var i = 0; i < count; i++)
                       DropdownMenuItem(
                         value: i,
-                        child: Text('Project input ' + (i + 1).toString()),
+                        child: Text('Project input ${i + 1}'),
                       ),
                   ],
                   onChanged: (v) {
-                    if (v != null)
+                    if (v != null) {
                       setLocal(() {
                         index = v;
                         pending = Engine.sourceMetadata(root, index);
                       });
+                    }
                   },
                 ),
                 Flexible(
                   child: FutureBuilder<Map<String, String>>(
                     future: pending,
                     builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done)
+                      if (snapshot.connectionState != ConnectionState.done) {
                         return const Center(child: CircularProgressIndicator());
-                      if (snapshot.hasError)
+                      }
+                      if (snapshot.hasError) {
                         return Text(snapshot.error.toString());
+                      }
                       return SingleChildScrollView(
                         child: SelectableText(
                           snapshot.data!.entries
-                              .map((e) => e.key + ': ' + e.value)
+                              .map((e) => '${e.key}: ${e.value}')
                               .join('\n'),
                         ),
                       );
@@ -398,22 +398,18 @@ class _ResultViewerState extends State<ResultViewer> {
               widget.title,
               widget.path,
               if (s != null)
-                'Dimensions: ' +
-                    s.width.toString() +
-                    ' × ' +
-                    s.height.toString(),
-              'Source: ' +
-                  (hdr ? 'scene-linear HDR radiance' : 'linear SDR/composite'),
+                'Dimensions: ${s.width} × ${s.height}',
+              'Source: ${hdr ? 'scene-linear HDR radiance' : 'linear SDR/composite'}',
               'Working primaries: Rec.709 / sRGB · float32 BGR',
               proofReduced ? 'Preview: sampled sRGB SDR proof · 8-bit' : 'Preview: full-size sRGB SDR proof · 8-bit',
-              'Operator: ' + tone.label,
-              'View EV: ' + ev.toStringAsFixed(2),
+              'Operator: ${tone.label}',
+              'View EV: ${ev.toStringAsFixed(2)}',
               if (lut != null)
-                'Display LUT: ' + File(lut!).uri.pathSegments.last,
-              if (s != null) '${proofReduced ? 'Covered proof samples' : 'Covered pixels'}: ' + s.covered.toString(),
-              if (canCompare && compare != 0) 'Reference: ' + reference,
+                'Display LUT: ${File(lut!).uri.pathSegments.last}',
+              if (s != null) '${proofReduced ? 'Covered proof samples' : 'Covered pixels'}: ${s.covered}',
+              if (canCompare && compare != 0) 'Reference: $reference',
               if (widget.originals.isNotEmpty)
-                'Original frames: ' + widget.originals.length.toString(),
+                'Original frames: ${widget.originals.length}',
             ].join('\n\n'),
           ),
         ),
@@ -444,9 +440,9 @@ class _ResultViewerState extends State<ResultViewer> {
       return GestureDetector(
         onDoubleTapDown: (d) => tap = d.localPosition,
         onDoubleTap: () {
-          if (controller.value.getMaxScaleOnAxis() > 1.01)
+          if (controller.value.getMaxScaleOnAxis() > 1.01) {
             controller.value = Matrix4.identity();
-          else {
+          } else {
             final p = tap ?? size.center(Offset.zero);
             controller.value = Matrix4.diagonal3Values(3, 3, 1)
               ..setTranslationRaw(-2 * p.dx, -2 * p.dy, 0);
@@ -505,9 +501,7 @@ class _ResultViewerState extends State<ResultViewer> {
                     DropdownMenuItem(
                       value: i,
                       child: Text(
-                        referenceLabel(i) +
-                            ' · ' +
-                            File(references[i]).uri.pathSegments.last,
+                        '${referenceLabel(i)} · ${File(references[i]).uri.pathSegments.last}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -606,7 +600,7 @@ class _ResultViewerState extends State<ResultViewer> {
         ]),
         Row(
           children: [
-            Expanded(child: Text('Preview offset ' + ev.toStringAsFixed(1) + ' EV')),
+            Expanded(child: Text('Preview offset ${ev.toStringAsFixed(1)} EV')),
             TextButton(
               onPressed: busy
                   ? null
@@ -630,7 +624,7 @@ class _ResultViewerState extends State<ResultViewer> {
           min: -6,
           max: 6,
           divisions: 48,
-          label: ev.toStringAsFixed(2) + ' EV',
+          label: '${ev.toStringAsFixed(2)} EV',
           onChangeStart: busy ? null : startEv,
           onChanged: busy ? null : changeEv,
           onChangeEnd: busy ? null : endEv,
@@ -750,10 +744,7 @@ class _ResultViewerState extends State<ResultViewer> {
             child: CustomPaint(painter: _Histogram(stats!.histogram)),
           ),
           Text(
-            (proofReduced ? 'Sampled luminance · highlights ' : 'Display luminance · highlights ') +
-                stats!.highlights.toString() +
-                ' · shadows ' +
-                stats!.shadows.toString(),
+            '${proofReduced ? 'Sampled luminance · highlights ' : 'Display luminance · highlights '}${stats!.highlights} · shadows ${stats!.shadows}',
           ),
         ],
       ],
@@ -811,7 +802,7 @@ class _ResultViewerState extends State<ResultViewer> {
             final view = compare != 0
                 ? comparison()
                 : pane(transform, resultImage(), current: true);
-            if (bounds.maxWidth >= 650 && bounds.maxHeight < 480)
+            if (bounds.maxWidth >= 650 && bounds.maxHeight < 480) {
               return Row(
                 children: [
                   Expanded(child: view),
@@ -821,6 +812,7 @@ class _ResultViewerState extends State<ResultViewer> {
                   ),
                 ],
               );
+            }
             return Column(
               children: [
                 Expanded(child: view),

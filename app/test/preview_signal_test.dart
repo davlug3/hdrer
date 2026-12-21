@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/preview_signal.dart';
+import 'package:hdrer_studio/preview_signal.dart';
 
 void main() {
   test('RGB and luma scope bins use actual preview samples', () {
