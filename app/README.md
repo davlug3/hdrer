@@ -106,3 +106,27 @@ Storage preflight estimates additional space per remaining checkpoint.
 Actual panorama dimensions and encoded output sizes are unknown before
 alignment, so the estimate is advisory. Native allocation checks still apply.
 No image resolution or radiance precision is reduced.
+
+## Android background processing
+
+Start Analyze, Merge, Stitch, Resume, or Develop while HDRer is visible.
+An ongoing foreground-service notification shows progress and opens HDRer
+when tapped. You can press Home, switch to another app or lock the screen;
+the same Flutter engine is retained if Android recreates the Activity.
+A partial CPU wake lock is held only while the user-started job is running,
+with a six-hour safety bound; the service and lock are released on completion,
+failure or cancellation. Allow Android notification permission to see progress
+in the notification drawer (render protection does not require permission).
+
+Do not force-stop HDRer or explicitly stop its foreground service. Android
+may still terminate the process under severe memory pressure, thermal/OEM
+restrictions or service time limits. Android 15+ media-processing services
+have a system time budget (normally six hours in 24 hours). If interrupted,
+HDRer preserves completed checkpoints and restores the saved workspace on
+relaunch; resume to continue. Background rendering is not yet supported on iOS.
+
+Device verification: start a long RAW render, switch apps and lock/unlock the
+screen, then return via the notification. Verify checkpoint progress continues,
+the final result opens, and the ongoing notification disappears on completion,
+failure and cancellation. Repeat with notifications denied and with Activity
+recreation. Compare completed output to a foreground render.

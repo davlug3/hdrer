@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native/engine.dart';
+import 'native/background_render.dart';
 import 'display_settings.dart';
 import 'development_settings.dart';
 import 'widgets/develop_dialog.dart';
@@ -71,9 +72,11 @@ class HapticsHelper {
   static bool? _canVibrate;
 
   static Future<void> _vibrate(HapticsType type) async {
-    _canVibrate ??= await Haptics.canVibrate();
-    if (_canVibrate ?? false) {
-      await Haptics.vibrate(type);
+    try {
+      _canVibrate ??= await Haptics.canVibrate();
+      if (_canVibrate ?? false) await Haptics.vibrate(type);
+    } catch (_) {
+      // An Activity can be detached while background rendering finishes.
     }
   }
 
@@ -84,6 +87,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.3': [
+      'Android renders continue while HDRer is minimized, with an ongoing progress notification.',
+    ],
     '0.1.2': [
       'Reduced duplicate RAW and alignment storage; added storage estimates, cache cleanup and low-storage mode.',
     ],
@@ -187,6 +193,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   List<String> projects = [];
   double progress = 0;
   ActivityLease? _activity;
+  BackgroundRender? _protectedRender;
+
+  void updateBackgroundRender({String? detail, double? progress, bool force = false}) {
+    final lease = _protectedRender;
+    if (lease != null) unawaited(lease.update(detail: detail, progress: progress, force: force));
+  }
   bool taskFailed = false;
   String status = 'Ready. Select or create a project in Projects.';
   final stages = ['Register photos', 'Calibrate response', 'Merge / stitch', 'Write master', 'Generate preview'];
@@ -382,7 +394,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     var active = resolve(data['active']);
     if (active != null && !await File('$active/project.txt').exists()) active = null;
     final done = active == null ? 0 : await Engine.completed(active);
-    final panorama = resolve(data['panorama']);
+    var panorama = resolve(data['panorama']);
+    // The final native checkpoint may have committed just before Android
+    // stopped the process, before the UI saved its panorama reference.
+    if (panorama == null && active != null && done == 5) {
+      final fields = (await File('$active/project.txt').readAsString()).split(RegExp(r'\s+'));
+      if (['HDRER2', 'HDRER4', 'HDRER5'].contains(fields.first) && fields.length >= 3) {
+        final output = ['3', '4', '5', '6'].contains(fields[2]) ? 'panorama.png' : 'panorama.hdr';
+        final master = '$active/master/$output';
+        if (await File(master).exists() && await File(master).length() > 0) panorama = master;
+      }
+    }
+    final restoredPanorama = panorama;
     final missing = photos.where((p) => !File(p.path).existsSync()).length;
     if (!mounted) return;
     _diagnosticsCache.clear();
@@ -394,7 +417,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         _angleGroups..clear()..addAll(groups);
         root = active;
         completed = done;
-        stitchedOutputPath = panorama != null && File(panorama).existsSync() ? panorama : null;
+        stitchedOutputPath = restoredPanorama != null && File(restoredPanorama).existsSync() ? restoredPanorama : null;
         method = data['method']; stack = data['stack']; projection = data['projection'];
         mergeSettings = MergeSettings.fromJson(data['mergeSettings']);
         panoramaDevelopment = DevelopmentSettings.fromJson(data['panoramaDevelopment'], legacyEv: MergeSettings.fromJson({'outputEv': data['panoramaEv'] ?? mergeSettings.outputEv}).outputEv);
@@ -445,7 +468,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   }
 
-  Future<void> task(Future<void> Function() action, {String label = 'Working', bool showLoading = true}) async {
+  Future<void> task(Future<void> Function() action, {String label = 'Working', bool showLoading = true, bool protectRender = false}) async {
     if (busy) { return; }
 
     setState(() { busy = true; progress = 0; taskFailed = false; });
@@ -456,19 +479,36 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     DiagnosticLog.resources();
     final sampler = Timer.periodic(const Duration(seconds: 3), (_) => DiagnosticLog.resources());
     try {
+      if (protectRender) {
+        _protectedRender = await BackgroundRender.start(label, onInterrupted: (reason) {
+          DiagnosticLog.event('background', reason);
+          if (mounted) setState(() => status = reason);
+          activity?.requestCancellation();
+        });
+        if (_protectedRender != null) {
+          DiagnosticLog.event('background', 'Foreground processing started');
+          if (mounted) setState(() => status = '$label · You can minimize HDRer.');
+        }
+      }
       await action();
       DiagnosticLog.event('task', 'Returned normally');
       await HapticsHelper.success();
     } catch (e) {
       DiagnosticLog.event('task', 'Failed: $e');
       await HapticsHelper.error();
-      if (mounted) { setState(() { status = e.toString(); taskFailed = true; }); }
+      if (mounted) { setState(() { status = _protectedRender?.interruptionReason ?? e.toString(); taskFailed = true; }); }
 
     } finally {
       sampler.cancel();
       DiagnosticLog.resources();
       DiagnosticLog.event('task', 'Finished in ${clock.elapsedMilliseconds} ms');
       try { await persist(); } finally {
+        final lease = _protectedRender;
+        _protectedRender = null;
+        if (lease != null) {
+          try { await lease.finish(); }
+          catch (error) { DiagnosticLog.event('background', 'Service finish: $error'); }
+        }
         activity?.close();
         _activity = null;
         if (mounted) { setState(() => busy = false); }
@@ -625,7 +665,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       _importedPhotos..clear()..addAll(draft);
       status=message;
     });
-  }, label: 'Analyzing photos');
+  }, label: 'Analyzing photos', protectRender: true);
 
   Future<void> openOrganizeModal() async {
     if (_importedPhotos.isEmpty) { setState(() => status = 'Import photos first before opening Organize.'); return; }
@@ -694,6 +734,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => status = detail);
     _activity?.describe(detail);
+    updateBackgroundRender(detail: estimated > free ? 'Waiting for storage confirmation' : detail, force: true);
     if (estimated > free) {
       final proceed = await showDialog<bool>(context: context, builder: (context) =>
         AlertDialog(title: const Text('Low storage'), scrollable: true,
@@ -710,6 +751,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       bool panorama=false, AngleMergeGroup? group, int? through, bool rerun=false}) async {
     final flag=File('$path/.flutter-cancel');
     if(await flag.exists()) await flag.delete();
+    await _protectedRender?.bindProject(path);
     if(!rerun) await checkStorage(path, await Engine.completed(path), through ?? 4);
     if(!mounted) return;
     setState((){
@@ -739,13 +781,19 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           await checkStorage(projectRoot, stage, through ?? 4);
           checkedRerun = true;
         }
+        _protectedRender?.ensureActive();
         final name = checkpointNames[stage];
+        updateBackgroundRender(detail: 'Checkpoint ${stage + 1}/5 · $name', progress: stage / 5, force: true);
         _activity?.beginStage(stage + 1, checkpointNames.length, name);
         DiagnosticLog.event('processing', 'Checkpoint ${stage + 1}/5: $name');
         await persist();
         DiagnosticLog.resources();
-        await Engine.run(projectRoot, stage, report, onDetail: (message) {
+        await Engine.run(projectRoot, stage, (p) {
+          report(p);
+          updateBackgroundRender(progress: (stage + p) / 5);
+        }, onDetail: (message) {
           _activity?.describe(message);
+          updateBackgroundRender(detail: 'Checkpoint ${stage + 1}/5 · $message');
           DiagnosticLog.event('processing', message);
         });
         DiagnosticLog.resources();
@@ -857,12 +905,21 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   Future<void> refreshDevelopment(String path, DevelopmentSettings settings, {AngleMergeGroup? group}) async {
     await task(() async {
+      final flag = File('$path/.flutter-cancel');
+      if (await flag.exists()) await flag.delete();
+      await _protectedRender?.bindProject(path);
       try {
         await prepareDevelopment(path, settings);
         if (await Engine.completed(path) == 4) {
+          _protectedRender?.ensureActive();
           _activity?.beginStage(5, 5, 'Develop preview');
-          await Engine.run(path, 4, (p) => _activity?.update(p), onDetail: (message) {
+          updateBackgroundRender(detail: 'Develop preview', progress: 0, force: true);
+          await Engine.run(path, 4, (p) {
+            _activity?.update(p);
+            updateBackgroundRender(progress: p);
+          }, onDetail: (message) {
             _activity?.describe(message);
+            updateBackgroundRender(detail: message);
             DiagnosticLog.event('processing', message);
           });
         }
@@ -892,8 +949,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         });
         }
         rethrow;
+      } finally {
+        if (await flag.exists()) await flag.delete();
       }
-    }, label: 'Developing image');
+    }, label: 'Developing image', protectRender: true);
   }
 
   Future<void> developAngle(int index) async {
@@ -1018,7 +1077,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if (mounted) setState(() => group.note = 'Failed: $e');
       rethrow;
     }
-  }, label: 'Merging angle');
+  }, label: 'Merging angle', protectRender: true);
 
   Future<void> runStitch({required StitchSourceMode sourceMode}) => task(() async {
     if(sourceMode==StitchSourceMode.singlePhotos){
@@ -1054,7 +1113,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final path = await plan.cached((await ensureWorkspace()).folder);
     await prepareDevelopment(path, panoramaDevelopment);
     await render(path,hdr:hdr,direct:!hdr,panorama:true,through:stepProcessing?0:null);
-  }, label: 'Stitching panorama');
+  }, label: 'Stitching panorama', protectRender: true);
 
   Future<void> resume({int? through, bool rerun=false}) => task(() async {
     final path=root!;
@@ -1072,7 +1131,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     await render(path,hdr:!data.startsWith('HDRER3 ')&&!direct,direct:direct,
       panorama:RegExp(r'^HDRER[245] ').hasMatch(data),
       group:group, through:through,rerun:rerun);
-  }, label: 'Processing project');
+  }, label: 'Processing project', protectRender: true);
 
   Future<void> _rerunCheckpoint(int checkpoint) async {
     final yes = await showDialog<bool>(context: context, builder: (context) =>

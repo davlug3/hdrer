@@ -42,14 +42,28 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun provideFlutterEngine(context: Context): FlutterEngine? =
+        RenderBackground.engineForActivity()
+
+    override fun shouldDestroyEngineWithHost(): Boolean =
+        !RenderBackground.retains(flutterEngine)
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        RenderBackground.detach(this, flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val firstAttachment = RenderBackground.attach(this, flutterEngine)
+        val app = applicationContext
+        RenderBackground.install(app, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/diagnostics").setMethodCallHandler { call, reply ->
             if (call.method != "previousExit") { reply.notImplemented(); return@setMethodCallHandler }
             try {
-                val am = getSystemService(android.app.ActivityManager::class.java)
+                val am = app.getSystemService(android.app.ActivityManager::class.java)
                 val exit = if (Build.VERSION.SDK_INT >= 30)
-                    am?.getHistoricalProcessExitReasons(packageName, 0, 1)?.firstOrNull()
+                    am?.getHistoricalProcessExitReasons(app.packageName, 0, 1)?.firstOrNull()
                 else null
                 reply.success(if (Build.VERSION.SDK_INT >= 30 && exit != null) mapOf(
                     "timestamp" to exit.timestamp,
@@ -65,12 +79,12 @@ class MainActivity : FlutterActivity() {
             if (call.method != "sample") { reply.notImplemented(); return@setMethodCallHandler }
             try {
                 val mem = android.app.ActivityManager.MemoryInfo()
-                val am = getSystemService(android.app.ActivityManager::class.java)
+                val am = app.getSystemService(android.app.ActivityManager::class.java)
                 am?.getMemoryInfo(mem)
                 val metrics = mutableMapOf<String,Any>(
                     "cpuMs" to android.os.Process.getElapsedCpuTime(),
-                    "freeBytes" to filesDir.usableSpace,
-                    "totalBytes" to filesDir.totalSpace
+                    "freeBytes" to app.filesDir.usableSpace,
+                    "totalBytes" to app.filesDir.totalSpace
                 )
                 if (am != null) {
                     metrics["totalRam"] = mem.totalMem
@@ -82,16 +96,17 @@ class MainActivity : FlutterActivity() {
                 reply.success(metrics)
             } catch (e: Exception) { reply.error("resources", e.message, null) }
         }
+        if (!firstAttachment) return
         flutterEngine.platformViewsController.registry.registerViewFactory(CAMERA,
             object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
                 override fun create(context: Context, id: Int, args: Any?): PlatformView =
-                    RawCamera(this@MainActivity, context,
+                    RawCamera(RenderBackground.currentActivity(), context,
                         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "$CAMERA/$id"))
             })
         flutterEngine.platformViewsController.registry.registerViewFactory(VIDEO,
             object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
                 override fun create(context: Context, id: Int, args: Any?): PlatformView =
-                    VideoCamera(this@MainActivity, context,
+                    VideoCamera(RenderBackground.currentActivity(), context,
                         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "$VIDEO/$id"))
             })
         flutterEngine.platformViewsController.registry.registerViewFactory("hdrer/video-review",
@@ -101,54 +116,55 @@ class MainActivity : FlutterActivity() {
             })
     }
 
-    /** Read GPU utilization from sysfs. Tries Qualcomm KGSL paths first, then generic devfreq. */
-    private fun readGpuStats(): Map<String, Any> {
-        val result = mutableMapOf<String, Any>()
-        // Qualcomm KGSL: read gpu_busy_percentage directly
-        val kgslBusyPaths = listOf(
-            "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
-            "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_busy_percentage"
+}
+
+/** Read GPU utilization from sysfs. Tries Qualcomm KGSL paths first, then generic devfreq. */
+private fun readGpuStats(): Map<String, Any> {
+    val result = mutableMapOf<String, Any>()
+    // Qualcomm KGSL: read gpu_busy_percentage directly
+    val kgslBusyPaths = listOf(
+        "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+        "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_busy_percentage"
+    )
+    for (path in kgslBusyPaths) {
+        val busy = readSysfsInt(path)
+        if (busy != null) {
+            result["gpuBusyPercent"] = busy
+            break
+        }
+    }
+    // If no busy % found, try devfreq cur/max frequency ratio
+    if (!result.containsKey("gpuBusyPercent")) {
+        val devfreqDirs = listOf(
+            "/sys/class/devfreq",
+            "/sys/class/kgsl/kgsl-3d0/devfreq"
         )
-        for (path in kgslBusyPaths) {
-            val busy = readSysfsInt(path)
-            if (busy != null) {
-                result["gpuBusyPercent"] = busy
-                break
-            }
-        }
-        // If no busy % found, try devfreq cur/max frequency ratio
-        if (!result.containsKey("gpuBusyPercent")) {
-            val devfreqDirs = listOf(
-                "/sys/class/devfreq",
-                "/sys/class/kgsl/kgsl-3d0/devfreq"
-            )
-            for (dirPath in devfreqDirs) {
-                val dir = java.io.File(dirPath)
-                val files = dir.listFiles() ?: continue
-                for (child in files) {
-                    val cur = readSysfsLong("${child.path}/cur_freq")
-                    val max = readSysfsLong("${child.path}/max_freq")
-                    if (cur != null && max != null && max > 0) {
-                        result["gpuBusyPercent"] = ((cur.toDouble() / max) * 100).toInt()
-                        break
-                    }
+        for (dirPath in devfreqDirs) {
+            val dir = java.io.File(dirPath)
+            val files = dir.listFiles() ?: continue
+            for (child in files) {
+                val cur = readSysfsLong("${child.path}/cur_freq")
+                val max = readSysfsLong("${child.path}/max_freq")
+                if (cur != null && max != null && max > 0) {
+                    result["gpuBusyPercent"] = ((cur.toDouble() / max) * 100).toInt()
+                    break
                 }
-                if (result.containsKey("gpuBusyPercent")) break
             }
+            if (result.containsKey("gpuBusyPercent")) break
         }
-        return result
     }
+    return result
+}
 
-    private fun readSysfsInt(path: String): Int? {
-        return readSysfsLong(path)?.toInt()
-    }
+private fun readSysfsInt(path: String): Int? {
+    return readSysfsLong(path)?.toInt()
+}
 
-    private fun readSysfsLong(path: String): Long? {
-        return try {
-            java.io.File(path).readText().trim().toLongOrNull()
-        } catch (_: Exception) {
-            null
-        }
+private fun readSysfsLong(path: String): Long? {
+    return try {
+        java.io.File(path).readText().trim().toLongOrNull()
+    } catch (_: Exception) {
+        null
     }
 }
 

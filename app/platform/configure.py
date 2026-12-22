@@ -19,6 +19,18 @@ if platform == "android":
     <application""", 1)
     if 'android.permission.RECORD_AUDIO' not in xml:
         xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n    <application', 1)
+    # The service starts only from an explicit render action, and stops when
+    # the checkpoint pipeline returns. API 35+ uses mediaProcessing.
+    for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",
+                       "FOREGROUND_SERVICE_MEDIA_PROCESSING", "WAKE_LOCK",
+                       "POST_NOTIFICATIONS"):
+        if f'android.permission.{permission}"' not in xml:
+            xml = xml.replace('<application', f'<uses-permission android:name="android.permission.{permission}" />\n    <application', 1)
+    if 'android:name=".RenderForegroundService"' not in xml:
+        xml = xml.replace('</application>', """    <service android:name=".RenderForegroundService"
+            android:exported="false" android:stopWithTask="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
+    </application>""", 1)
     if os.environ.get('HDRER_ANDROID_RELEASE') == '1':
         xml = xml.replace('android:label="hdrer_studio"', 'android:label="HDRer"')
     manifest.write_text(xml)
@@ -29,6 +41,9 @@ if platform == "android":
         assert re.search(r"class MainActivity\s*:\s*FlutterActivity\(\)\s*(?:\{\s*\})?\s*$", source), "Expected a generated Flutter activity"
         assert source.splitlines()[0].strip() == camera.splitlines()[0].strip()
         activity.write_text(camera)
+    elif "RenderBackground.attach" not in source:
+        raise RuntimeError("MainActivity is missing the background-render bridge; merge the updated template before building.")
+    (activity.parent / "RenderForegroundService.kt").write_text((app / "platform/android/RenderForegroundService.kt").read_text())
     (activity.parent / "ProVideo.kt").write_text((app / "platform/android/ProVideo.kt").read_text())
     notices = android / "src/main/assets/LibRaw"
     notices.mkdir(parents=True, exist_ok=True)
