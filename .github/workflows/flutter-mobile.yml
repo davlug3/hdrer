@@ -16,9 +16,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            app/pubspec.lock
+            app/platform/configure.py
+            .github/workflows/flutter-mobile.yml
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
@@ -49,10 +55,18 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
+          mode=--debug
           if [ "$HDRER_ANDROID_RELEASE" = 1 ]; then
-            flutter build apk --release --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER" --dart-define=HDRER_BUILD_SHA="$GITHUB_SHA"
-          else
-            flutter build apk --debug --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER" --dart-define=HDRER_BUILD_SHA="$GITHUB_SHA"
+            mode=--release
+          fi
+          for attempt in 1 2 3 4; do
+            if flutter build apk "$mode" --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER" --dart-define=HDRER_BUILD_SHA="$GITHUB_SHA"; then
+              break
+            fi
+            if [ "$attempt" = 4 ]; then exit 1; fi
+            sleep "$((attempt * 60))"
+          done
+          if [ "$mode" = --debug ]; then
             unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep 'lib/arm64-v8a/libhdrer_core.so'
           fi
       - name: Sign and verify installable release APK
