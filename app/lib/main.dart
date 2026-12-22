@@ -32,6 +32,8 @@ import 'widgets/photo_view_screen.dart';
 import 'widgets/result_viewer.dart';
 import 'widgets/friendly_error_view.dart';
 
+const _buildSha = String.fromEnvironment('HDRER_BUILD_SHA');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await DiagnosticLog.initialize();
@@ -45,7 +47,7 @@ Future<void> main() async {
   };
   try {
     final info = await PackageInfo.fromPlatform();
-    DiagnosticLog.event('app', '${info.packageName} ${info.version}+${info.buildNumber}');
+    DiagnosticLog.event('app', '${info.packageName} ${info.version}+${info.buildNumber}${_buildSha.isEmpty ? '' : ' · $_buildSha'}');
   } catch (_) {}
   ErrorWidget.builder = (details) => FriendlyErrorView(details: details);
   runApp(const StudioApp());
@@ -82,6 +84,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.1': [
+      'Restored compatibility with existing RAW projects and added visible app version and build information.',
+    ],
     '0.1.0': [
       'Added grouped HDR, rotational panoramas, SDR stacks, and experimental LibRaw import.',
       'Added stage progress, cancellation, project reopening, and confirmed stage resets.',
@@ -122,28 +127,26 @@ class _VersionIndicatorState extends State<VersionIndicator> {
   }
 
   Future<void> _load() async {
-    final info = await PackageInfo.fromPlatform();
-    if (!mounted) { return; }
-
-    final name = info.appName;
-    final ver = info.version;
-    final build = info.buildNumber;
-    setState(() {
-      _label = '$name $ver ($build)';
-    });
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final sha = _buildSha.length > 7 ? _buildSha.substring(0, 7) : _buildSha;
+      if (!mounted) return;
+      setState(() => _label = 'v${info.version} · build ${info.buildNumber}${sha.isEmpty ? '' : ' · $sha'}');
+    } catch (_) {
+      if (mounted) setState(() => _label = 'Version unavailable');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_label == null) { return const SizedBox.shrink(); }
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 24),
+    return Tooltip(
+      message: _buildSha.isEmpty ? (_label ?? 'Loading version') : '${_label ?? 'Version'}\n$_buildSha',
       child: Text(
-        _label!,
-        textAlign: TextAlign.center,
+        _label ?? 'Loading version…',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: FontWeight.w500,
           fontFeatures: const [FontFeature.tabularFigures()],
           color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1436,7 +1439,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         title: Row(children: [
           Container(width: 8, height: 8, decoration: const BoxDecoration(color: StudioColors.accentPrimary, shape: BoxShape.circle)),
           const SizedBox(width: 10),
-          Text('HDRer · ${_windowTitles[tab]}'),
+          Expanded(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('HDRer · ${_windowTitles[tab]}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              const VersionIndicator(),
+            ],
+          )),
         ]),
         actions: [
           IconButton(tooltip: 'Develop', icon: const Icon(Icons.tune), onPressed: busy ? null : chooseDevelop),

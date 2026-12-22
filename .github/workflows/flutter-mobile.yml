@@ -50,9 +50,9 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter test
           if [ "$HDRER_ANDROID_RELEASE" = 1 ]; then
-            flutter build apk --release --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER"
+            flutter build apk --release --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER" --dart-define=HDRER_BUILD_SHA="$GITHUB_SHA"
           else
-            flutter build apk --debug --target-platform android-arm64
+            flutter build apk --debug --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER" --dart-define=HDRER_BUILD_SHA="$GITHUB_SHA"
             unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep 'lib/arm64-v8a/libhdrer_core.so'
           fi
       - name: Sign and verify installable release APK

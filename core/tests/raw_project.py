@@ -7,6 +7,17 @@ import sys
 import numpy as np
 
 
+class PhotoInfo(C.Structure):
+    _fields_ = [
+        ('width', C.c_uint32), ('height', C.c_uint32), ('orientation', C.c_uint32),
+        ('seconds', C.c_double), ('f_number', C.c_double), ('iso', C.c_double),
+        ('present', C.c_uint32), ('make', C.c_char * 128),
+        ('model', C.c_char * 128), ('lens', C.c_char * 128),
+        ('focal_mm', C.c_double), ('white_balance', C.c_uint32),
+        ('color_space', C.c_uint32),
+    ]
+
+
 def dng(path, ev, iso=100, flip=1, shift=0):
     w, h = 640, 480
     rng = np.random.default_rng(515)
@@ -96,12 +107,49 @@ def test(lib, root):
     completed = C.c_uint32()
     assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) == 0
     assert completed.value == 5
+    # Simulate an existing v1 RAW project with a completed render. Its legacy
+    # profile contains four WB coefficients between the format and matrix.
+    profile_file = project/'raw-profile.txt'
+    wb_file = project/'raw-wb.txt'
+    key_v2 = profile_file.read_text()
+    wb_v2 = wb_file.read_text()
+    prefix, *matrix = key_v2.rsplit(' ', 12)
+    legacy = prefix.replace('BAYER2 ', 'BAYER1 ', 1)+' 2 1 1.5 1 '+' '.join(matrix)
+    profile_file.write_text(legacy)
+    wb_file.unlink()
+    info = PhotoInfo()
+    lib.hdrer_project_source_info_v1.argtypes = [C.c_char_p, C.c_uint32, C.POINTER(PhotoInfo)]
+    assert lib.hdrer_project_source_info_v1(bytes(project), 0, C.byref(info)) == 0
+    assert profile_file.read_text() == legacy and not wb_file.exists()
+    project_config = (project/'project.txt').read_bytes()
+    old_render = (project/'master/panorama.hdr').read_bytes()
     frozen = project/'input/0'
     original = frozen.read_bytes()
     frozen.write_bytes(original[:-1]+bytes([original[-1]^1]))
     assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) != 0
+    assert profile_file.read_text() == legacy and not wb_file.exists()
     frozen.write_bytes(original)
+    # Reject corruption to the profile's matrix, even when CRCs match.
+    profile_file.write_text(legacy.rsplit(' ', 1)[0]+' 100')
+    assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) != 0
+    assert not wb_file.exists()
+    profile_file.write_text(legacy)
     assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) == 0
+    assert completed.value == 5
+    assert profile_file.read_text() == key_v2
+    assert wb_file.read_text() == wb_v2
+    assert (project/'project.txt').read_bytes() == project_config
+    assert (project/'master/panorama.hdr').read_bytes() == old_render
+    assert frozen.read_bytes() == original
+    # Read-only original info must not silently repair/rewrite checksum or WB.
+    crc_file = project/'raw-crc-0'
+    crc = crc_file.read_text()
+    assert lib.hdrer_project_source_info_v1(bytes(project), 0, C.byref(info)) == 0
+    assert profile_file.read_text() == key_v2 and wb_file.read_text() == wb_v2
+    frozen.write_bytes(original[:-1]+bytes([original[-1]^1]))
+    assert lib.hdrer_project_source_info_v1(bytes(project), 0, C.byref(info)) != 0
+    assert crc_file.read_text() == crc
+    frozen.write_bytes(original)
     assert (project/'master/panorama.hdr').stat().st_size > 100
     data = np.fromfile(project/'merge/hdr.f32', np.float32).reshape(480,640,3)
     valid = np.fromfile(project/'merge/mask.u8', np.uint8).reshape(480,640)

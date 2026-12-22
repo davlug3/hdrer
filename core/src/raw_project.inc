@@ -66,13 +66,39 @@ struct RawProfile {
     }
     wb[3] = camera_wb && std::isfinite(d.color.cam_mul[3]) && d.color.cam_mul[3]>0 ? d.color.cam_mul[3]/d.color.cam_mul[1] : wb[1];
   }
+  std::string key_prefix(bool legacy = false) const {
+    std::ostringstream out;
+    out << (xtrans ? (legacy ? "XTRANS1 " : "XTRANS2 ") :
+                     (legacy ? "BAYER1 " : "BAYER2 ")) << LibRaw::version() << " "
+        << white << " " << limit << " " << format;
+    return out.str();
+  }
   std::string key() const {
     std::ostringstream out;
-    out << (xtrans ?  "XTRANS2 " : "BAYER2 ") << LibRaw::version() << " "
-        << white << " " << limit << " " << format << std::setprecision(9);
+    out << key_prefix() << std::setprecision(9);
     for (auto &row : rgb)
       for (auto x : row)
         out << " " << x;
+    return out.str();
+  }
+  bool matches_legacy(const std::string &stored) const {
+    const auto prefix = key_prefix(true);
+    if (stored.compare(0, prefix.size() + 1, prefix + " ") != 0)
+      return false;
+    std::istringstream values(stored.substr(prefix.size()));
+    for (int i = 0; i < 4; ++i) {
+      float x = 0;
+      if (!(values >> x) || !std::isfinite(x) || x <= 0)
+        return false;
+    }
+    std::string matrix;
+    std::getline(values, matrix);
+    return matrix == key().substr(key_prefix().size());
+  }
+  std::string white_balance() const {
+    std::ostringstream out;
+    out << std::setprecision(9);
+    for (float x : wb) out << x << " ";
     return out.str();
   }
 };
@@ -91,11 +117,20 @@ std::string raw_checksum(const fs::path &path) {
   return std::to_string(
       crc32(0, m.ptr<uint8_t>(), static_cast<uInt>(m.length)));
 }
-void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
+void verify_raw_checksum(const fs::path &root, size_t index) {
+  std::ifstream crc(root / ("raw-crc-" + std::to_string(index)));
+  std::string line;
+  if (!std::getline(crc, line) || line != raw_checksum(input(root, index)))
+    throw Failure("RAW original checksum mismatch: frame " + std::to_string(index + 1));
+}
+void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info,
+              bool creating) {
+  if (!creating) verify_raw_checksum(root, index);
   LibRaw decoder;
   auto profile = open_raw(decoder, input(root, index));
-  save(root / ("raw-crc-" + std::to_string(index)),
-       raw_checksum(input(root, index)));
+  if (creating)
+    save(root / ("raw-crc-" + std::to_string(index)),
+         raw_checksum(input(root, index)));
   auto &d = decoder.imgdata;
   auto &s = d.sizes;
   info.width = s.flip & 4 ? s.height : s.width;
@@ -112,22 +147,21 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
     info.focal_mm = d.other.focal_len;
     info.present |= HDRER_EXIF_FOCAL;
   }
+  // Source metadata queries must never rewrite the stored profile or checksums.
+  if (!creating) return;
   auto path = root / "raw-profile.txt";
-  if (index == 0)
-    {
-      save(path, profile.key());
-      std::ostringstream wb; wb << std::setprecision(9);
-      for(float x:profile.wb)wb << x << " ";
-      save(root/"raw-wb.txt",wb.str());
-    }
-  else {
+  if (index == 0) {
+    save(path, profile.key());
+    save(root / "raw-wb.txt", profile.white_balance());
+  } else {
     std::ifstream in(path);
     std::string line;
-    if(!std::getline(in,line)||line!=profile.key())throw Failure("RAW sensor, compression or color profile differs from frame 1");
+    if (!std::getline(in, line) || line != profile.key())
+      throw Failure("RAW sensor, compression or color profile differs from frame 1");
   }
 }
-// Keep the camera channels in 16 bits until after demosaicing. Scaling by
-// the largest daylight coefficient reserves white-balance headroom.
+// Keep camera channels in 16 bits until after demosaicing. Every frame
+// uses the same project-level white balance and linear output space.
 void develop_raw_impl(const fs::path &root, size_t index, float seconds,
                  cv::Mat &linear, cv::Mat &valid, cv::Mat &proxy) {
   LibRaw decoder;
@@ -245,10 +279,10 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
 }
 #endif
 void project_info(const fs::path &root, size_t i, int method,
-                  hdrer_photo_info &info) {
+                  hdrer_photo_info &info, bool creating = true) {
   if (method == 2) {
 #ifdef HDRER_WITH_LIBRAW
-    raw_info(root, i, info);
+    raw_info(root, i, info, creating);
     return;
 #else
     throw Failure("RAW unavailable");
@@ -560,15 +594,44 @@ void verify_raw_inputs(const fs::path &root, const Config &c) {
   if (c.method != 2)
     return;
 #ifdef HDRER_WITH_LIBRAW
-  LibRaw decoder;
-  auto profile = open_raw(decoder, input(root, 0));
-  std::string line;
-  std::ifstream settings(root / "raw-profile.txt");
-  require(std::getline(settings, line) && line == profile.key());
-  for (size_t i = 0; i < c.count; ++i) {
-    std::ifstream crc(root / ("raw-crc-" + std::to_string(i)));
-    require(std::getline(crc, line) && line == raw_checksum(input(root, i)));
+  // Verify immutable originals before touching any saved metadata.
+  for (size_t i = 0; i < c.count; ++i)
+    verify_raw_checksum(root, i);
+  auto decoder = std::make_unique<LibRaw>();
+  const auto profile = open_raw(*decoder, input(root, 0));
+  decoder.reset();
+  const auto path = root / "raw-profile.txt";
+  std::string stored;
+  {
+    std::ifstream settings(path);
+    require(bool(std::getline(settings, stored)));
   }
+  const bool legacy = profile.matches_legacy(stored);
+  require(legacy || stored == profile.key());
+  if (legacy) {
+    // The v1 key included per-frame WB. Only drop those four coefficients;
+    // all sensor, decoder, white-level, and matrix fields must still match.
+    for (size_t i = 1; i < c.count; ++i) {
+      auto frame = std::make_unique<LibRaw>();
+      require(open_raw(*frame, input(root, i)).key() == profile.key());
+    }
+    // Write the WB first and commit the profile last. A failed/interrupted
+    // migration leaves the v1 profile intact and can be retried. Existing
+    // stage checkpoints and project/user settings are deliberately preserved.
+    const auto wb_temp = root / "raw-wb.txt.migration";
+    const auto key_temp = root / "raw-profile.txt.migration";
+    save(wb_temp, profile.white_balance());
+    fs::rename(wb_temp, root / "raw-wb.txt");
+    save(key_temp, profile.key());
+    fs::rename(key_temp, path);
+  }
+  std::ifstream wb(root / "raw-wb.txt");
+  for (int i = 0; i < 4; ++i) {
+    float x = 0;
+    require(bool(wb >> x) && std::isfinite(x) && x > 0);
+  }
+  wb >> std::ws;
+  require(wb.eof());
 #else
   (void)root;
   throw Failure("RAW unavailable");

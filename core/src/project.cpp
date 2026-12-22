@@ -1425,7 +1425,7 @@ extern "C" hdrer_status hdrer_project_source_info_v1(const char* root,uint32_t i
     if(!root||!info)return HDRER_INVALID_ARGUMENT;
     try{
         fs::path r(root);Lock lock(r);auto c=config(r);require(index<c.count);
-        *info=hdrer_photo_info{};project_info(r,index,c.method,*info);return HDRER_OK;
+        *info=hdrer_photo_info{};project_info(r,index,c.method,*info,false);return HDRER_OK;
     }catch(...){return HDRER_NUMERIC_ERROR;}
 }
 extern "C" hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest){
