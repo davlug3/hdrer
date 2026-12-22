@@ -113,6 +113,10 @@ hdrer_status hdrer_project_inspect_v1(const char* root,uint32_t x,uint32_t y,
     float* bgr,uint8_t* valid);
 /* Read supported EXIF/LibRaw fields from a copied project input. */
 hdrer_status hdrer_project_source_info_v1(const char* root,uint32_t index,hdrer_photo_info* info);
+/* Develop a RAW inspection image. A destination ending in the reserved
+ * ".hdrer-thumb.jpg" suffix explicitly requests a <=320px approximate
+ * half-size-developed thumbnail; all other destinations retain full resolution.
+ * Both are display derivatives, never inputs to the imaging pipeline. */
 hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest);
 #ifdef __cplusplus
 }

@@ -1543,15 +1543,24 @@ extern "C" hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest){
         require(raw.open_file(path)==LIBRAW_SUCCESS);
         auto& d=raw.imgdata;
         require(uint64_t(d.sizes.width)*d.sizes.height<=64000000);
+        // The explicitly reserved app-cache suffix requests a small display
+        // derivative, without changing the full-resolution inspection API.
+        const std::string output(dest),suffix=".hdrer-thumb.jpg";
+        const bool thumb=output.size()>=suffix.size()&&output.compare(output.size()-suffix.size(),suffix.size(),suffix)==0;
         d.params.output_bps=8;d.params.output_color=1;d.params.use_camera_wb=1;
-        d.params.half_size=0;d.params.user_qual=3;d.params.no_auto_bright=1;
+        d.params.half_size=thumb?1:0;d.params.user_qual=thumb?0:3;d.params.no_auto_bright=1;
         require(raw.unpack()==LIBRAW_SUCCESS&&raw.dcraw_process()==LIBRAW_SUCCESS);
         int error=0;
         std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)>
             im(raw.dcraw_make_mem_image(&error),LibRaw::dcraw_clear_mem);
         require(!error&&im&&im->type==LIBRAW_IMAGE_BITMAP&&im->colors==3&&im->bits==8);
         require(im->width&&im->height&&uint64_t(im->width)*im->height<=64000000);
-        cv::Mat bgr;cv::cvtColor(cv::Mat(im->height,im->width,CV_8UC3,im->data),bgr,cv::COLOR_RGB2BGR);
+        cv::Mat rgb(im->height,im->width,CV_8UC3,im->data),small,bgr;
+        if(thumb&&std::max(rgb.cols,rgb.rows)>320){
+            const double scale=320./std::max(rgb.cols,rgb.rows);
+            cv::resize(rgb,small,cv::Size(std::max(1,int(rgb.cols*scale)),std::max(1,int(rgb.rows*scale))),0,0,cv::INTER_AREA);
+        }
+        cv::cvtColor(small.empty()?rgb:small,bgr,cv::COLOR_RGB2BGR);
         require(cv::imwrite(dest,bgr));return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_NUMERIC_ERROR;}

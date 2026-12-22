@@ -241,6 +241,15 @@ class Engine {
     }),
   );
 
+  /// Generate a small, approximate RAW display thumbnail. The reserved
+  /// destination suffix opts in to bounded output using the existing C ABI.
+  static Future<void> rawThumbnail(String path, String dest) async {
+    if (!dest.endsWith('.hdrer-thumb.jpg')) {
+      throw ArgumentError('Thumbnail destination must end in .hdrer-thumb.jpg');
+    }
+    await rawPreview(path, dest);
+  }
+
   /// Export a high-bit-depth master (format 0: float EXR, 1: 16-bit TIFF).
   static Future<void> exportQuality(
     String root,

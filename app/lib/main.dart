@@ -30,6 +30,8 @@ import 'studio_workflow_models.dart';
 import 'widgets/organize_modal.dart';
 import 'widgets/photo_edit_view.dart';
 import 'widgets/photo_view_screen.dart';
+import 'widgets/angle_photo_grid.dart';
+import 'angle_batch.dart';
 import 'widgets/result_viewer.dart';
 import 'widgets/friendly_error_view.dart';
 
@@ -87,6 +89,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.4': [
+      'See original photo thumbnails for every angle and merge all pending angles in one background job.',
+    ],
     '0.1.3': [
       'Android renders continue while HDRer is minimized, with an ongoing progress notification.',
     ],
@@ -194,10 +199,36 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   double progress = 0;
   ActivityLease? _activity;
   BackgroundRender? _protectedRender;
+  final _angleThumbnails = RawThumbnailCache();
+  int _batchIndex = 0, _batchTotal = 0;
+  String? _batchAngle;
+
+  double _batchProgress(double value) =>
+      _batchTotal == 0 ? value : (_batchIndex + value) / _batchTotal;
+
+  String _batchDetail(String detail) => _batchTotal == 0
+      ? detail : '${_batchAngle ?? "Angle"} · ${_batchIndex + 1}/$_batchTotal · $detail';
 
   void updateBackgroundRender({String? detail, double? progress, bool force = false}) {
     final lease = _protectedRender;
-    if (lease != null) unawaited(lease.update(detail: detail, progress: progress, force: force));
+    if (lease != null) unawaited(lease.update(
+      detail: detail == null ? null : _batchDetail(detail),
+      progress: progress == null ? null : _batchProgress(progress), force: force));
+  }
+
+  void _reportRenderProgress(double value) {
+    final overall = _batchProgress(value);
+    if (mounted && ((progress - overall).abs() >= .002 || overall == 1)) {
+      setState(() => progress = overall);
+    }
+    _activity?.update(overall);
+  }
+
+  void _ensureRenderActive() {
+    _protectedRender?.ensureActive();
+    if (_activity?.cancellationRequested == true) {
+      throw StateError('Processing cancelled. Completed checkpoints preserved.');
+    }
   }
   bool taskFailed = false;
   String status = 'Ready. Select or create a project in Projects.';
@@ -301,6 +332,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     _lensFocus.removeListener(_onLensFocus);
     _lensFocus.dispose();
     listScroll.dispose();
+    _angleThumbnails.dispose();
     focal.dispose();
     lens.dispose();
     super.dispose();
@@ -409,6 +441,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final missing = photos.where((p) => !File(p.path).existsSync()).length;
     if (!mounted) return;
     _diagnosticsCache.clear();
+    _angleThumbnails.clear();
     restoring = true;
     try {
       setState(() {
@@ -471,6 +504,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> task(Future<void> Function() action, {String label = 'Working', bool showLoading = true, bool protectRender = false}) async {
     if (busy) { return; }
 
+    final thumbnailsIdle = _angleThumbnails.pause();
     setState(() { busy = true; progress = 0; taskFailed = false; });
     final activity = showLoading ? GlobalActivity.begin(label) : null;
     _activity = activity;
@@ -490,6 +524,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           if (mounted) setState(() => status = '$label · You can minimize HDRer.');
         }
       }
+      await thumbnailsIdle;
+      _ensureRenderActive();
       await action();
       DiagnosticLog.event('task', 'Returned normally');
       await HapticsHelper.success();
@@ -512,6 +548,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         activity?.close();
         _activity = null;
         if (mounted) { setState(() => busy = false); }
+        _angleThumbnails.resume();
       }
 
     }
@@ -525,6 +562,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     stitchedOutputPath=null;
     if(regroup) {
       _angleGroups.clear();
+      _angleThumbnails.clear();
     } else {
       for(final group in _angleGroups){
         if(changed != null && !group.photoPaths.contains(changed)) continue;
@@ -550,6 +588,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_lastWorkspaceKey);
     if (!mounted) return;
+    _angleThumbnails.clear();
     setState(() {
       workspace=null;
       projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; mergeSettings=const MergeSettings(algorithm: MergeAlgorithm.consensus); panoramaDevelopment=const DevelopmentSettings(); lens.clear(); focal.clear();
@@ -638,7 +677,22 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   Future<void> _viewPhoto(ImportedPhotoItem photo) async {
     FocusManager.instance.primaryFocus?.unfocus();
-    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => PhotoViewScreen(photo: photo)));
+    try {
+      await _angleThumbnails.pause();
+      if (!mounted || busy) return;
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => PhotoViewScreen(photo: photo)));
+    } finally {
+      _angleThumbnails.resume();
+    }
+  }
+
+  List<ImportedPhotoItem> _anglePhotos(AngleMergeGroup group) {
+    final byPath = {for (final photo in _importedPhotos) photo.path: photo};
+    return [
+      for (final path in group.photoPaths)
+        byPath[path] ?? ImportedPhotoItem(path: path, angleLabel: group.angleLabel,
+          exposureLabel: 'From metadata'),
+    ];
   }
 
   Future<void> _editPhoto(int index) async {
@@ -706,6 +760,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   Future<void> requestCancel() async {
     final path = root;
+    if (_batchTotal > 0) {
+      _activity?.requestCancellation();
+      if (mounted) setState(() => status = 'Cancellation requested. Completed angles will be kept.');
+    }
     if (path == null || !processing) return;
     try {
       await File('$path/.flutter-cancel').writeAsString('cancel');
@@ -749,10 +807,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   Future<void> render(String path,{required bool hdr, bool direct=false,
       bool panorama=false, AngleMergeGroup? group, int? through, bool rerun=false}) async {
+    _ensureRenderActive();
     final flag=File('$path/.flutter-cancel');
     if(await flag.exists()) await flag.delete();
     await _protectedRender?.bindProject(path);
     if(!rerun) await checkStorage(path, await Engine.completed(path), through ?? 4);
+    _ensureRenderActive();
     if(!mounted) return;
     setState((){
       root=path;
@@ -781,10 +841,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           await checkStorage(projectRoot, stage, through ?? 4);
           checkedRerun = true;
         }
-        _protectedRender?.ensureActive();
+        _ensureRenderActive();
         final name = checkpointNames[stage];
         updateBackgroundRender(detail: 'Checkpoint ${stage + 1}/5 · $name', progress: stage / 5, force: true);
-        _activity?.beginStage(stage + 1, checkpointNames.length, name);
+        _activity?.beginStage(stage + 1, checkpointNames.length, _batchDetail(name));
         DiagnosticLog.event('processing', 'Checkpoint ${stage + 1}/5: $name');
         await persist();
         DiagnosticLog.resources();
@@ -802,10 +862,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       }
       if (through != null) {
         if (rerun) { pipeline.invalidateCheckpoint(through); }
-        await pipeline.runCheckpoint(through, (p) {
-          if (mounted && ((progress-p).abs() >= .002 || p == 1)) setState(() => progress = p);
-          _activity?.update(p);
-        }, run: runVerbose);
+        await pipeline.runCheckpoint(through, _reportRenderProgress, run: runVerbose);
         final done = await Engine.completed(path);
         if (done < 5) {
           if (mounted) {
@@ -818,10 +875,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           return;
         }
       }
-      final preview=await finishRender(path,(p){
-        if(mounted && ((progress-p).abs() >= .002 || p == 1)) setState(()=>progress=p);
-        _activity?.update(p);
-      },hdr:hdr,direct:direct,pipeline:pipeline,run:runVerbose);
+      final preview=await finishRender(path,_reportRenderProgress,
+        hdr:hdr,direct:direct,pipeline:pipeline,run:runVerbose);
       await evictPreview(path);
       var cacheMessage = '';
       if (lowStorage) {
@@ -1065,19 +1120,55 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> mergeAngleGroup(int index) => task(() async {
-    final group=_angleGroups[index];
+  Future<void> _mergeAngle(AngleMergeGroup group, {int? through}) async {
     try {
-    final settings=angleSettings(group).copyWith(outputEv: 0);
-    final plan=RenderPlan([group.photoPaths],_importedPhotos,method:method,stack:settings.algorithm.stackMode,settings:settings);
-    final path=await plan.cached((await ensureWorkspace()).folder);
-    await prepareDevelopment(path, angleDevelopment(group));
-    await render(path,hdr:plan.stack<0,group:group,through:stepProcessing?0:null);
+      _ensureRenderActive();
+      final settings = angleSettings(group).copyWith(outputEv: 0);
+      final plan = RenderPlan([group.photoPaths], _importedPhotos,
+        method: method, stack: settings.algorithm.stackMode, settings: settings);
+      final path = await plan.cached((await ensureWorkspace()).folder);
+      await prepareDevelopment(path, angleDevelopment(group));
+      await render(path, hdr: plan.stack < 0, group: group, through: through);
     } catch (e) {
       if (mounted) setState(() => group.note = 'Failed: $e');
       rethrow;
     }
-  }, label: 'Merging angle', protectRender: true);
+  }
+
+  Future<void> mergeAngleGroup(int index) => task(
+    () => _mergeAngle(_angleGroups[index], through: stepProcessing ? 0 : null),
+    label: 'Merging angle', protectRender: true);
+
+  Future<void> mergeAllAngles() async {
+    if (busy || stepProcessing || !_angleGroups.any((g) => !g.merged)) return;
+    await task(() async {
+      try {
+        final count = await mergePendingAngles(_angleGroups,
+          cancelled: () => _activity?.cancellationRequested == true,
+          merge: (group, index, total) async {
+            if (!mounted) throw StateError('Studio unavailable. Resume merge all.');
+            setState(() {
+              _batchIndex = index;
+              _batchTotal = total;
+              _batchAngle = group.angleLabel;
+              status = 'Merging ${group.angleLabel} (${index + 1} of $total)';
+            });
+            updateBackgroundRender(detail: 'Preparing angle', progress: 0, force: true);
+            _activity?.describe(_batchDetail('Preparing angle'));
+            await _mergeAngle(group);
+            await persist();
+            updateBackgroundRender(detail: 'Angle complete', progress: 1, force: true);
+            _reportRenderProgress(1);
+          },
+        );
+        if (mounted) setState(() => status = 'Merge all completed · $count angle(s).');
+      } finally {
+        if (mounted) {
+          setState(() { _batchIndex = 0; _batchTotal = 0; _batchAngle = null; });
+        }
+      }
+    }, label: 'Merging all angles', protectRender: true);
+  }
 
   Future<void> runStitch({required StitchSourceMode sourceMode}) => task(() async {
     if(sourceMode==StitchSourceMode.singlePhotos){
@@ -1415,7 +1506,22 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     const SizedBox(height: 12),
     const Text('Choose HDR or a composite algorithm for each angle.'),
     _checkpointControls(),
-    if(processing && root!=null)
+    if (_angleGroups.isNotEmpty) ...[
+      const SizedBox(height: 8),
+      FilledButton.icon(
+        onPressed: busy || stepProcessing || !_angleGroups.any((g) => !g.merged) ? null : mergeAllAngles,
+        icon: const Icon(Icons.layers_outlined),
+        label: const Text('Merge all')),
+      if (stepProcessing)
+        Text('Turn off step processing to merge all angles.', style: Theme.of(context).textTheme.bodySmall),
+      if (_batchTotal > 0) ...[
+        const SizedBox(height: 8),
+        LinearProgressIndicator(value: progress.clamp(0.0, 1.0).toDouble()),
+        Text('${_batchIndex + 1} of $_batchTotal angles · ${_batchAngle ?? ""}'),
+      ],
+      const SizedBox(height: 12),
+    ],
+    if ((processing && root != null) || _batchTotal > 0)
       OutlinedButton(onPressed:_activity?.cancellationRequested == true ? null : requestCancel,child:Text(_activity?.cancellationRequested == true ? 'Cancel requested' : 'Cancel')),
     if(root!=null && completed<5 && _angleGroups.isEmpty)
       FilledButton(onPressed:busy?null:resume,child:const Text('Resume project'))
@@ -1437,6 +1543,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           Text('${_angleGroups[gIdx].photoPaths.length} photo(s) · ${_angleGroups[gIdx].note}'),
           Text('${angleSettings(_angleGroups[gIdx]).algorithm.isHdr ? "HDR" : "Composite"} · ${angleSettings(_angleGroups[gIdx]).algorithm.label}',
             style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 10),
+          AnglePhotoGrid(photos: _anglePhotos(_angleGroups[gIdx]),
+            cache: _angleThumbnails, onPhoto: busy ? null : _viewPhoto),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton(onPressed: busy ? null : () => mergeAngleGroup(gIdx), child: const Text('Merge')),

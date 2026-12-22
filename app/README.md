@@ -130,3 +130,17 @@ screen, then return via the notification. Verify checkpoint progress continues,
 the final result opens, and the ongoing notification disappears on completion,
 failure and cancellation. Repeat with notifications denied and with Activity
 recreation. Compare completed output to a foreground render.
+
+## Angle thumbnails and batch merge
+
+The Merge screen shows every source frame in each angle. Tap a thumbnail to
+inspect the original; RAW thumbnails are approximate, at most 320 pixels on
+the long edge, decoded one at a time, and held in a bounded memory cache.
+A raw thumbnail never replaces the full-resolution rendering input. Thumbnail
+work pauses during render jobs and temporary files are removed after decoding.
+
+**Merge all** completes pending angles sequentially with one Android background
+processing lease. Already merged angles are skipped, each completed angle is
+saved before the next starts, and the batch stops on cancellation or error.
+Resolve the error and tap Merge all again to resume pending angles. Turn off
+one-checkpoint-at-a-time processing before starting a batch.

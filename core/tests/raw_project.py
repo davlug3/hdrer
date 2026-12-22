@@ -93,6 +93,16 @@ def test(lib, root):
     assert preview.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
     import struct
     assert struct.unpack(">II",preview.read_bytes()[16:24])==(640,480)
+    # Explicit thumbnail output is bounded, even with no embedded JPEG.
+    import cv2
+    original_bytes = files[0].read_bytes()
+    thumbnail = root/'raw-preview.hdrer-thumb.jpg'
+    assert lib.hdrer_raw_preview_v1(bytes(files[0]),bytes(thumbnail))==0
+    small = cv2.imread(str(thumbnail))
+    assert small is not None and small.shape[:2] == (240, 320), getattr(small, 'shape', None)
+    assert files[0].read_bytes() == original_bytes, 'thumbnail altered source'
+    assert lib.hdrer_raw_preview_v1(bytes(files[0]),bytes(thumbnail))!=0, 'thumbnail overwritten'
+
     project = root/'hdr'
     def run(p, stage):
         result = lib.hdrer_project_run(bytes(p), stage, None, None)
