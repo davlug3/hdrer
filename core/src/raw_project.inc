@@ -68,10 +68,8 @@ struct RawProfile {
   }
   std::string key() const {
     std::ostringstream out;
-    out << (xtrans ? "XTRANS1 " : "BAYER1 ") << LibRaw::version() << " "
+    out << (xtrans ?  "XTRANS2 " : "BAYER2 ") << LibRaw::version() << " "
         << white << " " << limit << " " << format << std::setprecision(9);
-    for (auto x : wb)
-      out << " " << x;
     for (auto &row : rgb)
       for (auto x : row)
         out << " " << x;
@@ -116,7 +114,12 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
   }
   auto path = root / "raw-profile.txt";
   if (index == 0)
-    save(path, profile.key());
+    {
+      save(path, profile.key());
+      std::ostringstream wb; wb << std::setprecision(9);
+      for(float x:profile.wb)wb << x << " ";
+      save(root/"raw-wb.txt",wb.str());
+    }
   else {
     std::ifstream in(path);
     std::string line;
@@ -147,7 +150,8 @@ void develop_raw_impl(const fs::path &root, size_t index, float seconds,
   p.user_qual = 3;
   p.gamm[0] = p.gamm[1] = 1;
   p.user_flip = 0;
-  std::copy_n(profile.wb, 4, p.user_mul);
+  std::ifstream wb(root/"raw-wb.txt");
+  for(int k=0;k<4;++k){float x=0;require(bool(wb>>x)&&std::isfinite(x)&&x>0);p.user_mul[k]=x;}
   note("RAW: unpacking sensor mosaic");
   const int unpack_status=decoder.unpack();
   if(unpack_status!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw unpack: ")+libraw_strerror(unpack_status));
