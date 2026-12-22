@@ -13,6 +13,32 @@ ImportedPhotoItem photo(String path, [String label = unassigned]) =>
     );
 
 void main() {
+  test('storage estimate accounts for RAW buffers and only unfinished checkpoints', () {
+    final fresh = estimateRenderBytes([12000000, 12000000], [5, 5],
+      raw: true, completed: 0, through: 4);
+    final seeded = estimateRenderBytes([12000000, 12000000], [5, 5],
+      raw: true, completed: 2, through: 4);
+    final jpeg = estimateRenderBytes([12000000, 12000000], [5, 5],
+      raw: false, completed: 0, through: 4);
+    expect(fresh, greaterThan(seeded));
+    expect(fresh, greaterThan(jpeg));
+    expect(estimateRenderBytes([12000000], [5], raw: true, completed: 5, through: 4), 0);
+  });
+
+  test('merge rerun rebuilds compacted earlier registration checkpoints', () async {
+    final temp = await Directory.systemTemp.createTemp();
+    addTearDown(() => temp.delete(recursive: true));
+    var done = 5;
+    final stages = <int>[];
+    final pipeline = StagePipeline(temp.path, isRaw: true);
+    pipeline.invalidateCheckpoint(2);
+    await pipeline.runCheckpoint(2, (_) {},
+      completed: (_) async => done,
+      reset: (_, stage) async { expect(stage, 2); done = 0; },
+      run: (_, stage, progress) async { stages.add(stage); done++; });
+    expect(stages, [0, 1, 2]);
+    expect(done, 3);
+  });
   test('cache rejects truncated RAW registration and accepts a valid reference', () async {
     final dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.delete(recursive: true));

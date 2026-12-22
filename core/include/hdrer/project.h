@@ -47,6 +47,24 @@ hdrer_status hdrer_project_create_calibrated(const char* root,const char* const*
  * remain unclipped in float EXR, while display exports report clipping.
  * Output master/stack.png is 16-bit SDR, never panorama.hdr. */
 hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode);
+/* Opt-in sharing only for immutable files in an app-owned sources-* batch
+ * beneath the workspace that owns the .creating-* project directory.
+ * Existing create APIs still make independent copies. stack=-1 for HDR/grouped,
+ * otherwise 0..8; projection=-1 for planar; calibration pointers optional. */
+hdrer_status hdrer_project_create_shared_v1(const char* root,const char* const* paths,size_t count,
+    const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio,int stack,
+    const hdrer_rotation_camera* intrinsics,const hdrer_lens_distortion* distortion);
+/* Link immutable committed cache files; copy only when linking is unsupported.
+ * Destination must not exist. Caller owns both paths and must never mutate a
+ * shared inode. */
+hdrer_status hdrer_storage_clone_v1(const char* from,const char* to);
+/* Five uint64_t values: available, original sources, extra input copies,
+ * registration/calibration, other. Unique allocated file blocks per inode;
+ * excludes directory allocation and files outside root. */
+hdrer_status hdrer_storage_usage_v1(const char* root,uint64_t* bytes);
+/* For a complete, validated render, discard reproducible alignment pixels
+ * while retaining original inputs, geometry, merged radiance and all outputs. */
+hdrer_status hdrer_project_compact_v1(const char* root);
 /* Stage order: register, calibrate, merge/compose, master, preview.
  * Completed count 0..5; output published only after each stage completes.
  * Progress callback may return nonzero to cancel between operations.
@@ -55,7 +73,8 @@ typedef int (*hdrer_project_progress)(void* context,uint32_t done,uint32_t total
 hdrer_status hdrer_project_completed(const char* root,uint32_t* completed);
 hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_project_progress progress,void* context);
 /* Invalidate stage and later generated artifacts. Caller MUST confirm.
- * Does not delete inputs. Export previous results before resetting. */
+ * Does not delete inputs. A compacted registration resets from stage zero
+ * when stage 0..2 is requested. Export previous results before resetting. */
 hdrer_status hdrer_project_reset(const char* root,uint32_t stage);
 /* Export from the completed linear merge buffers. format 0: float EXR,
  * 1: display-referred 16-bit TIFF. crop=1 selects largest covered rectangle.

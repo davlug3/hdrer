@@ -86,3 +86,23 @@ For desktop testing use CMake options `-DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON 
 For the additional camera checks, substitute the matching original from [raw.pixls.us](https://raw.pixls.us/) using the sample ID above. Sony ILCE-7S sample 1582 lacks aperture data and tests rejection. The test verifies the file SHA-256 before decoding. It checks dimensions, decoder selection and the 95th percentile of absolute channel error on sampled midtones after daylight gain normalization. The threshold is 0.002 on a 0–1 scale. Samples remain outside the repository.
 
 Real-camera DNG brackets, moving subjects, memory limits, iOS CI runner symbol checks and iPhone validation remain pending.
+
+## Project storage
+
+Imported originals are copied once into the private workspace. New render
+projects and reusable committed registration buffers share immutable file
+data through hard links when the filesystem supports them; otherwise HDRer
+uses independent copies. Older project copies remain readable.
+
+**Projects → Storage & cache** reports allocated file blocks, counting shared
+inodes only once within the selected workspace. Clear render cache keeps
+inputs, settings, merged radiance, masters and previews; it removes only the
+reproducible full-resolution registration pixels of completed renders. The
+optional low-storage mode does this after each successful render. Changing
+merge or alignment settings may then require realignment; export and preview
+development still work without the registration pixels.
+
+Storage preflight estimates additional space per remaining checkpoint.
+Actual panorama dimensions and encoded output sizes are unknown before
+alignment, so the estimate is advisory. Native allocation checks still apply.
+No image resolution or radiance precision is reduced.

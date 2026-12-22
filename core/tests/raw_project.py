@@ -4,6 +4,7 @@ from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
 import sys
+import os
 import numpy as np
 
 
@@ -98,6 +99,36 @@ def test(lib, root):
         assert result == 0, (p, stage, result)
 
     assert lib.hdrer_project_create(bytes(project), paths, 3, 2) == 0, 'DNG import'
+    # Existing ABI still owns independent snapshots. New app opt-in only
+    # shares its own frozen source batch, not arbitrary external input files.
+    assert not os.path.samefile(files[0], project/'input/0')
+    workspace = root/'workspace'
+    staging = workspace/'.creating-test'
+    staging.mkdir(parents=True)
+    sources = []
+    for i, f in enumerate(files):
+        source = workspace/'sources-test'/str(i)/f.name
+        source.parent.mkdir(parents=True)
+        source.write_bytes(f.read_bytes())
+        sources.append(source)
+    shared_paths = (C.c_char_p*3)(*(bytes(f) for f in sources))
+    lib.hdrer_project_create_shared_v1.argtypes = [
+        C.c_char_p, C.POINTER(C.c_char_p), C.c_size_t, C.POINTER(C.c_uint32),
+        C.c_size_t, C.c_int, C.c_int, C.c_double, C.c_int, C.c_void_p, C.c_void_p]
+    group = (C.c_uint32*1)(3)
+    bad_shared = staging/'external'
+    assert lib.hdrer_project_create_shared_v1(bytes(bad_shared),paths,3,group,1,2,-1,0,-1,None,None)!=0
+    assert not bad_shared.exists()
+    shared = staging/'shared'
+    assert lib.hdrer_project_create_shared_v1(bytes(shared),shared_paths,3,group,1,2,-1,0,-1,None,None)==0
+    shared = shared.rename(workspace/'project-shared')
+    for i, source in enumerate(sources):
+        assert os.path.samefile(source, shared/'input'/str(i))
+    lib.hdrer_storage_usage_v1.argtypes = [C.c_char_p, C.POINTER(C.c_uint64)]
+    usage = (C.c_uint64*5)()
+    assert lib.hdrer_storage_usage_v1(bytes(workspace),usage)==0
+    assert usage[1] == sum(f.stat().st_blocks*512 for f in sources)
+    assert usage[2] == 0, 'shared input blocks counted twice'
     callback = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_uint32)
     cancel = callback(lambda ctx, done, total: int(done > 0))
     assert lib.hdrer_project_run(bytes(project), 0, cancel, None) != 0
@@ -159,6 +190,33 @@ def test(lib, root):
     assert np.isfinite(data).all() and data[110,110].min()>1
     np.testing.assert_allclose(data[110,110]/data[280,110],1200/501,rtol=.001)
     assert np.all(data[370,110]>data[280,110])
+    # Shared completed cache data survives unlinking the original project.
+    cache_file = project/'register/0/linear.f32'
+    cache_link = shared/'register/0/linear.f32'
+    cache_link.parent.mkdir(parents=True)
+    assert lib.hdrer_storage_clone_v1(bytes(cache_file),bytes(cache_link))==0
+    assert os.path.samefile(cache_file, cache_link)
+    cache_size = cache_file.stat().st_size
+    master_before = (project/'master/panorama.hdr').read_bytes()
+    preview_before = (project/'preview/preview.png').read_bytes()
+    assert lib.hdrer_storage_usage_v1(bytes(project),usage)==0
+    cache_before = usage[3]
+    assert lib.hdrer_project_compact_v1(bytes(project))==0
+    assert lib.hdrer_project_completed(bytes(project),C.byref(completed))==0 and completed.value==5
+    assert not cache_file.exists() and cache_link.stat().st_size==cache_size
+    assert (project/'master/panorama.hdr').read_bytes()==master_before
+    assert (project/'preview/preview.png').read_bytes()==preview_before
+    assert frozen.read_bytes()==original
+    assert lib.hdrer_storage_usage_v1(bytes(project),usage)==0 and usage[3]<cache_before
+    # Preview regeneration needs only radiance + geometry. Rerunning merge
+    # after cache compaction must regenerate alignment instead of failing.
+    assert lib.hdrer_project_reset(bytes(project),4)==0
+    run(project,4)
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    assert lib.hdrer_project_completed(bytes(project),C.byref(completed))==0 and completed.value==0
+    for stage in range(5):
+        run(project,stage)
+    np.testing.assert_allclose(np.fromfile(project/'merge/hdr.f32',np.float32).reshape(data.shape),data,rtol=1e-5)
     original = (project/'master/panorama.hdr').read_bytes()
     assert lib.hdrer_project_reset(bytes(project),2)==0
     (project/'edits.v1').write_text('3\n' + '1 0 0 0 0 0\n'*3)

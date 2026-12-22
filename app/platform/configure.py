@@ -100,9 +100,33 @@ elif platform == "ios":
     podfile.write_text(s)
     # Flutter's Runner must link and export these C ABI functions even when
     # no Swift/Objective-C source references them.
-    symbols = ["create_grouped", "create_rotational", "create_calibrated",
-               "create_stack", "completed", "run", "reset"]
-    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths", "hdrer_raw_version_v1", "hdrer_raw_preview_v1", "hdrer_project_export_v1", "hdrer_project_view_v1"]
+    symbols = [
+        "hdrer_core_abi_version",
+        "hdrer_project_create_error_v1",
+        "hdrer_project_create_grouped",
+        "hdrer_project_create_rotational",
+        "hdrer_project_create_calibrated",
+        "hdrer_project_create_stack",
+        "hdrer_project_create_shared_v1",
+        "hdrer_project_completed",
+        "hdrer_project_run",
+        "hdrer_project_reset",
+        "hdrer_project_compact_v1",
+        "hdrer_storage_clone_v1",
+        "hdrer_storage_usage_v1",
+        "hdrer_analysis_error_v1",
+        "hdrer_analyze_paths",
+        "hdrer_raw_version_v1",
+        "hdrer_raw_preview_v1",
+        "hdrer_project_export_v1",
+        "hdrer_project_export_v2",
+        "hdrer_project_view_v1",
+        "hdrer_project_view_v2",
+        "hdrer_project_view_v3",
+        "hdrer_project_gpu_proof_v1",
+        "hdrer_project_inspect_v1",
+        "hdrer_project_source_info_v1",
+    ]
     flags = " ".join("-Wl,-u,_" + x + " -Wl,-exported_symbol,_" + x for x in symbols)
     for xcconfig in (runner / "Flutter").glob("*.xcconfig"):
         if xcconfig.name == "Generated.xcconfig":

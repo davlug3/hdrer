@@ -84,6 +84,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.2': [
+      'Reduced duplicate RAW and alignment storage; added storage estimates, cache cleanup and low-storage mode.',
+    ],
     '0.1.1': [
       'Restored compatibility with existing RAW projects and added visible app version and build information.',
     ],
@@ -329,7 +332,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         'mergeSettings': mergeSettings.toJson(), 'panoramaDevelopment': panoramaDevelopment.toJson(),
         'source': _stitchSource.index, 'active': w.relative(root),
         'panorama': w.relative(stitchedOutputPath),
-        'tab': tab, 'stepProcessing': stepProcessing, 'formatFilter': _formatFilter,
+        'tab': tab, 'stepProcessing': stepProcessing, 'lowStorage': lowStorage, 'formatFilter': _formatFilter,
       });
       if (workspace == w) {
         final prefs = await SharedPreferences.getInstance();
@@ -401,6 +404,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         final savedTab = data['tab'];
         tab = savedTab is int && savedTab >= 0 && savedTab < 5 ? savedTab : (groups.isEmpty ? 1 : 2);
         stepProcessing = data['stepProcessing'] == true;
+        lowStorage = data['lowStorage'] == true;
         final savedFilter = data['formatFilter'];
         _formatFilter = savedFilter is int && savedFilter >= 0 && savedFilter <= 2 ? savedFilter : 0;
         status = missing == 0 ? 'Workspace restored.' : '$missing original(s) missing. Reimport before processing.';
@@ -510,7 +514,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       workspace=null;
       projection=-1; calibrated=false; balanceOverlap=false; levelHorizon=false; mergeSettings=const MergeSettings(algorithm: MergeAlgorithm.consensus); panoramaDevelopment=const DevelopmentSettings(); lens.clear(); focal.clear();
       _stitchSource=StitchSourceMode.mergedAngles;
-      method=1; _formatFilter=0; stack=-1; root = null; completed = 0; _importedPhotos.clear(); _angleGroups.clear(); stitchedOutputPath = null; tab = 1;
+      method=1; _formatFilter=0; stack=-1; lowStorage=false; root = null; completed = 0; _importedPhotos.clear(); _angleGroups.clear(); stitchedOutputPath = null; tab = 1;
       status = 'New project draft created. Import or capture photos.';
     });
   }
@@ -654,6 +658,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     ));
   }
   bool stepProcessing = false;
+  bool lowStorage = false;
   static const checkpointNames = [
     'Register / align', 'Calibrate response', 'Merge / stitch',
     'Write master', 'Generate preview',
@@ -673,10 +678,39 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> checkStorage(String path, int done, int through) async {
+    late final int estimated, free;
+    try {
+      final candidate = await estimateProjectStorage(path, done, through);
+      if (candidate == null || candidate == 0) return;
+      estimated = candidate;
+      free = (await Engine.storageUsage(path)).first;
+    } catch (error) {
+      DiagnosticLog.event('storage', 'Estimate unavailable: $error');
+      return; // Native allocation guards still apply.
+    }
+    final detail = 'Estimated extra space: ${resourceSize(estimated)} · Free: ${resourceSize(free)}';
+    DiagnosticLog.event('storage', detail);
+    if (!mounted) return;
+    setState(() => status = detail);
+    _activity?.describe(detail);
+    if (estimated > free) {
+      final proceed = await showDialog<bool>(context: context, builder: (context) =>
+        AlertDialog(title: const Text('Low storage'), scrollable: true,
+          content: Text('$detail. Actual panorama size is known only after alignment. Clear render cache or free storage before continuing.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton.tonal(onPressed: () => Navigator.pop(context, true), child: const Text('Try anyway')),
+          ]));
+      if (proceed != true) throw StateError('Render not started. $detail.');
+    }
+  }
+
   Future<void> render(String path,{required bool hdr, bool direct=false,
       bool panorama=false, AngleMergeGroup? group, int? through, bool rerun=false}) async {
     final flag=File('$path/.flutter-cancel');
     if(await flag.exists()) await flag.delete();
+    if(!rerun) await checkStorage(path, await Engine.completed(path), through ?? 4);
     if(!mounted) return;
     setState((){
       root=path;
@@ -699,7 +733,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final kind = project.split(' ')[2];
       final isRaw = ['2', '4', '6'].contains(kind);
       final pipeline = StagePipeline(path, isPanorama: panorama, isRaw: isRaw);
+      var checkedRerun = !rerun;
       Future<void> runVerbose(String projectRoot, int stage, void Function(double) report) async {
+        if (!checkedRerun) {
+          await checkStorage(projectRoot, stage, through ?? 4);
+          checkedRerun = true;
+        }
         final name = checkpointNames[stage];
         _activity?.beginStage(stage + 1, checkpointNames.length, name);
         DiagnosticLog.event('processing', 'Checkpoint ${stage + 1}/5: $name');
@@ -736,6 +775,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         _activity?.update(p);
       },hdr:hdr,direct:direct,pipeline:pipeline,run:runVerbose);
       await evictPreview(path);
+      var cacheMessage = '';
+      if (lowStorage) {
+        try {
+          await Engine.compact(path);
+          cacheMessage = ' Alignment cache cleared.';
+        } catch (e) {
+          cacheMessage = ' Alignment cache retained.';
+          DiagnosticLog.event('storage', 'Cache cleanup failed: $e');
+        }
+      }
       if(!mounted)return;
       setState((){
         completed=5;
@@ -747,7 +796,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         } else if(panorama) {
           stitchedOutputPath=direct?'$path/master/panorama.png':'$path/master/panorama.hdr';
         }
-        status=group==null?'Render completed.':'Merged ${group.angleLabel}.';
+        status=(group==null?'Render completed.':'Merged ${group.angleLabel}.')+cacheMessage;
       });
     } catch (_) {
       final done = await Engine.completed(path).catchError((Object _) => 0);
@@ -1041,6 +1090,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget _checkpointControls() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      SwitchListTile(title: const Text('Low-storage mode'),
+        subtitle: const Text('Clear alignment pixels after a successful render. Rerendering may require realignment. Originals and results remain.'),
+        value: lowStorage,
+        onChanged: busy ? null : (v) { setState(() => lowStorage = v); unawaited(persist()); }),
       SwitchListTile(title: const Text('Process one checkpoint at a time'),
         subtitle: const Text('Start with registration; then run the remaining steps individually.'),
         value: stepProcessing,
@@ -1164,6 +1217,65 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     setState(() => tab = next);
     unawaited(persist());
   }
+  Future<void> manageStorage(String path) async {
+    if (busy) return;
+    final usage = Engine.storageUsage(path);
+    final clear = await showDialog<bool>(context: context, builder: (context) =>
+      AlertDialog(title: const Text('Project storage'), scrollable: true,
+        content: FutureBuilder<List<int>>(future: usage, builder: (context, snapshot) {
+          if (snapshot.hasError) return const Text('Cannot read storage usage.');
+          final bytes = snapshot.data;
+          if (bytes == null) return const LinearProgressIndicator();
+          final total = bytes.skip(1).fold<int>(0, (a, b) => a + b);
+          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Total files: ${resourceSize(total)}'),
+            Text('Original sources: ${resourceSize(bytes[1])}'),
+            Text('Additional project inputs: ${resourceSize(bytes[2])}'),
+            Text('Alignment cache: ${resourceSize(bytes[3])}'),
+            Text('Results and other files: ${resourceSize(bytes[4])}'),
+            Text('Free on device: ${resourceSize(bytes[0])}'),
+            const SizedBox(height: 12),
+            const Text('Clear cache removes alignment pixels from completed renders only. Originals, settings, merged radiance, master and preview stay. A future merge may need realignment.'),
+          ]);
+        }),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Close')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Clear render cache')),
+        ]));
+    if (clear != true || !mounted) return;
+    await task(() async {
+      final before = await Engine.storageUsage(path);
+      final dir = Directory(path);
+      var candidates = <Directory>[];
+      if (await File('$path/project.txt').exists()) {
+        candidates = [dir];
+      } else {
+        await for (final entry in dir.list(followLinks: false)) {
+          if (entry is Directory && entry.uri.pathSegments.where((s) => s.isNotEmpty).last.startsWith('project-') &&
+              await File('${entry.path}/project.txt').exists()) candidates.add(entry);
+        }
+      }
+      var cleared = 0, failed = 0;
+      for (final candidate in candidates) {
+        if (!await File('${candidate.path}/preview/done').exists()) continue;
+        try {
+          await Engine.compact(candidate.path);
+          cleared++;
+        } catch (error) {
+          failed++;
+          DiagnosticLog.event('storage', 'Cache retained: $error');
+        }
+      }
+      final after = await Engine.storageUsage(path);
+      final freed = before.skip(1).fold<int>(0, (a, b) => a + b) -
+          after.skip(1).fold<int>(0, (a, b) => a + b);
+      if (mounted) setState(() => status = 'Alignment cache cleared for $cleared render(s). '
+          'Workspace allocation reduced by ${resourceSize(freed < 0 ? 0 : freed)}.'
+          '${failed == 0 ? '' : ' $failed incomplete or invalid cache(s) retained.'}');
+      await refresh();
+    }, label: 'Clearing completed render cache');
+  }
+
   Widget _buildProjectsWindow() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Row(children: [
       Text('Projects', style: Theme.of(context).textTheme.titleLarge),
@@ -1175,7 +1287,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No saved projects yet. Tap New to start.')))
     else
       for (final proj in projects)
-        Card(child: ListTile(
+        Card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ListTile(
           title: Text(proj.split('/').last),
           subtitle: Text(proj, maxLines: 1, overflow: TextOverflow.ellipsis),
           onTap: busy ? null : () => open(proj),
@@ -1183,7 +1296,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             TextButton(onPressed: busy ? null : () => open(proj), child: const Text('Open')),
             TextButton(onPressed: busy ? null : () => cleanup(proj), child: const Text('Delete')),
           ]),
-        )),
+          ),
+          Padding(padding: const EdgeInsets.only(left: 12, bottom: 4),
+            child: TextButton.icon(onPressed: busy ? null : () => manageStorage(proj),
+              icon: const Icon(Icons.storage_outlined), label: const Text('Storage & cache'))),
+        ])),
   ]);
   Widget _buildImportWindow() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Text('Import', style: Theme.of(context).textTheme.titleLarge),

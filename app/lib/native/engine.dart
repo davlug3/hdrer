@@ -318,6 +318,7 @@ class Engine {
     double focal,
     int stack, {
     List<double>? profile,
+    bool shareInputs = false,
   }) => Isolate.run(() {
     final paths = groups.expand((g) => g).toList();
     using((arena) {
@@ -330,17 +331,11 @@ class Engine {
       for (var i = 0; i < groups.length; i++) {
         sizes[i] = groups[i].length;
       }
-      final int code;
-      if (stack >= 0) {
-        code = _eng.api.hdrer_project_create_stack(
-          r,
-          p,
-          paths.length,
-          method == 2 ? stack + 10 : stack,
-        );
-      } else if (projection >= 0 && profile != null) {
-        final cameras = arena<hdrer_rotation_camera>(groups.length);
-        final distortion = arena<hdrer_lens_distortion>(groups.length);
+      ffi.Pointer<hdrer_rotation_camera> cameras = ffi.nullptr;
+      ffi.Pointer<hdrer_lens_distortion> distortion = ffi.nullptr;
+      if (projection >= 0 && profile != null && stack < 0) {
+        cameras = arena<hdrer_rotation_camera>(groups.length);
+        distortion = arena<hdrer_lens_distortion>(groups.length);
         for (var i = 0; i < groups.length; i++) {
           final k = cameras[i];
           k.width = profile[0].toInt();
@@ -356,37 +351,31 @@ class Engine {
           d.p2 = profile[9];
           d.k3 = profile[10];
         }
-        code = _eng.api.hdrer_project_create_calibrated(
-          r,
-          p,
-          paths.length,
-          sizes,
-          groups.length,
-          method,
-          projection,
-          cameras,
-          distortion,
-        );
+      }
+      final int code;
+      if (shareInputs) {
+        final create = _eng.dylib.lookupFunction<
+          ffi.Int32 Function(ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Size, ffi.Pointer<ffi.Uint32>, ffi.Size, ffi.Int, ffi.Int,
+            ffi.Double, ffi.Int, ffi.Pointer<hdrer_rotation_camera>, ffi.Pointer<hdrer_lens_distortion>),
+          int Function(ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            int, ffi.Pointer<ffi.Uint32>, int, int, int,
+            double, int, ffi.Pointer<hdrer_rotation_camera>, ffi.Pointer<hdrer_lens_distortion>)
+        >('hdrer_project_create_shared_v1');
+        code = create(r, p, paths.length, sizes, groups.length, method,
+          projection, cameras == ffi.nullptr ? focal : 0.0, stack, cameras, distortion);
+      } else if (stack >= 0) {
+        code = _eng.api.hdrer_project_create_stack(r, p, paths.length,
+          method == 2 ? stack + 10 : stack);
+      } else if (cameras != ffi.nullptr) {
+        code = _eng.api.hdrer_project_create_calibrated(r, p, paths.length,
+          sizes, groups.length, method, projection, cameras, distortion);
       } else if (projection >= 0) {
-        code = _eng.api.hdrer_project_create_rotational(
-          r,
-          p,
-          paths.length,
-          sizes,
-          groups.length,
-          method,
-          projection,
-          focal,
-        );
+        code = _eng.api.hdrer_project_create_rotational(r, p, paths.length,
+          sizes, groups.length, method, projection, focal);
       } else {
-        code = _eng.api.hdrer_project_create_grouped(
-          r,
-          p,
-          paths.length,
-          sizes,
-          groups.length,
-          method,
-        );
+        code = _eng.api.hdrer_project_create_grouped(r, p, paths.length,
+          sizes, groups.length, method);
       }
       if (code != 0) {
         var detail = '';
@@ -398,6 +387,45 @@ class Engine {
       }
     });
   });
+
+  /// Share only immutable inputs/committed alignment data. Native code
+  /// falls back to an independent copy when hard links are unsupported.
+  static Future<void> cloneImmutable(String source, String target) => Isolate.run(
+    () => using((arena) {
+      final clone = _eng.dylib.lookupFunction<
+        ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>),
+        int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>)
+      >('hdrer_storage_clone_v1');
+      final result = clone(source.toNativeUtf8(allocator: arena),
+          target.toNativeUtf8(allocator: arena));
+      if (result != 0) throw StateError('Cannot reuse alignment cache. Check available storage.');
+    }),
+  );
+
+  static Future<List<int>> storageUsage(String root) => Isolate.run(
+    () => using((arena) {
+      final usage = _eng.dylib.lookupFunction<
+        ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint64>),
+        int Function(ffi.Pointer<Utf8>, ffi.Pointer<ffi.Uint64>)
+      >('hdrer_storage_usage_v1');
+      final bytes = arena<ffi.Uint64>(5);
+      if (usage(root.toNativeUtf8(allocator: arena), bytes) != 0) {
+        throw StateError('Storage usage unavailable.');
+      }
+      return List.generate(5, (i) => bytes[i]);
+    }),
+  );
+
+  static Future<void> compact(String root) => Isolate.run(
+    () => using((arena) {
+      final compact = _eng.dylib.lookupFunction<
+        ffi.Int32 Function(ffi.Pointer<Utf8>), int Function(ffi.Pointer<Utf8>)
+      >('hdrer_project_compact_v1');
+      if (compact(root.toNativeUtf8(allocator: arena)) != 0) {
+        throw StateError('Cannot clear alignment cache. Finish the render and verify its originals first.');
+      }
+    }),
+  );
 
   /// Number of completed stages (0..5) for a project.
   static Future<int> completed(String root) => Isolate.run(

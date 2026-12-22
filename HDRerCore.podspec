@@ -24,6 +24,6 @@ Pod::Spec.new do |s|
     'OTHER_CPLUSPLUSFLAGS' => '$(inherited) -fvisibility=default -DHDRER_STACK_COMPUTE -DHDRER_WITH_LIBRAW -DUSE_ZLIB -DLIBRAW_NODLL'
   }
   s.user_target_xcconfig = {
-    'OTHER_LDFLAGS' => '$(inherited) -Wl,-u,_hdrer_project_create_error_v1 -Wl,-u,_hdrer_project_create_grouped -Wl,-u,_hdrer_project_create_rotational -Wl,-u,_hdrer_project_create_calibrated -Wl,-u,_hdrer_project_create_stack -Wl,-u,_hdrer_project_completed -Wl,-u,_hdrer_project_run -Wl,-u,_hdrer_project_reset -Wl,-u,_hdrer_analysis_error_v1 -Wl,-u,_hdrer_analyze_paths -Wl,-u,_hdrer_raw_version_v1 -Wl,-u,_hdrer_raw_preview_v1 -Wl,-u,_hdrer_project_export_v1'
+    'OTHER_LDFLAGS' => '$(inherited) -Wl,-u,_hdrer_core_abi_version -Wl,-u,_hdrer_project_create_error_v1 -Wl,-u,_hdrer_project_create_grouped -Wl,-u,_hdrer_project_create_rotational -Wl,-u,_hdrer_project_create_calibrated -Wl,-u,_hdrer_project_create_stack -Wl,-u,_hdrer_project_create_shared_v1 -Wl,-u,_hdrer_project_completed -Wl,-u,_hdrer_project_run -Wl,-u,_hdrer_project_reset -Wl,-u,_hdrer_project_compact_v1 -Wl,-u,_hdrer_storage_clone_v1 -Wl,-u,_hdrer_storage_usage_v1 -Wl,-u,_hdrer_analysis_error_v1 -Wl,-u,_hdrer_analyze_paths -Wl,-u,_hdrer_raw_version_v1 -Wl,-u,_hdrer_raw_preview_v1 -Wl,-u,_hdrer_project_export_v1 -Wl,-u,_hdrer_project_export_v2 -Wl,-u,_hdrer_project_view_v1 -Wl,-u,_hdrer_project_view_v2 -Wl,-u,_hdrer_project_view_v3 -Wl,-u,_hdrer_project_gpu_proof_v1 -Wl,-u,_hdrer_project_inspect_v1 -Wl,-u,_hdrer_project_source_info_v1'
   }
 end

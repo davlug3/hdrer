@@ -514,7 +514,7 @@ class StagePipeline {
         if (done > _resetFrom!) {
           await reset(path, _resetFrom!);
           done = await completed(path);
-          if (done != _resetFrom) throw StateError('Native reset failed.');
+          if (done > _resetFrom!) throw StateError('Native reset failed.');
         }
         _resetFrom = null;
       }

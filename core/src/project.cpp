@@ -48,6 +48,8 @@ extern "C" int hdrer_raw_version_v1(){
 #include <fstream>
 #include <iomanip>
 #include <memory>
+#include <map>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -1054,7 +1056,38 @@ static void validate_create_exposure(const std::vector<hdrer_photo_info>& info,c
                 throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): exposure metadata incompatible with frame 1");}
     }
 }
-static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio,const hdrer_rotation_camera* intrinsics=nullptr,const hdrer_lens_distortion* distortion=nullptr){
+// Only callers with immutable app-owned data may request sharing. Hard links
+// survive sandbox relocation and deletion of another directory entry.
+static void share_or_copy(const fs::path& from,const fs::path& to){
+    require(fs::is_regular_file(fs::symlink_status(from)));
+    std::error_code ec;
+    fs::create_hard_link(from,to,ec);
+    if(!ec)return;
+    if(ec!=std::errc::cross_device_link && ec!=std::errc::operation_not_supported &&
+       ec!=std::errc::operation_not_permitted && ec!=std::errc::permission_denied &&
+       ec!=std::errc::function_not_supported && ec!=std::errc::too_many_links)
+        throw fs::filesystem_error("Cannot share immutable file",from,to,ec);
+    require(fs::copy_file(from,to));
+}
+static void freeze_input(const fs::path& from,const fs::path& root,size_t i,bool shared){
+    if(!shared){require(fs::copy_file(from,input(root,i)));return;}
+    // RenderPlan copies imports into unique sources-* directories. Do not
+    // hard-link external picker paths or user-editable files.
+    require(root.parent_path().filename().string().rfind(".creating-",0)==0);
+    const auto workspace=fs::canonical(root.parent_path().parent_path());
+    const auto source=fs::canonical(from);
+    const auto relative=source.lexically_relative(workspace);
+    require(!relative.empty() && relative.begin()->string().rfind("sources-",0)==0 &&
+            std::distance(relative.begin(),relative.end())==3 &&
+            fs::is_regular_file(fs::symlink_status(from)));
+    share_or_copy(source,input(root,i));
+}
+extern "C" hdrer_status hdrer_storage_clone_v1(const char* from,const char* to){
+    if(!from||!to)return HDRER_INVALID_ARGUMENT;
+    try{share_or_copy(from,to);return HDRER_OK;}
+    catch(...){return HDRER_INVALID_ARGUMENT;}
+}
+static hdrer_status create_grouped(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio,const hdrer_rotation_camera* intrinsics=nullptr,const hdrer_lens_distortion* distortion=nullptr,bool shared=false){
     create_error.clear();
     if(!root||!paths||!groups||!group_count||group_count>16||count<2||count>64||(method<0||method>6))return HDRER_INVALID_ARGUMENT;
     const bool direct=method==3||method==4, composite=method>=5;
@@ -1070,7 +1103,7 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
             for(size_t i=0;i<count;++i){
                 require(paths[i]&&fs::is_regular_file(paths[i]));
                 require(fs::file_size(paths[i])<=256u*1024u*1024u);
-                require(fs::copy_file(paths[i],input(r,i)));
+                freeze_input(paths[i],r,i,shared);
                 try{project_info(r,i,composite?method-4:direct?method-2:method,info[i]);}catch(const std::exception& e){throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): "+e.what());}
                 // JPEG/PNG decoding normalizes EXIF orientation.
             }
@@ -1129,7 +1162,7 @@ extern "C" hdrer_status hdrer_project_create(const char* root,const char* const*
     uint32_t group=uint32_t(count);
     return hdrer_project_create_grouped(root,paths,count,&group,1,method);
 }
-extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode){
+static hdrer_status create_stack(const char* root,const char* const* paths,size_t count,int mode,bool shared){
     create_error.clear();
     int method=1;
     if(mode>=10&&mode<=18){method=2;mode-=10;}
@@ -1140,7 +1173,7 @@ extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* 
             fs::create_directory(r/"input");std::vector<hdrer_photo_info> info(count);std::vector<float> times(count);
             for(size_t i=0;i<count;++i){
                 require(paths[i]&&fs::is_regular_file(paths[i])&&fs::file_size(paths[i])<=256u*1024u*1024u);
-                require(fs::copy_file(paths[i],input(r,i)));
+                freeze_input(paths[i],r,i,shared);
                 try{project_info(r,i,method,info[i]);}catch(const std::exception& e){throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): "+e.what());}
                 // JPEG/PNG decoding normalizes EXIF orientation.
                 require(info[i].width==info[0].width&&info[i].height==info[0].height);
@@ -1157,6 +1190,19 @@ extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* 
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(const std::exception& e){create_error=e.what();return HDRER_INVALID_ARGUMENT;}
     catch(...){return HDRER_INVALID_ARGUMENT;}
+}
+extern "C" hdrer_status hdrer_project_create_stack(const char* root,const char* const* paths,size_t count,int mode){
+    return create_stack(root,paths,count,mode,false);
+}
+extern "C" hdrer_status hdrer_project_create_shared_v1(const char* root,const char* const* paths,size_t count,const uint32_t* groups,size_t group_count,int method,int projection,double focal_ratio,int stack,const hdrer_rotation_camera* k,const hdrer_lens_distortion* d){
+    create_error.clear();
+    if(stack<-1||stack>8)return HDRER_INVALID_ARGUMENT;
+    if(stack>=0){
+        if(group_count!=1||!groups||groups[0]!=count||(method<0||method>2))return HDRER_INVALID_ARGUMENT;
+        return create_stack(root,paths,count,method==2?stack+10:stack,true);
+    }
+    if((k==nullptr)!=(d==nullptr)||(k&&projection<0))return HDRER_INVALID_ARGUMENT;
+    return create_grouped(root,paths,count,groups,group_count,method,projection,focal_ratio,k,d,true);
 }
 extern "C" hdrer_status hdrer_project_completed(const char* root,uint32_t* value){
     if(!root||!value)return HDRER_INVALID_ARGUMENT;
@@ -1215,10 +1261,70 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_NUMERIC_ERROR;}
 }
+extern "C" hdrer_status hdrer_storage_usage_v1(const char* root,uint64_t* bytes){
+    if(!root||!bytes)return HDRER_INVALID_ARGUMENT;
+    try{
+        const fs::path r(root);
+        std::map<std::pair<uint64_t,uint64_t>,std::pair<int,uint64_t>> files;
+        for(const auto& entry:fs::recursive_directory_iterator(r)){
+            struct stat st{};
+            if(lstat(entry.path().c_str(),&st)!=0)throw Failure("Storage scan failed");
+            if(!S_ISREG(st.st_mode))continue;
+            const auto rel=entry.path().lexically_relative(r);
+            auto it=rel.begin();
+            const auto first=it->string();
+            int category=4; // final results, metadata and miscellaneous files
+            if(first.rfind("sources-",0)==0)category=1;
+            else{
+                if(first.rfind("project-",0)==0&&++it==rel.end())continue;
+                const auto component=it->string();
+                if(component=="input")category=2;
+                else if(component=="register"||component=="calibrate"||
+                        component=="pending-register"||component=="pending-calibrate")category=3;
+            }
+            const auto key=std::make_pair(uint64_t(st.st_dev),uint64_t(st.st_ino));
+            const auto allocation=uint64_t(st.st_blocks)*512;
+            auto found=files.find(key);
+            if(found==files.end())files.emplace(key,std::make_pair(category,allocation));
+            else found->second.first=std::min(found->second.first,category);
+        }
+        std::fill_n(bytes,5,uint64_t(0));bytes[0]=fs::space(r).available;
+        for(const auto& file:files)bytes[file.second.first]+=file.second.second;
+        return HDRER_OK;
+    }catch(...){return HDRER_INVALID_ARGUMENT;}
+}
+extern "C" hdrer_status hdrer_project_compact_v1(const char* root){
+    if(!root)return HDRER_INVALID_ARGUMENT;
+    try{
+        const fs::path r(root);Lock lock(r);const auto c=config(r);
+        require(completed(r)==5);
+        verify_raw_inputs(r,c);
+        for(size_t i=0;i<c.count;++i)require(fs::is_regular_file(input(r,i)));
+        const auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
+        const auto pixels=uint64_t(s.w)*s.h;
+        require(fs::file_size(r/"merge/hdr.f32")==pixels*12 &&
+                fs::file_size(r/"merge/mask.u8")==pixels);
+        const auto master=c.stack_mode>=0?"stack.png":c.direct||c.composite?"panorama.png":"panorama.hdr";
+        require(fs::file_size(r/"master"/master)>0 && fs::file_size(r/"preview/preview.png")>0);
+        // Commit the marker first. If interrupted, any subsequent reset that
+        // needs alignment restarts from zero rather than using missing files.
+        const auto reg=r/"register";
+        save(reg/"compacted.tmp","HDRER1");
+        fs::rename(reg/"compacted.tmp",reg/"compacted");
+        for(size_t g=0;g<c.groups.size();++g){
+            const auto dir=c.groups.size()>1?angle_dir(reg,g):reg;
+            for(size_t i=0;i<c.groups[g];++i)
+                for(const char* name:{"linear.f32","bgr.u8","mask.u8","coverage.u8"})
+                    fs::remove(dir/std::to_string(i)/name);
+        }
+        return HDRER_OK;
+    }catch(...){return HDRER_INVALID_ARGUMENT;}
+}
 extern "C" hdrer_status hdrer_project_reset(const char* root,uint32_t stage){
     if(!root||stage>=names.size())return HDRER_INVALID_ARGUMENT;
     try{
         fs::path r(root);config(r);Lock lock(r);
+        if(stage<=2&&fs::exists(r/"register/compacted"))stage=0;
         for(size_t i=names.size();i>stage;--i){
             fs::remove_all(r/names[i-1]);fs::remove_all(r/(std::string("pending-")+names[i-1]));
         }
