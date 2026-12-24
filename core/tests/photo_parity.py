@@ -327,6 +327,38 @@ def project_test(lib):
         tiff=parent/"tuned.tiff"
         assert lib.hdrer_project_export_v1(r,bytes(tiff),1,0)==0
         np.testing.assert_array_equal(cv.imread(str(tiff),cv.IMREAD_UNCHANGED)[...,:3],brighter)
+        # An unsaved recipe must never mutate the saved project.
+        lib.hdrer_editor_v1.argtypes=[C.c_char_p]*3+[C.c_int]*3
+        grade=[0,1,1]+[0]*15+[0,.25,.5,.75,1]*4+[0]*18
+        grade[15]=-.5
+        grade[20]=.6
+        grade[10]=.25
+        grade[38]=.1
+        recipe=("2 0 0 0 0 0 0 0 "+" ".join(map(str,grade))+"\n").encode()
+        proof=parent/"grade-proof.png"
+        assert lib.hdrer_editor_v1(r,bytes(proof),recipe,0,2048,0)==0
+        assert not (root/"develop.v1").exists()
+        assert lib.hdrer_editor_v1(r,bytes(proof),recipe,0,2048,0)!=0
+        assert lib.hdrer_editor_v1(r,bytes(parent/"bad.png"),recipe+b" 0",0,2048,0)!=0
+        assert lib.hdrer_project_reset(r,4)==0
+        (root/"develop.v1").write_bytes(recipe)
+        assert lib.hdrer_project_run(r,4,progress,None)==0
+        saved=cv.imread(str(root/"preview/preview.png"),cv.IMREAD_UNCHANGED)
+        np.testing.assert_array_equal(cv.imread(str(proof),cv.IMREAD_UNCHANGED),saved)
+        assert (root/"master/panorama.hdr").read_bytes()==original
+        graded=parent/"grade.tiff"
+        assert lib.hdrer_project_export_v2(r,bytes(graded),1,0,0,0,0,0,None,None)==0
+        np.testing.assert_array_equal(cv.imread(str(graded),cv.IMREAD_UNCHANGED)[...,:3],saved)
+        (root/"develop.v1").unlink()
+        # A single imported image requires no merge and retains 16-bit output.
+        copy=parent/"single-copy.png"
+        assert lib.hdrer_editor_v1(paths[0],bytes(copy),recipe,1,0,0)==0
+        rendered=cv.imread(str(copy),cv.IMREAD_UNCHANGED)
+        assert rendered.shape==base.shape and rendered.dtype==np.uint16
+        split=parent/"red-proof.png"
+        assert lib.hdrer_editor_v1(paths[0],bytes(split),recipe,1,2048,1)==0
+        isolated=cv.imread(str(split),cv.IMREAD_UNCHANGED)
+        for k in range(3):np.testing.assert_array_equal(isolated[...,k],rendered[...,2])
         tuning.unlink()
         assert lib.hdrer_project_reset(r,2)==0
         assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2

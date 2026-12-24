@@ -144,3 +144,23 @@ processing lease. Already merged angles are skipped, each completed angle is
 saved before the next starts, and the batch stops on cancellation or error.
 Resolve the error and tap Merge all again to resume pending angles. Turn off
 one-checkpoint-at-a-time processing before starting a batch.
+
+## Non-destructive editor (0.1.5)
+
+Use Import → Edit to develop one image, then Apply to save the recipe in the
+workspace or Save & export to write a new full-size 16-bit sRGB PNG. Original
+shows the source. Pre-merge still controls the bracket input independently.
+Use Develop on an angle or panorama, or Export → Edit output, for the saved
+PNG and color-managed TIFF. Output adjustments leave linear EXR and masters
+unchanged. Angle radiance gain is a separate pre-stitch control.
+
+The editor offers levels, five fixed input knots per RGB/master curve, channel
+gain and isolated grayscale inspection, six interpolated HSL ranges, tone
+mapping, white balance, vibrance, detail, denoising, dehaze and vignette.
+The compare button toggles the last saved look. Double-tap sliders to reset.
+A proxy up to 1024 pixels is used for inspection. Spatial detail, RAW demosaic
+and local tone mapping may differ at full resolution. SDR tone mix does not
+recover clipped highlights. Standalone JPEG/PNG assumes sRGB, outputs RGB
+without alpha or metadata, and supports up to 64 MP. Full-size export needs
+scratch space for the float working image plus PNG output. Editor device
+performance, memory ceilings and visual parity still need hardware validation.

@@ -197,12 +197,14 @@ class ImportedPhotoItem {
   String angleLabel;
   String exposureLabel;
   final PhotoAdjustments adjustments;
+  DevelopmentSettings rendition;
   final List<PhotoAdjustments> adjustmentHistory;
 
   ImportedPhotoItem({
     required this.path,
     required this.angleLabel,
     required this.exposureLabel,
+    this.rendition = const DevelopmentSettings(),
     PhotoAdjustments? adjustments,
     List<PhotoAdjustments> adjustmentHistory = const [],
   }) : adjustments = adjustments ?? PhotoAdjustments(),
@@ -210,13 +212,13 @@ class ImportedPhotoItem {
 
   ImportedPhotoItem copy() => ImportedPhotoItem(
     path: path, angleLabel: angleLabel, exposureLabel: exposureLabel,
-    adjustments: adjustments.copy(), adjustmentHistory: adjustmentHistory,
+    rendition: rendition, adjustments: adjustments.copy(), adjustmentHistory: adjustmentHistory,
   );
 
   ImportedPhotoItem withAdjustments(PhotoAdjustments next) {
     final history = [...adjustmentHistory, adjustments.copy()];
     return ImportedPhotoItem(path: path, angleLabel: angleLabel,
-      exposureLabel: exposureLabel, adjustments: next.copy(),
+      exposureLabel: exposureLabel, rendition: rendition, adjustments: next.copy(),
       adjustmentHistory: history.skip(history.length > 20 ? history.length - 20 : 0).toList());
   }
 

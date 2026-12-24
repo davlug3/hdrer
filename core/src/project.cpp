@@ -6,6 +6,7 @@
 #include "gpu_proof.h"
 #include "tile_overlap.h"
 #include "display_color.h"
+#include "grade.h"
 #include "icc_matrix.h"
 #include "hdrer/photo.h"
 #include "hdrer/codec.h"
@@ -1567,4 +1568,99 @@ extern "C" hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest){
 #else
     return HDRER_INVALID_ARGUMENT;
 #endif
+}
+
+// Non-destructive editor: render an unsaved recipe without changing the
+// workspace, preview checkpoint, or the input used for registration.
+static cv::Mat editor_source(const char* source,int kind,int edge){
+    cv::Mat image;
+    if(kind==1){
+        image=cv::imread(source,cv::IMREAD_ANYDEPTH|cv::IMREAD_COLOR);
+        require(!image.empty()&&(image.type()==CV_8UC3||image.type()==CV_16UC3));
+    }else{
+#ifdef HDRER_WITH_LIBRAW
+        auto raw=std::make_unique<LibRaw>();
+        require(raw->open_file(source)==LIBRAW_SUCCESS);
+        auto& d=raw->imgdata;
+        require(uint64_t(d.sizes.width)*d.sizes.height<=64000000);
+        d.params.output_bps=16;d.params.output_color=1;d.params.use_camera_wb=1;
+        d.params.no_auto_bright=1;d.params.half_size=edge?1:0;
+        d.params.gamm[0]=1;d.params.gamm[1]=1;
+        require(raw->unpack()==LIBRAW_SUCCESS&&raw->dcraw_process()==LIBRAW_SUCCESS);
+        int error=0;
+        std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)>
+            im(raw->dcraw_make_mem_image(&error),LibRaw::dcraw_clear_mem);
+        require(!error&&im&&im->type==LIBRAW_IMAGE_BITMAP&&im->colors==3&&im->bits==16);
+        raw.reset();
+        cv::cvtColor(cv::Mat(im->height,im->width,CV_16UC3,im->data),image,cv::COLOR_RGB2BGR);
+#else
+        throw Failure("RAW decoder unavailable");
+#endif
+    }
+    require(!image.empty()&&image.total()<=64000000);
+    if(edge&&std::max(image.cols,image.rows)>edge){
+        const double scale=double(edge)/std::max(image.cols,image.rows);
+        cv::Mat small;
+        cv::resize(image,small,cv::Size(std::max(1,int(image.cols*scale)),std::max(1,int(image.rows*scale))),0,0,cv::INTER_AREA);
+        return small;
+    }
+    return image;
+}
+
+extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,const char* recipe,
+    int kind,int edge,int channel){
+    if(!source||!path||!recipe||kind<0||kind>2||channel<0||channel>3||
+       (edge&&(edge<256||edge>2048))||(!edge&&(!kind||channel)))return HDRER_INVALID_ARGUMENT;
+    bool created=false;
+    try{
+        const fs::path dest(path);
+        require(dest.extension()==".png");
+        std::istringstream in(recipe);const auto d=parse_development(in);
+        const int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        require(fd>=0);created=true;close(fd);
+        auto render=[&](const float* data,const uint8_t* mask,int w,int h,bool hdr){
+            DisplayRender proof(data,mask,w,h,hdr,d.tone,0,0,d.ev,nullptr,nullptr,d);
+            cv::Mat img(h,w,CV_16UC3);
+            for(int y=0;y<h;++y){
+                auto* row=img.ptr<uint16_t>(y);
+                for(int x=0;x<w;++x){
+                    auto rgb=proof.pixel(x,y);
+                    if(channel)rgb.fill(rgb[channel-1]);
+                    for(int k=0;k<3;++k)row[3*x+k]=uint16_t(std::lround(65535*hdrer::display::clamp(rgb[2-k])));
+                }
+            }
+            require(cv::imwrite(path,img,{cv::IMWRITE_PNG_COMPRESSION,1}));
+        };
+        if(kind==0){
+            fs::path r(source);Lock lock(r);auto c=config(r);require(completed(r)>=3);
+            auto s=registered_size(c.groups.size()>1?r/"merge":r/"register",c);
+            Map data(r/"merge/hdr.f32"),mask(r/"merge/mask.u8");
+            const size_t n=size_t(s.w)*s.h;require(data.length==n*12&&mask.length==n);
+            auto p=hdrer::proof_proxy(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,edge);
+            const bool hdr=c.stack_mode<0&&!c.direct&&!c.composite;
+            if(p.width)render(p.pixels.data(),p.coverage.data(),p.width,p.height,hdr);
+            else render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,hdr);
+        }else{
+            auto input=editor_source(source,kind,edge);
+            const int w=input.cols,h=input.rows;const size_t n=input.total();
+            const bool u8=input.type()==CV_8UC3;
+            // Unlink the scratch mapping immediately. It is reclaimed even
+            // if the editor is closed during a full-resolution export.
+            const auto scratch=dest.string()+".linear";
+            Map linear(scratch,n*12);require(fs::remove(scratch));
+            auto* pixels=linear.ptr<float>();
+            for(int y=0;y<h;++y){
+                const auto* row=input.ptr(y);
+                for(int j=0;j<3*w;++j){
+                    double v=u8?row[j]/255.:reinterpret_cast<const uint16_t*>(row)[j]/65535.;
+                    pixels[size_t(y)*w*3+j]=float(kind==2?v:hdrer::display::decode(v,0));
+                }
+            }
+            input.release();
+            std::vector<uint8_t> coverage(n,255);
+            render(pixels,coverage.data(),w,h,false);
+        }
+        return HDRER_OK;
+    }catch(const std::bad_alloc&){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_OUT_OF_MEMORY;}
+    catch(...){if(created){std::error_code ec;fs::remove(path,ec);}return HDRER_NUMERIC_ERROR;}
 }

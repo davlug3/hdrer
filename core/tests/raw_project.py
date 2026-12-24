@@ -103,7 +103,13 @@ def test(lib, root):
     assert files[0].read_bytes() == original_bytes, 'thumbnail altered source'
     assert lib.hdrer_raw_preview_v1(bytes(files[0]),bytes(thumbnail))!=0, 'thumbnail overwritten'
 
-    project = root/'hdr'
+    lib.hdrer_editor_v1.argtypes = [C.c_char_p]*3 + [C.c_int]*3
+    raw_edit = root/'raw-edit.png'
+    assert lib.hdrer_editor_v1(bytes(files[0]),bytes(raw_edit),b'1 0 0 0 0 0 0 0',2,0,0)==0
+    result = cv2.imread(str(raw_edit),cv2.IMREAD_UNCHANGED)
+    assert result.shape == (480,640,3) and result.dtype == np.uint16
+    assert files[0].read_bytes()==original_bytes
+    project = root/'hdr' 
     def run(p, stage):
         result = lib.hdrer_project_run(bytes(p), stage, None, None)
         assert result == 0, (p, stage, result)

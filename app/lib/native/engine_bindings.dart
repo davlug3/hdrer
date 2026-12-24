@@ -2305,6 +2305,12 @@ class NativeLibrary {
         int Function(ffi.Pointer<ffi.Char>, int, ffi.Pointer<hdrer_photo_info>)
       >();
 
+  int hdrer_editor_v1(ffi.Pointer<ffi.Char> source, ffi.Pointer<ffi.Char> path, ffi.Pointer<ffi.Char> recipe, int kind, int edge, int channel) => _hdrer_editor_v1(source, path, recipe, kind, edge, channel);
+
+  late final _hdrer_editor_v1 = _lookup<ffi.NativeFunction<ffi.Int32 Function(ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Char>, ffi.Int, ffi.Int, ffi.Int)>>(
+    'hdrer_editor_v1',
+  ).asFunction<int Function(ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Char>, int, int, int)>();
+
   int hdrer_raw_preview_v1(
     ffi.Pointer<ffi.Char> path,
     ffi.Pointer<ffi.Char> dest,

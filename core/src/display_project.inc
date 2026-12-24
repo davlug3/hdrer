@@ -3,6 +3,7 @@
 // Durand-style base/detail is an approximation using range-weighted grid
 // interpolation, not a pixel-domain bilateral Durand reference port.
 struct Development {
+    hdrer::Grade grade;
     bool saved=false;
     float ev=0;
     int tone=0;
@@ -14,16 +15,19 @@ struct Development {
         return y*std::exp2(contrast*(2*t-1)+highlights*t*t+shadows*(1-t)*(1-t)+whites*t+blacks*(1-t));
     }
 };
-Development read_development(const std::filesystem::path& root,float legacy_ev){
-    Development d;d.ev=legacy_ev;
-    const auto path=root/"develop.v1";
-    if(!std::filesystem::exists(path))return d;
-    std::ifstream in(path);int version=0;
+Development parse_development(std::istream& in){
+    Development d;int version=0;
     require(bool(in>>version>>d.ev>>d.tone>>d.contrast>>d.highlights>>d.shadows>>d.whites>>d.blacks)
-        &&version==1&&std::isfinite(d.ev)&&std::abs(d.ev)<=6&&d.tone>=0&&d.tone<=5);
+        &&(version==1||version==2)&&std::isfinite(d.ev)&&std::abs(d.ev)<=6&&d.tone>=0&&d.tone<=5);
     for(double v:{d.contrast,d.highlights,d.shadows,d.whites,d.blacks})
         require(std::isfinite(v)&&std::abs(v)<=1);
+    if(version==2)require(d.grade.read(in));
     in>>std::ws;require(in.eof());d.saved=true;return d;
+}
+Development read_development(const std::filesystem::path& root,float legacy_ev){
+    const auto path=root/"develop.v1";
+    if(!std::filesystem::exists(path)){Development d;d.ev=legacy_ev;return d;}
+    std::ifstream in(path);return parse_development(in);
 }
 struct DisplayRender {
     const float* data;const uint8_t* mask;uint32_t w,h;
@@ -45,7 +49,7 @@ struct DisplayRender {
         float key=1;
         if(hdr)check(hdrer_exposure_key(data,mask,w,h,size_t(w)*3,w,&key));
         scale=std::exp2(ev)*(hdr?(.18/.82)/key:1);
-        if(hdr&&(method==2||method==5)){
+        if((hdr||d.grade.v[14])&&(method==2||method==5)){
             gw=(w+cell-1)/cell;gh=(h+cell-1)/cell;
             grid.assign(size_t(gw)*gh,0);std::vector<uint32_t> counts(grid.size());
             for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x){
@@ -55,7 +59,7 @@ struct DisplayRender {
             }
             for(size_t i=0;i<grid.size();++i)grid[i]=counts[i]?grid[i]/counts[i]:std::log(.18);
         }
-        if(hdr&&method==1)for(size_t i=0;i<size_t(w)*h;++i)if(mask[i]){
+        if((hdr||d.grade.v[14])&&method==1)for(size_t i=0;i<size_t(w)*h;++i)if(mask[i]){
             double v=development.luminance(hdrer::display::luma(at(i))*scale);require(std::isfinite(v));peak=std::max(peak,v);
         }
     }
@@ -75,9 +79,19 @@ struct DisplayRender {
     RGB pixel(uint32_t x,uint32_t y) const {
         size_t i=size_t(y)*w+x;if(!mask[i])return {0,0,0};
         auto rgb=at(i);for(double v:rgb)require(std::isfinite(v));
+        const auto& grade=development.grade;
+        if(grade.detail)rgb=grade.spatial(rgb,x,y,w,h,[&](size_t j,RGB& n){
+            if(!mask[j])return false;
+            n=at(j);return true;
+        });
         double y0=std::max(0.,hdrer::display::luma(rgb)),out=development.luminance(y0*scale);
         if(hdr)out=hdrer::display::tone(out,peak,local(x,y,out),method);
+        else if(grade.v[14])out+=grade.v[14]*(hdrer::display::tone(out,peak,local(x,y,out),method)-out);
         for(auto& v:rgb)v=y0>1e-12?v*out/y0:0;
+        if(grade.enabled){
+            rgb=grade.color(rgb,2*(x+.5)/w-1,2*(y+.5)/h-1);
+            out=hdrer::display::luma(rgb);
+        }
         rgb=hdrer::display::gamut(hdrer::display::mul(matrix,rgb),out);
         for(int i=0;i<3;++i)rgb[i]=custom?custom->encode(rgb[i],i):
             hdrer::display::encode(rgb[i]*(transfer==4?.1:1),transfer);

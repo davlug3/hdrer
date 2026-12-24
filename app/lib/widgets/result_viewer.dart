@@ -60,7 +60,8 @@ class _ResultViewerState extends State<ResultViewer> {
   bool liveShader = true, shaderLoading = false, shaderUnavailable = false, draggingEv = false, showDraft = false;
   GpuProof? gpuProof;
   Future<void>? shaderPending;
-  bool get shaderEligible => (Platform.isAndroid || Platform.isIOS) && widget.renderer == Engine.viewDisplay &&
+  bool hasSavedGrade = false;
+  bool get shaderEligible => !hasSavedGrade && (Platform.isAndroid || Platform.isIOS) && widget.renderer == Engine.viewDisplay &&
       !fullDetail && channel == 0 && overlay == 0 && lut == null && supportsShaderTone(tone, hdr: hdr);
   bool get canShowDraft => liveShader && shaderEligible && gpuProof != null && showDraft;
   (double, ToneOperator, int, int, String?, bool)? lastProofKey;
@@ -90,7 +91,12 @@ class _ResultViewerState extends State<ResultViewer> {
   @override
   void initState() {
     super.initState();
-    try { savedTone = DevelopmentSettings.read(root)?.tone ?? ToneOperator.reinhard; }
+    try {
+      final recipe = DevelopmentSettings.read(root);
+      savedTone = recipe?.tone ?? ToneOperator.reinhard;
+      hasSavedGrade = recipe != null && (recipe.grade.active || recipe.contrast != 0 ||
+          recipe.highlights != 0 || recipe.shadows != 0 || recipe.blacks != 0 || recipe.whites != 0);
+    }
     catch (_) { /* Native render reports an invalid recipe. */ }
     tone = savedTone;
     compare = widget.initialCompare && canCompare ? 1 : 0;

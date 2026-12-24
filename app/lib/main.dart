@@ -89,6 +89,10 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.5': [
+      'Edit imported photos, merged angles and panoramas with levels, RGB curves, HSL, tone mapping and noise reduction.',
+      'Export a standalone 16-bit PNG without changing your original or its merge settings.',
+    ],
     '0.1.4': [
       'See original photo thumbnails for every angle and merge all pending angles in one background job.',
     ],
@@ -695,6 +699,39 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     ];
   }
 
+  Future<void> _developPhoto(int index) async {
+    if (busy) return;
+    final photo = _importedPhotos[index];
+    final result = await showDevelop(context, photo.fileName, photo.rendition, photo: photo.path);
+    if (!mounted || result == null) return;
+    setState(() {
+      photo.rendition = result.settings;
+      status = 'Saved edits for ${photo.fileName}. Merge inputs unchanged.';
+    });
+    await persist();
+    if (!mounted || !result.export) return;
+    final folder = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Save edited PNG');
+    if (!mounted || folder == null) return;
+    await task(() async {
+      final name = photo.fileName.replaceFirst(RegExp(r'\.[^.]+$'), '');
+      final output = File('$folder/$name-edited-${DateTime.now().millisecondsSinceEpoch}.png');
+      final scratch = await Directory.systemTemp.createTemp('hdrer-edit-');
+      try {
+        final rendered = File('${scratch.path}/export.png');
+        updateBackgroundRender(detail: 'Rendering 16-bit PNG', force: true);
+        await Engine.editor(photo.path, rendered.path, result.settings.nativeRecipe,
+          supportedRawName(photo.path) ? 2 : 1, 0, 0);
+        _ensureRenderActive();
+        await output.create(exclusive: true);
+        try { await rendered.openRead().pipe(output.openWrite()); }
+        catch (_) { await output.delete(); rethrow; }
+        if (mounted) setState(() => status = 'Saved ${output.path}');
+      } finally {
+        await scratch.delete(recursive: true);
+      }
+    }, label: 'Exporting edited photo', protectRender: true);
+  }
+
   Future<void> _editPhoto(int index) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final updated = await Navigator.of(context).push<PhotoAdjustments>(MaterialPageRoute(builder: (_) => PhotoEditView(photo: _importedPhotos[index])));
@@ -1014,7 +1051,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (busy) return;
     final group = _angleGroups[index];
     final prior = angleSettings(group);
-    final draft = await showDevelop(context, group.angleLabel, angleDevelopment(group), radianceEv: prior.radianceEv);
+    final draft = await showDevelop(context, group.angleLabel, angleDevelopment(group),
+      project: group.merged ? group.projectPath : null, radianceEv: prior.radianceEv);
     if (!mounted || draft == null) return;
     final changedGain = draft.radianceEv != prior.radianceEv;
     final changedDisplay = draft.settings.nativeRecipe != angleDevelopment(group).nativeRecipe;
@@ -1046,7 +1084,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> tunePanorama() async {
     if (busy) return;
     final path = stitchedOutputPath == null ? null : File(stitchedOutputPath!).parent.parent.path;
-    final draft = await showDevelop(context, 'Panorama', panoramaDevelopment);
+    final draft = await showDevelop(context, 'Panorama', panoramaDevelopment, project: path);
     if (!mounted || draft == null || draft.settings.nativeRecipe == panoramaDevelopment.nativeRecipe) return;
     setState(() => panoramaDevelopment = draft.settings);
     await persist();
@@ -1061,7 +1099,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (stitchedOutputPath != null && File(stitchedOutputPath!).parent.parent.path == path) {
       await tunePanorama(); return;
     }
-    final draft = await showDevelop(context, 'Current result', DevelopmentSettings.readOrLegacy(path));
+    final draft = await showDevelop(context, 'Current result', DevelopmentSettings.readOrLegacy(path), project: path);
     if (mounted && draft != null) await refreshDevelopment(path, draft.settings);
   }
 
@@ -1085,7 +1123,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     else if (selection == 'active') { await developActive(); }
     else {
       final index = int.parse(selection.split(':').last);
-      if (selection.startsWith('photo:')) { await _editPhoto(index); }
+      if (selection.startsWith('photo:')) { await _developPhoto(index); }
       else { await developAngle(index); }
     }
   }
@@ -1486,15 +1524,21 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No photos imported yet. Tap + Import Photos or + Camera.')))
     else
       for (var idx = 0; idx < _importedPhotos.length; idx++)
-        Card(child: ListTile(
-          title: Text('Photo ${idx + 1} · ${_importedPhotos[idx].fileName}'),
-          subtitle: Text('${_importedPhotos[idx].angleLabel} · ${_importedPhotos[idx].exposureLabel}${_importedPhotos[idx].adjustments.isModified ? ' · Edited' : ''}'),
-          trailing: Wrap(spacing: 4, children: [
-            TextButton(onPressed: busy ? null : () => _viewPhoto(_importedPhotos[idx]), child: const Text('view')),
-            TextButton(onPressed: busy ? null : () => _removePhoto(idx), child: const Text('remove')),
-            TextButton(onPressed: busy ? null : () => _editPhoto(idx), child: const Text('Develop')),
-          ]),
-        )),
+        Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Photo ${idx + 1} · ${_importedPhotos[idx].fileName}', maxLines: 2,
+              overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleSmall),
+            Text('${_importedPhotos[idx].angleLabel} · ${_importedPhotos[idx].exposureLabel}'
+              '${_importedPhotos[idx].adjustments.isModified ? ' · Pre-merge edits' : ''}'
+              '${_importedPhotos[idx].rendition.nativeRecipe != const DevelopmentSettings().nativeRecipe ? ' · Edited' : ''}'),
+            Wrap(spacing: 4, children: [
+              FilledButton.tonal(onPressed: busy ? null : () => _developPhoto(idx), child: const Text('Edit')),
+              TextButton(onPressed: busy ? null : () => _viewPhoto(_importedPhotos[idx]), child: const Text('Original')),
+              TextButton(onPressed: busy ? null : () => _editPhoto(idx), child: const Text('Pre-merge')),
+              IconButton(tooltip: 'Remove photo', onPressed: busy ? null : () => _removePhoto(idx),
+                icon: const Icon(Icons.remove_circle_outline)),
+            ]),
+          ]))),
     const SizedBox(height: 14),
     Wrap(spacing: 10, runSpacing: 10, children: [
       OutlinedButton.icon(onPressed: busy || _importedPhotos.isEmpty ? null : analyzeImported, icon: const Icon(Icons.analytics_outlined), label: const Text('Analyze')),
@@ -1649,6 +1693,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (root == null)
       const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No active project outputs to export yet.')))
     else ...[
+      if (completed >= 4)
+        OutlinedButton.icon(onPressed: busy ? null : developActive,
+          icon: const Icon(Icons.tune), label: const Text('Edit output')),
       if (completed >= 3) ...[
         SwitchListTile(title: const Text('Crop high-bit-depth exports'),
           subtitle: const Text('Largest fully covered rectangle. Original render is preserved.'),

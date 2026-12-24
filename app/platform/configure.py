@@ -133,6 +133,7 @@ elif platform == "ios":
         "hdrer_analyze_paths",
         "hdrer_raw_version_v1",
         "hdrer_raw_preview_v1",
+        "hdrer_editor_v1",
         "hdrer_project_export_v1",
         "hdrer_project_export_v2",
         "hdrer_project_view_v1",

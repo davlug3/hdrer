@@ -1,0 +1,51 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hdrer_studio/development_settings.dart';
+import 'package:hdrer_studio/studio_workflow_models.dart';
+import 'package:hdrer_studio/studio_workspace.dart';
+import 'package:hdrer_studio/widgets/develop_dialog.dart';
+
+void main() {
+  test('grade v2 survives workspace, native serialization and photo copies', () {
+    final grade = Grade.neutral.change(1, 1.3).change(25, .35).change(53, -.45);
+    final edit = DevelopmentSettings(ev: 1, grade: grade);
+    expect(edit.nativeRecipe.split(' '), hasLength(64));
+    expect(DevelopmentSettings.parse(edit.nativeRecipe).nativeRecipe, edit.nativeRecipe);
+    final workspace = StudioWorkspace(Directory('/project'));
+    final original = ImportedPhotoItem(path: '/project/frame.dng', angleLabel: 'Angle 1',
+      exposureLabel: '0 EV', rendition: edit);
+    final copy = workspace.decodePhoto(workspace.photo(original)).copy()
+      .withAdjustments(PhotoAdjustments(contrast: .4));
+    expect(copy.rendition.nativeRecipe, edit.nativeRecipe);
+    expect(original.adjustments.isModified, isFalse);
+    expect(Grade.neutral.active, isFalse);
+    expect(() => Grade.neutral.change(0, 1), throwsFormatException);
+    expect(() => Grade.neutral.change(7, double.nan), throwsFormatException);
+    expect(() => DevelopmentSettings.parse('2 0 0 0 0 0 0 0'), throwsFormatException);
+  });
+
+  testWidgets('editor changes, undoes, redoes and commits levels', (tester) async {
+    DevelopResult? result;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+      builder: (context) => TextButton(onPressed: () async {
+        result = await showDevelop(context, 'Angle 1', const DevelopmentSettings());
+      }, child: const Text('Open')),
+    ))));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Levels'));
+    await tester.pumpAndSettle();
+    expect(find.text('Midtone gamma'), findsOneWidget);
+    await tester.drag(find.byType(Slider).first, const Offset(120, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Undo'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(find.byType(Slider).first).value, 0);
+    await tester.tap(find.byTooltip('Redo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(result!.settings.grade.values.first, greaterThan(0));
+  });
+}

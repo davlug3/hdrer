@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'studio_workflow_models.dart';
+import 'development_settings.dart';
 
 class StudioWorkspace {
   final Directory folder;
@@ -36,6 +37,7 @@ class StudioWorkspace {
 
   Map<String, dynamic> photo(ImportedPhotoItem p) => {
     'path': relative(p.path), 'angle': p.angleLabel,
+    'rendition': p.rendition.toJson(),
     'exposure': p.exposureLabel, 'values': p.adjustments.values,
     'adjustmentHistory': p.adjustmentHistory.map((a) => a.values).toList(),
   };
@@ -43,6 +45,7 @@ class StudioWorkspace {
   ImportedPhotoItem decodePhoto(dynamic row) => ImportedPhotoItem(
     path: resolve(row['path']), angleLabel: row['angle'],
     exposureLabel: row['exposure'],
+    rendition: DevelopmentSettings.fromJson(row['rendition']),
     adjustments: PhotoAdjustments.fromValues((row['values'] as List).cast<num>()),
     adjustmentHistory: [
       for (final v in (row['adjustmentHistory'] as List? ?? []))

@@ -228,6 +228,16 @@ class Engine {
         }),
       );
 
+  static Future<void> editor(String source, String dest, String recipe,
+      int kind, int edge, int channel) => Isolate.run(() => using((arena) {
+    final status = _eng.api.hdrer_editor_v1(
+      source.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
+      dest.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
+      recipe.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
+      kind, edge, channel);
+    if (status != 0) throw StateError('Cannot render edit ($status). Check the source and available storage.');
+  }));
+
   /// Generate a full-resolution RAW inspection PNG.
   static Future<void> rawPreview(String path, String dest) => Isolate.run(
     () => using((arena) {

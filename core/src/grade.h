@@ -1,0 +1,102 @@
+#pragma once
+#include "display_color.h"
+#include <istream>
+
+namespace hdrer {
+// Recipe v2. All color transforms operate on a display copy, never merge data.
+struct Grade {
+    using RGB=display::RGB;
+    std::array<double,56> v{};
+    bool enabled=false, detail=false, hsl=false, curves=false;
+    RGB gain{1,1,1};
+    Grade(){
+        v[1]=v[2]=1;
+        for(int i=18;i<38;++i)v[i]=((i-18)%5)/4.;
+    }
+    bool read(std::istream& in){
+        const Grade defaults;
+        for(int i=0;i<56;++i){
+            if(!(in>>v[i])||!std::isfinite(v[i]))return false;
+            const double lo=(i<=2||i==9||i==10||i==11||i==14||(i>=18&&i<38))?0:-1;
+            if(v[i]<lo||v[i]>(i==1?3:1))return false;
+            if(v[i]!=defaults.v[i]){
+                enabled=true;
+                if(i>=7&&i<=11)detail=true;
+                if(i>=18&&i<38)curves=true;
+                if(i>=38)hsl=true;
+            }
+        }
+        if(v[0]>=v[2]||v[1]<.1)return false;
+        gain={std::exp2(v[15]+.5*v[3]),std::exp2(v[16]-.5*v[4]),std::exp2(v[17]-.5*v[3])};
+        return true;
+    }
+    template<class Reader> RGB spatial(RGB c,int x,int y,int w,int h,Reader read)const{
+        if(!detail)return c;
+        const double l=display::luma(c);
+        auto blur=[&](int step){
+            RGB sum=c;double weight=1;
+            for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
+                int a=x+i*step,b=y+j*step;
+                if((i==0&&j==0)||a<0||a>=w||b<0||b>=h)continue;
+                RGB n{};if(!read(size_t(b)*w+a,n))continue;
+                double delta=std::abs(display::luma(n)-l)/(.01+std::abs(l));
+                double k=1/(1+delta*delta*12);
+                for(int p=0;p<3;++p)sum[p]+=n[p]*k;
+                weight+=k;
+            }
+            for(auto& a:sum)a/=weight;
+            return sum;
+        };
+        const auto fine=blur(1);
+        const double f=display::luma(fine);
+        double dl=(v[9]*1.6-v[10])*(l-f);
+        if(v[8])dl+=v[8]*(l-display::luma(blur(3)));
+        if(v[7])dl+=v[7]*(l-display::luma(blur(std::max(5,std::min(w,h)/100))));
+        for(int k=0;k<3;++k)c[k]=std::max(0.,c[k]+dl+v[11]*((fine[k]-f)-(c[k]-l)));
+        return c;
+    }
+    double curve(int start,double x)const{
+        const double t=display::clamp(x)*4;
+        const int i=std::min(3,int(t));
+        return v[start+i]+(t-i)*(v[start+i+1]-v[start+i]);
+    }
+    RGB mixHsl(RGB c)const{
+        const auto bounds=std::minmax_element(c.begin(),c.end());
+        const double hi=*bounds.second,lo=*bounds.first,d=hi-lo;
+        if(d<1e-9)return c;
+        double l=(hi+lo)*.5,s=d/std::max(1e-12,1-std::abs(2*l-1));
+        double h=hi==c[0]?(c[1]-c[2])/d:hi==c[1]?2+(c[2]-c[0])/d:4+(c[0]-c[1])/d;
+        if(h<0)h+=6;
+        const int i=int(h)%6;const double t=h-std::floor(h);
+        auto mix=[&](int j){return (1-t)*v[38+3*i+j]+t*v[38+3*((i+1)%6)+j];};
+        const double shift=mix(0),sat=mix(1),light=mix(2);
+        h=std::fmod(h+shift+6,6.);
+        l=display::clamp(l+light*std::min(l,1-l)*s);
+        s=display::clamp(s*(1+sat));
+        const double a=(1-std::abs(2*l-1))*s,b=a*(1-std::abs(std::fmod(h,2.)-1));
+        const RGB hues[]={{a,b,0},{b,a,0},{0,a,b},{0,b,a},{b,0,a},{a,0,b}};
+        c=hues[int(h)%6];for(auto& z:c)z+=l-a*.5;
+        return c;
+    }
+    RGB color(RGB c,double x,double y)const{
+        const double vignette=v[13]?std::exp2(-v[13]*(x*x+y*y)):1;
+        for(int k=0;k<3;++k)c[k]*=gain[k]*vignette;
+        const double l=display::luma(c);
+        const double saturation=(1+v[6])*(1+v[5]*(1-display::clamp(
+            (*std::max_element(c.begin(),c.end())-*std::min_element(c.begin(),c.end()))/std::max(.001,*std::max_element(c.begin(),c.end())))));
+        for(int k=0;k<3;++k){
+            double a=l+(c[k]-l)*saturation;
+            if(v[12])a=(a-.18)*(1+.65*v[12])+.18;
+            if(curves||hsl||v[0]||v[1]!=1||v[2]!=1){
+                a=display::encode(a,0);
+                a=std::pow(display::clamp((a-v[0])/(v[2]-v[0])),1/v[1]);
+                if(curves)a=curve(23+5*k,curve(18,a));
+                if(!hsl)a=display::decode(a,0);
+            }
+            c[k]=a;
+        }
+        if(hsl){c=mixHsl(c);for(auto& a:c)a=display::decode(a,0);}
+        return c;
+    }
+};
+}

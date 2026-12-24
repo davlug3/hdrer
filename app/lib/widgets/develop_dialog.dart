@@ -1,72 +1,343 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../development_settings.dart';
 import '../display_settings.dart';
+import '../native/engine.dart';
+import '../raw_formats.dart';
 import 'resettable_slider.dart';
 
 class DevelopResult {
-  const DevelopResult(this.settings, this.radianceEv);
+  const DevelopResult(this.settings, this.radianceEv, {this.export = false});
   final DevelopmentSettings settings;
   final double? radianceEv;
+  final bool export;
 }
 
 Future<DevelopResult?> showDevelop(BuildContext context, String title,
-    DevelopmentSettings initial, {double? radianceEv}) => showDialog<DevelopResult>(
-  context: context, builder: (_) => DevelopDialog(title: title, initial: initial, radianceEv: radianceEv),
-);
+    DevelopmentSettings initial, {double? radianceEv, String? project, String? photo}) =>
+    Navigator.of(context).push<DevelopResult>(MaterialPageRoute(
+      builder: (_) => DevelopDialog(title: title, initial: initial,
+        radianceEv: radianceEv, project: project, photo: photo)));
 
 class DevelopDialog extends StatefulWidget {
-  const DevelopDialog({super.key, required this.title, required this.initial, this.radianceEv});
+  const DevelopDialog({super.key, required this.title, required this.initial,
+    this.radianceEv, this.project, this.photo});
   final String title;
   final DevelopmentSettings initial;
   final double? radianceEv;
+  final String? project, photo;
   @override
   State<DevelopDialog> createState() => _DevelopDialogState();
 }
 
 class _DevelopDialogState extends State<DevelopDialog> {
   late DevelopmentSettings draft = widget.initial;
-  late double? radianceEv = widget.radianceEv;
-
-  Widget slider(String label, double value, double range, ValueChanged<double> change, {bool ev = false}) =>
-    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('$label · ${ev ? '${value.toStringAsFixed(2)} EV' : (value*100).round().toString()}'),
-      ResettableSlider(value: value, defaultValue: 0, min: -range, max: range,
-        divisions: ev ? (range*8).round() : 200, onChanged: change),
-    ]);
+  late double? gain = widget.radianceEv;
+  final undo = <DevelopResult>[], redo = <DevelopResult>[];
+  int panel = 0, channel = 0, curve = 0, band = 0;
+  final scroll = ScrollController();
+  final zoom = TransformationController();
+  Timer? timer;
+  Directory? temp;
+  Uint8List? image;
+  bool working = false, before = false, closed = false;
+  int revision = 0;
+  String? error;
+  bool get hasSource => widget.photo != null || widget.project != null;
+  late final bool hdr = widget.project != null &&
+      File('${widget.project}/master/panorama.hdr').existsSync();
+  DevelopResult get current => DevelopResult(draft, gain);
+  static const channels = ['RGB', 'Red', 'Green', 'Blue'];
+  static const bands = ['Red', 'Yellow', 'Green', 'Cyan', 'Blue', 'Magenta'];
+  static const panels = ['Light', 'Levels', 'Curves', 'Channels', 'HDR tone', 'Color', 'HSL', 'Detail', 'Effects'];
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('Develop · ${widget.title}'),
-    scrollable: true,
-    content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (radianceEv != null) ...[
-        Text('Angle radiance', style: Theme.of(context).textTheme.titleSmall),
-        const Text('Correct this angle before stitching. Changes linear values and requires a new merge/stitch. Automatic overlap matching may compensate for this correction.'),
-        slider('Radiance gain', radianceEv!, 3, (v) => setState(() => radianceEv = v), ev: true),
-        const Divider(),
-      ],
-      Text('Display rendition', style: Theme.of(context).textTheme.titleSmall),
-      const Text('Saved for PNG preview and TIFF export. The linear master and EXR remain unchanged.'),
-      slider('Exposure', draft.ev, 6, (v) => setState(() => draft = draft.copyWith(ev: v)), ev: true),
-      slider('Contrast', draft.contrast, 1, (v) => setState(() => draft = draft.copyWith(contrast: v))),
-      slider('Highlights', draft.highlights, 1, (v) => setState(() => draft = draft.copyWith(highlights: v))),
-      slider('Shadows', draft.shadows, 1, (v) => setState(() => draft = draft.copyWith(shadows: v))),
-      slider('Whites', draft.whites, 1, (v) => setState(() => draft = draft.copyWith(whites: v))),
-      slider('Blacks', draft.blacks, 1, (v) => setState(() => draft = draft.copyWith(blacks: v))),
-      DropdownButtonFormField<ToneOperator>(
-        key: ValueKey(draft.tone),
-        initialValue: draft.tone, isExpanded: true,
-        decoration: const InputDecoration(labelText: 'HDR tone mapping'),
-        items: [for (final tone in ToneOperator.values) DropdownMenuItem(value: tone, child: Text(tone.label))],
-        onChanged: (v) { if (v != null) setState(() => draft = draft.copyWith(tone: v)); },
-      ),
-      const Text('Tone mapping is only applied to HDR sources.'),
-      TextButton(onPressed: () => setState(() { draft = const DevelopmentSettings(); if (radianceEv != null) radianceEv = 0; }), child: const Text('Reset all')),
-    ])),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: () => Navigator.pop(context, DevelopResult(draft, radianceEv)), child: const Text('Apply')),
-    ],
+  void initState() {
+    super.initState();
+    if (hasSource) schedule(now: true);
+  }
+
+  void schedule({bool now = false}) {
+    if (!hasSource || closed) return;
+    revision++;
+    timer?.cancel();
+    timer = Timer(Duration(milliseconds: now ? 0 : 180), render);
+  }
+
+  // Coalesce drag events and discard stale responses. Keep one resized
+  // standalone input so moving a slider never reopens the RAW decoder.
+  Future<void> render() async {
+    if (working || closed) return;
+    final id = revision;
+    final recipe = before ? widget.initial : draft;
+    final mode = channel;
+    setState(() { working = true; error = null; });
+    File? file;
+    try {
+      final dir = temp ??= await Directory.systemTemp.createTemp('hdrer-proof-');
+      var source = widget.project;
+      if (widget.photo != null) {
+        final proxy = File('${dir.path}/source.png');
+        if (!await proxy.exists()) {
+          await Engine.editor(widget.photo!, proxy.path, const DevelopmentSettings().nativeRecipe,
+            supportedRawName(widget.photo!) ? 2 : 1, 1024, 0);
+        }
+        source = proxy.path;
+      }
+      if (closed || id != revision) return;
+      file = File('${dir.path}/view-$id.png');
+      await Engine.editor(source!, file.path, recipe.nativeRecipe, widget.photo == null ? 0 : 1, 1024, mode);
+      final bytes = await file.readAsBytes();
+      if (!closed && id == revision) setState(() => image = bytes);
+    } catch (e) {
+      if (!closed && id == revision) setState(() => error = e.toString());
+    } finally {
+      try { await file?.delete(); } on FileSystemException { /* Temporary proof. */ }
+      if (closed) {
+        await clean();
+      } else {
+        setState(() => working = false);
+        if (revision != id && timer?.isActive != true) schedule(now: true);
+      }
+    }
+  }
+
+  Future<void> clean() async {
+    try { await temp?.delete(recursive: true); } on FileSystemException { /* Temporary proof. */ }
+  }
+
+  @override
+  void dispose() {
+    closed = true;
+    timer?.cancel();
+    scroll.dispose();
+    zoom.dispose();
+    if (!working) unawaited(clean());
+    super.dispose();
+  }
+
+  void checkpoint() {
+    if (undo.length >= 60) undo.removeAt(0);
+    undo.add(current);
+    redo.clear();
+  }
+
+  void change(DevelopmentSettings value) {
+    setState(() { draft = value; before = false; });
+    schedule();
+  }
+
+  void history(List<DevelopResult> from, List<DevelopResult> to) {
+    to.add(current);
+    final next = from.removeLast();
+    gain = next.radianceEv;
+    change(next.settings);
+  }
+
+  Widget choices(List<String> labels, int selected, ValueChanged<int> select) =>
+    Wrap(spacing: 6, runSpacing: 2, children: [
+      for (var i = 0; i < labels.length; i++)
+        ChoiceChip(label: Text(labels[i]), selected: i == selected, showCheckmark: false,
+          onSelected: (_) => setState(() => select(i))),
+    ]);
+
+  Widget slider(String label, double value, ValueChanged<double> update,
+      {double min = -1, double max = 1, double reset = 0, String unit = '', double factor = 100}) =>
+    Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text(label)),
+        Text('${(value * factor).toStringAsFixed(factor == 1 ? 2 : 0)}$unit',
+          style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+      ]),
+      ResettableSlider(key: ValueKey(label), value: value, defaultValue: reset,
+        min: min, max: max, onChangeStart: (_) => checkpoint(), onChanged: update),
+    ]);
+
+  Widget grade(int i, String label, {double? min, double? max, double factor = 100, String unit = ''}) =>
+    slider(label, draft.grade.values[i],
+      (value) => change(draft.copyWith(grade: draft.grade.change(i, value))),
+      min: min ?? Grade.minimum(i), max: max ?? Grade.maximum(i),
+      reset: Grade.neutral.values[i], factor: factor, unit: unit);
+
+  List<Widget> controls() {
+    final v = draft.grade.values;
+    switch (panel) {
+      case 0: return [
+        slider('Exposure', draft.ev, (a) => change(draft.copyWith(ev: a)),
+          min: -6, max: 6, factor: 1, unit: ' EV'),
+        slider('Contrast', draft.contrast, (a) => change(draft.copyWith(contrast: a))),
+        slider('Highlights', draft.highlights, (a) => change(draft.copyWith(highlights: a))),
+        slider('Shadows', draft.shadows, (a) => change(draft.copyWith(shadows: a))),
+        slider('Whites', draft.whites, (a) => change(draft.copyWith(whites: a))),
+        slider('Blacks', draft.blacks, (a) => change(draft.copyWith(blacks: a))),
+        if (gain != null) ...[
+          const Divider(),
+          const Text('Radiance gain changes the angle before stitching and requires a new merge. It is excluded from this preview.'),
+          slider('Radiance gain', gain!, (a) => setState(() => gain = a),
+            min: -3, max: 3, factor: 1, unit: ' EV'),
+        ],
+      ];
+      case 1: return [
+        grade(0, 'Input black', max: v[2] - .001, factor: 255),
+        grade(1, 'Midtone gamma', factor: 1),
+        grade(2, 'Input white', min: v[0] + .001, factor: 255),
+      ];
+      case 2:
+        final start = 18 + curve * 5;
+        return [
+          choices(channels, curve, (i) => curve = i),
+          const SizedBox(height: 8),
+          LayoutBuilder(builder: (context, box) {
+            void drag(Offset point) {
+              final node = (4 * point.dx / box.maxWidth).round().clamp(0, 4).toInt();
+              final a = (1 - point.dy / 150).clamp(0.0, 1.0).toDouble();
+              change(draft.copyWith(grade: draft.grade.change(start + node, a)));
+            }
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (d) { checkpoint(); drag(d.localPosition); },
+              onPanUpdate: (d) => drag(d.localPosition),
+              onTapUp: (d) { checkpoint(); drag(d.localPosition); },
+              child: CustomPaint(size: Size(box.maxWidth, 150), painter: _CurvePainter(
+                v.sublist(start, start+5), [Theme.of(context).colorScheme.primary,
+                Colors.redAccent, Colors.green, Colors.blueAccent][curve],
+                Theme.of(context).colorScheme.outlineVariant)),
+            );
+          }),
+          const SizedBox(height: 14),
+          for (var i = 0; i < 5; i++) grade(start+i, '${channels[curve]} · ${i*25}% input', factor: 255),
+        ];
+      case 3: return [
+        const Text('Channel preview only. Exports always include all three channels.'),
+        choices(channels, channel, (i) { channel = i; schedule(now: true); }),
+        const SizedBox(height: 12),
+        for (var i = 0; i < 3; i++) grade(15+i, '${channels[i+1]} gain', factor: 1, unit: ' EV'),
+      ];
+      case 4: return [
+        DropdownButtonFormField<ToneOperator>(
+          key: ValueKey(draft.tone), initialValue: draft.tone, isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Tone mapping'),
+          items: [for (final tone in ToneOperator.values) DropdownMenuItem(value: tone, child: Text(tone.label))],
+          onChanged: (tone) {
+            if (tone == null) return;
+            checkpoint();
+            change(draft.copyWith(tone: tone, grade: !hdr && v[14] == 0 ? draft.grade.change(14, 1) : draft.grade));
+          }),
+        const SizedBox(height: 12),
+        if (!hdr) ...[
+          grade(14, 'Tone mix', unit: '%'),
+          const Text('Applies a tone curve to an SDR image. Clipped highlights cannot be recovered.'),
+        ] else const Text('Tone mapping uses the linear HDR merge. The master stays unchanged.'),
+      ];
+      case 5: return [grade(3,'Temperature'),grade(4,'Tint'),grade(5,'Vibrance'),grade(6,'Saturation')];
+      case 6: return [
+        choices(bands, band, (i) => band = i),
+        const SizedBox(height: 12),
+        grade(38+3*band, 'Hue', factor: 60, unit: '°'),
+        grade(39+3*band, 'Saturation'), grade(40+3*band, 'Lightness'),
+      ];
+      case 7: return [
+        grade(7,'Clarity'),grade(8,'Texture'),grade(9,'Sharpening'),
+        grade(10,'Luminance noise reduction'),grade(11,'Color noise reduction'),
+      ];
+      default: return [grade(12,'Dehaze'),grade(13,'Vignette')];
+    }
+  }
+
+  Widget preview() => ColoredBox(color: Colors.black, child: Stack(fit: StackFit.expand, children: [
+    if (image != null) InteractiveViewer(transformationController: zoom, maxScale: 12,
+      child: Image.memory(image!, fit: BoxFit.contain, gaplessPlayback: true)),
+    if (working) const Align(alignment: Alignment.topCenter, child: LinearProgressIndicator()),
+    if (error != null) Center(child: ColoredBox(color: Colors.black87, child: TextButton(
+      onPressed: () => schedule(now: true), child: Text('$error · Retry')))),
+    Positioned(left: 8, top: 8, child: DecoratedBox(decoration: BoxDecoration(
+      color: Colors.black54, borderRadius: BorderRadius.circular(4)),
+      child: Padding(padding: const EdgeInsets.all(5),
+        child: Text('${before ? "Before" : "Preview"}${channel == 0 ? "" : " · ${channels[channel]}"}',
+          style: const TextStyle(color: Colors.white, fontSize: 12))))),
+    Positioned(right: 4, bottom: 4, child: IconButton(
+      tooltip: 'Fit image', color: Colors.white, icon: const Icon(Icons.fit_screen),
+      onPressed: () => zoom.value = Matrix4.identity())),
+  ]));
+
+  Widget tools() => Column(children: [
+    SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(children: [
+        for (var i = 0; i < panels.length; i++)
+          Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
+            label: Text(panels[i]), selected: panel == i, showCheckmark: false,
+            onSelected: (_) {
+              setState(() {
+                panel = i;
+                if (i != 3 && channel != 0) { channel = 0; schedule(now: true); }
+              });
+              if (scroll.hasClients) scroll.jumpTo(0);
+            })),
+      ])),
+    Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(18,10,18,24),
+      children: [
+        ...controls(),
+        Text(widget.photo == null ? 'Applied to PNG and TIFF. Linear master and EXR stay unchanged.'
+            : 'Edits are saved separately from pre-merge settings. Export saves a 16-bit sRGB PNG.',
+          style: Theme.of(context).textTheme.bodySmall),
+        TextButton(onPressed: () {
+          checkpoint(); gain = gain == null ? null : 0; change(const DevelopmentSettings());
+        }, child: const Text('Reset all')),
+      ])),
+  ]);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.title, overflow: TextOverflow.ellipsis), actions: [
+      IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: undo.isEmpty ? null : () => history(undo, redo)),
+      IconButton(tooltip: 'Redo', icon: const Icon(Icons.redo), onPressed: redo.isEmpty ? null : () => history(redo, undo)),
+      if (hasSource) IconButton(tooltip: 'Compare with saved', isSelected: before,
+        icon: const Icon(Icons.compare), onPressed: () { setState(() => before = !before); schedule(now: true); }),
+    ]),
+    body: SafeArea(child: LayoutBuilder(builder: (context, size) {
+      if (!hasSource) return Column(children: [
+        const Padding(padding: EdgeInsets.all(12), child: Text('Settings will apply when the render finishes.')),
+        Expanded(child: tools()),
+      ]);
+      if (size.maxWidth > 700 || size.maxWidth > size.maxHeight * 1.4) {
+        return Row(children: [Expanded(flex: 5, child: preview()), Expanded(flex: 4, child: tools())]);
+      }
+      return Column(children: [Expanded(flex: 4, child: preview()), Expanded(flex: 5, child: tools())]);
+    })),
+    bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        if (widget.photo != null) OutlinedButton(onPressed: () =>
+          Navigator.pop(context, DevelopResult(draft, gain, export: true)), child: const Text('Save & export')),
+        FilledButton(onPressed: () => Navigator.pop(context, current), child: const Text('Apply')),
+      ]))),
   );
+}
+
+class _CurvePainter extends CustomPainter {
+  _CurvePainter(this.values, this.color, this.grid);
+  final List<double> values;
+  final Color color, grid;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final brush = Paint()..color = grid;
+    for (var i = 0; i <= 4; i++) {
+      final x = size.width*i/4, y = size.height*i/4;
+      canvas.drawLine(Offset(x,0),Offset(x,size.height),brush);
+      canvas.drawLine(Offset(0,y),Offset(size.width,y),brush);
+    }
+    canvas.drawLine(Offset(0,size.height),Offset(size.width,0),brush);
+    brush..color = color..strokeWidth = 2;
+    Offset? previous;
+    for (var i = 0; i < 5; i++) {
+      final point = Offset(i*size.width/4, (1-values[i])*size.height);
+      if (previous != null) canvas.drawLine(previous,point,brush);
+      canvas.drawCircle(point,5,brush);
+      previous = point;
+    }
+  }
+  @override
+  bool shouldRepaint(_CurvePainter old) => old.values != values || old.color != color || old.grid != grid;
 }
