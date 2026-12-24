@@ -91,8 +91,20 @@ ThemeData buildStudioTheme({required Brightness brightness}) {
   return ThemeData(
     useMaterial3: true,
     visualDensity: const VisualDensity(horizontal: -2, vertical: -1),
-    textTheme: ThemeData(brightness: brightness, colorScheme: colorScheme)
-        .textTheme.apply(fontSizeFactor: .91),
+    textTheme: const TextTheme(
+      headlineLarge: TextStyle(fontSize: 28),
+      headlineMedium: TextStyle(fontSize: 24),
+      headlineSmall: TextStyle(fontSize: 21),
+      titleLarge: TextStyle(fontSize: 18),
+      titleMedium: TextStyle(fontSize: 14),
+      titleSmall: TextStyle(fontSize: 13),
+      bodyLarge: TextStyle(fontSize: 14),
+      bodyMedium: TextStyle(fontSize: 13),
+      bodySmall: TextStyle(fontSize: 11.5),
+      labelLarge: TextStyle(fontSize: 13),
+      labelMedium: TextStyle(fontSize: 11.5),
+      labelSmall: TextStyle(fontSize: 11),
+    ),
     iconTheme: const IconThemeData(size: 20),
     navigationBarTheme: const NavigationBarThemeData(
       height: 60, labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
