@@ -5,8 +5,30 @@ import 'package:hdrer_studio/development_settings.dart';
 import 'package:hdrer_studio/studio_workflow_models.dart';
 import 'package:hdrer_studio/studio_workspace.dart';
 import 'package:hdrer_studio/widgets/develop_dialog.dart';
+import 'package:hdrer_studio/widgets/organize_modal.dart';
 
 void main() {
+  testWidgets('organizing photos keeps the input edits with each photo', (tester) async {
+    final photos = [
+      for (final i in [1, 2]) ImportedPhotoItem(path: '/frame$i.jpg',
+        angleLabel: 'Angle 1', exposureLabel: '$i EV',
+        rendition: DevelopmentSettings(ev: i.toDouble())),
+    ];
+    final rows = <String>[];
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
+      TextButton(child: const Text('Organize'), onPressed: () {
+        Navigator.of(context).push(MaterialPageRoute<List<ImportedPhotoItem>>(
+          builder: (_) => OrganizeModal(photos: photos, onStartAllAutomatic: (items) async {
+            rows.addAll(items.map((item) => item.editRow));
+          })));
+      }))));
+    await tester.tap(find.text('Organize'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use groups'));
+    await tester.pumpAndSettle();
+    expect(rows, photos.map((photo) => photo.editRow).toList());
+  });
+
   test('input rows follow the bracket order and carry the editor recipe once', () {
     final a = ImportedPhotoItem(path: 'a', angleLabel: '1', exposureLabel: '0');
     final b = ImportedPhotoItem(path: 'b', angleLabel: '1', exposureLabel: '1');

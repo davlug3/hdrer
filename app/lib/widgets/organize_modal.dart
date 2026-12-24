@@ -33,17 +33,7 @@ class _OrganizeModalState extends State<OrganizeModal> {
   @override
   void initState() {
     super.initState();
-    _draft = widget.photos
-        .map(
-          (p) => ImportedPhotoItem(
-            path: p.path,
-            angleLabel: p.angleLabel,
-            exposureLabel: p.exposureLabel,
-            adjustments: p.adjustments.copy(),
-            adjustmentHistory: p.adjustmentHistory,
-          ),
-        )
-        .toList();
+    _draft = widget.photos.map((photo) => photo.copy()).toList();
     if (_draft.any((p) => p.angleLabel == unassigned)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _recomputeAuto();
