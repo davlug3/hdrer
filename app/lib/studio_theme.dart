@@ -90,10 +90,26 @@ ThemeData buildStudioTheme({required Brightness brightness}) {
 
   return ThemeData(
     useMaterial3: true,
+    visualDensity: const VisualDensity(horizontal: -2, vertical: -1),
+    textTheme: ThemeData(brightness: brightness, colorScheme: colorScheme)
+        .textTheme.apply(fontSizeFactor: .91),
+    iconTheme: const IconThemeData(size: 20),
+    navigationBarTheme: const NavigationBarThemeData(
+      height: 60, labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+      iconTheme: WidgetStatePropertyAll(IconThemeData(size: 20))),
+    sliderTheme: const SliderThemeData(trackHeight: 3,
+      overlayShape: RoundSliderOverlayShape(overlayRadius: 18)),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 14))),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 12))),
+
     brightness: brightness,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: isDark ? StudioColors.surfaceBgDeep : const Color(0xFFF1F5F9),
     appBarTheme: AppBarTheme(
+      toolbarHeight: 50, titleSpacing: 12,
+      titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: colorScheme.onSurface),
       backgroundColor: isDark ? StudioColors.surfaceBgBase : Colors.white,
       foregroundColor: isDark ? StudioColors.textPrimary : StudioColors.surfaceBgDeep,
       elevation: 0,
@@ -112,6 +128,7 @@ ThemeData buildStudioTheme({required Brightness brightness}) {
     ),
     dividerTheme: DividerThemeData(color: borderColor, thickness: 1, space: 1),
     inputDecorationTheme: InputDecorationTheme(
+      isDense: true,
       filled: true,
       fillColor: inputFill,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(4), borderSide: BorderSide(color: borderColor)),

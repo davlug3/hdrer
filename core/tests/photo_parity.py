@@ -392,6 +392,11 @@ def project_test(lib):
         single=parent/"input-edit.png"
         assert lib.hdrer_editor_v1(paths[0],bytes(single),("input "+row).encode(),1,0,0)==0
         assert cv.imread(str(single),cv.IMREAD_UNCHANGED).mean()>0
+        extended=grade.copy()
+        extended[1]=5;extended[7]=2.5;extended[38]=-7
+        row=prefix+"2 9 0 1.25 0 0 0 0 "+" ".join(map(str,extended))
+        assert lib.hdrer_editor_v1(paths[0],bytes(parent/"typed.png"),("input "+row).encode(),1,0,0)==0
+        assert lib.hdrer_editor_v1(r,bytes(parent/"typed-project.png"),row.split("|")[1].encode(),0,1024,0)==0
         # Full editor schema: rotate the registered observations by 180 degrees
         # and mask the right half. Reference color/mask are exact at 180 degrees.
         ref=int((root/"register/size.txt").read_text().split()[2])

@@ -48,9 +48,9 @@ struct PhotoEdit {
         if(separator!=std::string::npos){
             std::istringstream recipe(row.substr(separator+1));
             int version;double stops;
-            if(!(recipe>>version>>stops>>tone)||!std::isfinite(stops)||std::abs(stops)>6||
+            if(!(recipe>>version>>stops>>tone)||!std::isfinite(stops)||std::abs(stops)>24||
                 tone<0||tone>5||(version!=1&&version!=2))return false;
-            for(double& v:light)if(!(recipe>>v)||!std::isfinite(v)||std::abs(v)>1)return false;
+            for(double& v:light)if(!(recipe>>v)||!std::isfinite(v)||std::abs(v)>10)return false;
             if(version==2&&!grade.read(recipe))return false;
             recipe>>std::ws;if(!recipe.eof())return false;
             graded=true;exposure=std::exp2(stops);
@@ -84,7 +84,7 @@ struct PhotoEdit {
               std::abs(clarity)<=1 && std::abs(dehaze)<=1 &&
               std::abs(sharpness)<=1 && std::abs(texture)<=1 &&
               std::abs(luminanceNr)<=1 && std::abs(chrominanceNr)<=1 &&
-              std::abs(lensDistortion)<=1 && std::abs(lensVignette)<=1 &&
+              std::abs(lensDistortion)<=10 && std::abs(lensVignette)<=1 &&
               std::abs(warmth)<=1 &&
               std::abs(rgbCurveR)<=1 && std::abs(rgbCurveG)<=1 && std::abs(rgbCurveB)<=1 &&
               std::abs(hslHue)<=1 && std::abs(hslSaturation)<=1 && std::abs(hslLightness)<=1 &&
@@ -93,7 +93,7 @@ struct PhotoEdit {
               cropX>=0 && cropX<=1 && cropY>=0 && cropY<=1 &&
               cropWidth>0 && cropWidth<=1 && cropHeight>0 && cropHeight<=1 &&
               (!cropEnabled || (cropX+cropWidth<=1.000001 && cropY+cropHeight<=1.000001)) &&
-              std::abs(rotate)<=180)) return false;
+              std::abs(rotate)<=36000)) return false;
         active=graded||ev||contrast||highlights||shadows||whites||blacks||
               temperature||tint||vibrance||saturation||
               clarity||dehaze||sharpness||texture||

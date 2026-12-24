@@ -17,8 +17,12 @@ struct Grade {
         const Grade defaults;
         for(int i=0;i<56;++i){
             if(!(in>>v[i])||!std::isfinite(v[i]))return false;
-            const double lo=(i<=2||i==9||i==10||i==11||i==14||(i>=18&&i<38))?0:-1;
-            if(v[i]<lo||v[i]>(i==1?3:1))return false;
+            const bool control=i==0||i==2||(i>=18&&i<38);
+            const bool channel=i>=15&&i<=17;
+            const double lo=i==1?.001:control?-4:channel?-16:
+                (i==9||i==10||i==11||i==14)?0:-10;
+            const double hi=i==1?100:control?5:channel?16:10;
+            if(v[i]<lo||v[i]>hi)return false;
             if(v[i]!=defaults.v[i]){
                 enabled=true;
                 if(i>=7&&i<=11)detail=true;
@@ -26,7 +30,7 @@ struct Grade {
                 if(i>=38)hsl=true;
             }
         }
-        if(v[0]>=v[2]||v[1]<.1)return false;
+        if(v[0]>=v[2])return false;
         gain={std::exp2(v[15]+.5*v[3]),std::exp2(v[16]-.5*v[4]),std::exp2(v[17]-.5*v[3])};
         return true;
     }
@@ -70,7 +74,7 @@ struct Grade {
         const int i=int(h)%6;const double t=h-std::floor(h);
         auto mix=[&](int j){return (1-t)*v[38+3*i+j]+t*v[38+3*((i+1)%6)+j];};
         const double shift=mix(0),sat=mix(1),light=mix(2);
-        h=std::fmod(h+shift+6,6.);
+        h=std::fmod(h+shift+12,6.);
         l=display::clamp(l+light*std::min(l,1-l)*s);
         s=display::clamp(s*(1+sat));
         const double a=(1-std::abs(2*l-1))*s,b=a*(1-std::abs(std::fmod(h,2.)-1));
@@ -91,6 +95,7 @@ struct Grade {
                 a=display::encode(a,0);
                 a=std::pow(display::clamp((a-v[0])/(v[2]-v[0])),1/v[1]);
                 if(curves)a=curve(23+5*k,curve(18,a));
+                a=display::clamp(a);
                 if(!hsl)a=display::decode(a,0);
             }
             c[k]=a;

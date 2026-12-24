@@ -222,8 +222,8 @@ Config config(const fs::path& root){
     if(fs::exists(tuning)){
         std::ifstream in(tuning);int feather=0;
         require(bool(in>>c.local_strength>>c.motion_tolerance>>feather>>c.preview_ev)
-            && c.local_strength>=0 && c.local_strength<=1
-            && c.motion_tolerance>=.5f && c.motion_tolerance<=2.f
+            && c.local_strength>=0 && c.local_strength<=2
+            && c.motion_tolerance>=.01f && c.motion_tolerance<=5.f
             && (feather==0||feather==1) && std::abs(c.preview_ev)<=3);
         in>>std::ws;require(in.eof());
         c.feather=feather!=0;
@@ -236,7 +236,7 @@ Config config(const fs::path& root){
         for(size_t i=0;i<count;++i){
             BracketTuning t;int feather=0;
             require(bool(in>>t.local>>t.tolerance>>feather>>t.algorithm)
-                &&t.local>=0&&t.local<=1&&t.tolerance>=.5f&&t.tolerance<=2
+                &&t.local>=0&&t.local<=2&&t.tolerance>=.01f&&t.tolerance<=5
                 &&(feather==0||feather==1)&&t.algorithm>=0&&t.algorithm<=2);
             t.feather=feather!=0;c.tuning.push_back(t);
         }
@@ -251,8 +251,8 @@ Config config(const fs::path& root){
         size_t offset=0;
         for(size_t i=0;i<count;++i){
             BracketTuning t;
-            require(bool(in>>t.local>>t.tolerance>>t.stack_mode)&&t.local>=0&&t.local<=1
-                &&t.tolerance>=.5f&&t.tolerance<=2&&t.stack_mode>=0&&t.stack_mode<=8);
+            require(bool(in>>t.local>>t.tolerance>>t.stack_mode)&&t.local>=0&&t.local<=2
+                &&t.tolerance>=.01f&&t.tolerance<=5&&t.stack_mode>=0&&t.stack_mode<=8);
             if(t.stack_mode<=2){
                 require(!fs::exists(root/"display-unit-weights.txt"));
                 for(size_t j=0;j<c.groups[i];++j)require(c.times[offset+j]==c.times[offset]);
@@ -265,7 +265,7 @@ Config config(const fs::path& root){
     if(fs::exists(stack_tuning)){
         std::ifstream in(stack_tuning);
         require(c.stack_mode>=0&&bool(in>>c.local_strength>>c.motion_tolerance>>c.preview_ev)
-            &&c.local_strength>=0&&c.local_strength<=1&&c.motion_tolerance>=.5f&&c.motion_tolerance<=2
+            &&c.local_strength>=0&&c.local_strength<=2&&c.motion_tolerance>=.01f&&c.motion_tolerance<=5
             &&std::abs(c.preview_ev)<=3);
         in>>std::ws;require(in.eof());c.stack_tuned=true;
     }
@@ -274,7 +274,7 @@ Config config(const fs::path& root){
         std::ifstream in(gains);size_t count=0;
         require(bool(in>>count)&&count==c.groups.size());
         for(size_t i=0;i<count;++i){
-            float ev;require(bool(in>>ev)&&std::isfinite(ev)&&std::abs(ev)<=3);
+            float ev;require(bool(in>>ev)&&std::isfinite(ev)&&std::abs(ev)<=16);
             c.angle_gains.push_back(ev);
         }
         in>>std::ws;require(in.eof());

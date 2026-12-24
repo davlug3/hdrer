@@ -10,8 +10,8 @@ void main() {
     expect(DevelopmentSettings.fromJson(initial.toJson()).nativeRecipe, initial.nativeRecipe);
     expect(DevelopmentSettings.fromJson(null, legacyEv: -2).ev, -2);
     expect(DevelopmentSettings.fromJson({'ev': 2}, legacyEv: -2).ev, 2);
-    for (final bad in ['1 7 0 0 0 0 0 0', '1 0 7 0 0 0 0 0', '1 NaN 0 0 0 0 0 0',
-      '1 0 0 0 0 0 0 2', '1 0 0 0 0 0 0']) {
+    for (final bad in ['1 25 0 0 0 0 0 0', '1 0 7 0 0 0 0 0', '1 NaN 0 0 0 0 0 0',
+      '1 0 0 0 0 0 0 11', '1 0 0 0 0 0 0']) {
       expect(() => DevelopmentSettings.parse(bad), throwsFormatException);
     }
   });

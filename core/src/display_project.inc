@@ -18,9 +18,9 @@ struct Development {
 Development parse_development(std::istream& in){
     Development d;int version=0;
     require(bool(in>>version>>d.ev>>d.tone>>d.contrast>>d.highlights>>d.shadows>>d.whites>>d.blacks)
-        &&(version==1||version==2)&&std::isfinite(d.ev)&&std::abs(d.ev)<=6&&d.tone>=0&&d.tone<=5);
+        &&(version==1||version==2)&&std::isfinite(d.ev)&&std::abs(d.ev)<=24&&d.tone>=0&&d.tone<=5);
     for(double v:{d.contrast,d.highlights,d.shadows,d.whites,d.blacks})
-        require(std::isfinite(v)&&std::abs(v)<=1);
+        require(std::isfinite(v)&&std::abs(v)<=10);
     if(version==2)require(d.grade.read(in));
     in>>std::ws;require(in.eof());d.saved=true;return d;
 }

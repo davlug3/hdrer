@@ -8,6 +8,8 @@ import '../display_settings.dart';
 import '../native/engine.dart';
 import '../raw_formats.dart';
 import 'resettable_slider.dart';
+import 'edit_controls.dart';
+import 'dart:math' as math;
 
 class DevelopResult {
   const DevelopResult(this.settings, this.radianceEv, {this.export = false, this.base});
@@ -155,30 +157,72 @@ class _DevelopDialogState extends State<DevelopDialog> {
           onSelected: (_) => setState(() => select(i))),
     ]);
 
-  Widget slider(String label, double value, ValueChanged<double> update,
-      {double min = -1, double max = 1, double reset = 0, String unit = '', double factor = 100}) =>
-    Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text(label)),
-        Text('${(value * factor).toStringAsFixed(factor == 1 ? 2 : 0)}$unit',
-          style: TextStyle(color: Theme.of(context).colorScheme.primary)),
-      ]),
-      ResettableSlider(key: ValueKey(label), value: value, defaultValue: reset,
-        min: min, max: max, onChangeStart: (_) => checkpoint(), onChanged: update),
-    ]);
+  final ranges = <String, (double, double)>{};
 
-  Widget grade(int i, String label, {double? min, double? max, double factor = 100, String unit = ''}) =>
-    slider(label, draft.grade.values[i],
+  Future<void> openPresets() async {
+    final saved = await presets(context, 'development', {
+      'recipe': draft.nativeRecipe,
+      if (widget.photo != null) 'base': base.values,
+      if (gain != null) 'gain': gain!,
+    });
+    if (!mounted || saved == null) return;
+    final next = DevelopmentSettings.parse(saved['recipe'] as String);
+    checkpoint();
+    if (widget.photo != null && saved['base'] is List) {
+      base = PhotoAdjustments.fromValues((saved['base'] as List).cast<num>());
+    }
+    if (gain != null && saved['gain'] is num) gain = (saved['gain'] as num).toDouble();
+    ranges.clear();
+    change(next);
+  }
+
+  Widget slider(String label, double value, ValueChanged<double> update,
+      {double min = -1, double max = 1, double reset = 0, String unit = '', double factor = 100,
+       double floor = -10, double ceiling = 10, int? index}) {
+    final key = '$panel-$label-$index';
+    final prior = ranges[key];
+    final lo = math.max(floor, math.min(value, prior?.$1 ?? min));
+    final hi = math.min(ceiling, math.max(value, prior?.$2 ?? max));
+    ranges[key] = (lo, hi);
+    final shown = numberText(double.parse((value*factor).toStringAsFixed(3)));
+    final field = TextButton(
+      key: ValueKey('type-$label'),
+      style: TextButton.styleFrom(minimumSize: const Size(58, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest),
+      onPressed: () async {
+        final v = await enterValue(context, label, value, floor, ceiling, factor: factor, unit: unit);
+        if (!mounted || v == null || v == value) return;
+        checkpoint();
+        update(v);
+      },
+      child: Text('$shown$unit'));
+    final bar = ResettableSlider(key: ValueKey(key), value: value, defaultValue: reset,
+      min: lo, max: hi, onChangeStart: (_) => checkpoint(), onChanged: update);
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(children: [
+        Expanded(flex: 4, child: Text(label)),
+        Expanded(flex: 6, child: bar),
+        field,
+      ]));
+  }
+
+  Widget grade(int i, String label, {double factor = 100, String unit = ''}) {
+    final v = draft.grade.values;
+    final floor = i == 2 ? math.min(v[2], v[0]+.000001) : Grade.floorFor(i);
+    final ceiling = i == 0 ? math.max(v[0], v[2]-.000001) : Grade.ceilingFor(i);
+    return slider(label, v[i],
       (value) => change(draft.copyWith(grade: draft.grade.change(i, value))),
-      min: min ?? Grade.minimum(i), max: max ?? Grade.maximum(i),
-      reset: Grade.neutral.values[i], factor: factor, unit: unit);
+      min: Grade.minimum(i), max: Grade.maximum(i), floor: floor, ceiling: ceiling,
+      reset: Grade.neutral.values[i], factor: factor, unit: unit, index: i);
+  }
 
   List<Widget> controls() {
     final v = draft.grade.values;
     switch (panel) {
       case 0: return [
         slider('Exposure', draft.ev, (a) => change(draft.copyWith(ev: a)),
-          min: -6, max: 6, factor: 1, unit: ' EV'),
+          min: -6, max: 6, floor: -24, ceiling: 24, factor: 1, unit: ' EV'),
         slider('Contrast', draft.contrast, (a) => change(draft.copyWith(contrast: a))),
         slider('Highlights', draft.highlights, (a) => change(draft.copyWith(highlights: a))),
         slider('Shadows', draft.shadows, (a) => change(draft.copyWith(shadows: a))),
@@ -188,13 +232,13 @@ class _DevelopDialogState extends State<DevelopDialog> {
           const Divider(),
           const Text('Radiance gain changes the angle before stitching and requires a new merge. It is excluded from this preview.'),
           slider('Radiance gain', gain!, (a) => setState(() => gain = a),
-            min: -3, max: 3, factor: 1, unit: ' EV'),
+            min: -3, max: 3, floor: -16, ceiling: 16, factor: 1, unit: ' EV'),
         ],
       ];
       case 1: return [
-        grade(0, 'Input black', max: (v[2] - .001).clamp(v[0], 1.0).toDouble(), factor: 255),
+        grade(0, 'Input black', factor: 255),
         grade(1, 'Midtone gamma', factor: 1),
-        grade(2, 'Input white', min: (v[0] + .001).clamp(0.0, v[2]).toDouble(), factor: 255),
+        grade(2, 'Input white', factor: 255),
       ];
       case 2:
         final start = 18 + curve * 5;
@@ -256,7 +300,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
       ];
       case 9: return [
         slider('Rotation', base.rotate, (a) { base.rotate = a; change(draft); },
-          min: -180, max: 180, factor: 1, unit: '°'),
+          min: -180, max: 180, floor: -36000, ceiling: 36000, factor: 1, unit: '°'),
         slider('Lens distortion', base.lensDistortion, (a) { base.lensDistortion = a; change(draft); }),
         SwitchListTile(title: const Text('Crop mask'), value: base.cropEnabled,
           onChanged: (enabled) {
@@ -272,16 +316,16 @@ class _DevelopDialogState extends State<DevelopDialog> {
             base.cropWidth = a;
             base.cropX = base.cropX.clamp(0.0, 1-a).toDouble();
             change(draft);
-          }, min: .001, reset: 1, unit: '%'),
+          }, min: .001, floor: .000001, ceiling: 1, reset: 1, unit: '%'),
           slider('Height', base.cropHeight, (a) {
             base.cropHeight = a;
             base.cropY = base.cropY.clamp(0.0, 1-a).toDouble();
             change(draft);
-          }, min: .001, reset: 1, unit: '%'),
+          }, min: .001, floor: .000001, ceiling: 1, reset: 1, unit: '%'),
           slider('Left', base.cropX, (a) { base.cropX = a; change(draft); },
-            min: 0, max: 1-base.cropWidth, unit: '%'),
+            min: 0, floor: 0, ceiling: 1-base.cropWidth, max: 1-base.cropWidth, unit: '%'),
           slider('Top', base.cropY, (a) { base.cropY = a; change(draft); },
-            min: 0, max: 1-base.cropHeight, unit: '%'),
+            min: 0, floor: 0, ceiling: 1-base.cropHeight, max: 1-base.cropHeight, unit: '%'),
         ],
       ];
       default: return [grade(12,'Dehaze'),grade(13,'Vignette')];
@@ -318,7 +362,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
               if (scroll.hasClients) scroll.jumpTo(0);
             })),
       ])),
-    Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(18,10,18,24),
+    Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(12,4,12,16),
       children: [
         ...controls(),
         if (widget.photo != null && base.values.take(28).join(' ') !=
@@ -329,7 +373,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
             : 'Edits apply to this photo before merging and to its 16-bit PNG export.',
           style: Theme.of(context).textTheme.bodySmall),
         TextButton(onPressed: () {
-          checkpoint(); base = PhotoAdjustments(); gain = gain == null ? null : 0; change(const DevelopmentSettings());
+          checkpoint(); ranges.clear(); base = PhotoAdjustments(); gain = gain == null ? null : 0; change(const DevelopmentSettings());
         }, child: const Text('Reset all')),
       ])),
   ]);
@@ -337,6 +381,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.title, overflow: TextOverflow.ellipsis), actions: [
+      IconButton(tooltip: 'Presets', icon: const Icon(Icons.bookmarks_outlined), onPressed: openPresets),
       IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: undo.isEmpty ? null : () => history(undo, redo)),
       IconButton(tooltip: 'Redo', icon: const Icon(Icons.redo), onPressed: redo.isEmpty ? null : () => history(redo, undo)),
       if (hasSource) IconButton(tooltip: 'Compare with saved', isSelected: before,
@@ -352,7 +397,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
       }
       return Column(children: [Expanded(flex: 4, child: preview()), Expanded(flex: 5, child: tools())]);
     })),
-    bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         if (widget.photo != null) OutlinedButton(onPressed: working ? null : () =>
@@ -378,7 +423,7 @@ class _CurvePainter extends CustomPainter {
     brush..color = color..strokeWidth = 2;
     Offset? previous;
     for (var i = 0; i < 5; i++) {
-      final point = Offset(i*size.width/4, (1-values[i])*size.height);
+      final point = Offset(i*size.width/4, (1-values[i].clamp(0.0,1.0).toDouble())*size.height);
       if (previous != null) canvas.drawLine(previous,point,brush);
       canvas.drawCircle(point,5,brush);
       previous = point;

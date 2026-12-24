@@ -31,10 +31,10 @@ class MergeSettings {
     this.algorithm = MergeAlgorithm.reference,
     this.outputEv = 0,
     this.radianceEv = 0,
-  }) : assert(localStrength >= 0 && localStrength <= 1),
-       assert(motionTolerance >= .5 && motionTolerance <= 2),
+  }) : assert(localStrength >= 0 && localStrength <= 2),
+       assert(motionTolerance >= .01 && motionTolerance <= 5),
        assert(outputEv >= -3 && outputEv <= 3),
-       assert(radianceEv >= -3 && radianceEv <= 3);
+       assert(radianceEv >= -16 && radianceEv <= 16);
 
   MergeSettings copyWith({double? localStrength, double? motionTolerance,
     bool? feather, double? outputEv, double? radianceEv, MergeAlgorithm? algorithm}) => MergeSettings(
@@ -59,12 +59,12 @@ class MergeSettings {
           ? v.toDouble() : fallback;
     }
     return MergeSettings(
-      localStrength: read('localStrength', 1, 0, 1),
-      motionTolerance: read('motionTolerance', 1, .5, 2),
+      localStrength: read('localStrength', 1, 0, 2),
+      motionTolerance: read('motionTolerance', 1, .01, 5),
       feather: value['feather'] != false,
       algorithm: MergeAlgorithm.values.firstWhere((a) => a.name == value['algorithm'], orElse: () => MergeAlgorithm.reference),
       outputEv: read('outputEv', 0, -3, 3),
-      radianceEv: read('radianceEv', 0, -3, 3),
+      radianceEv: read('radianceEv', 0, -16, 16),
     );
   }
 

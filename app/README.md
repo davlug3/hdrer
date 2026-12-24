@@ -168,3 +168,19 @@ recover clipped highlights. Standalone JPEG/PNG assumes sRGB, outputs RGB
 without alpha or metadata, and supports up to 64 MP. Full-size export needs
 scratch space for the float working image plus PNG output. Editor device
 performance, memory ceilings and visual parity still need hardware validation.
+
+## Presets and numeric entry (0.1.7)
+
+Tap a value beside an adjustment and enter a number in the displayed units.
+A typed value can expand the normal drag range. Exposure allows ±24 EV,
+angle gain ±16 EV and gamma 0.001–100. The renderer still rejects invalid
+numbers, reversed levels and crop masks outside the canvas. Extreme settings
+can clip colors, amplify noise or distort alignment. Double-tap a slider
+to restore its default.
+
+Open the bookmark in Edit or Develop to save, recall, replace or delete named
+presets on this device. Presets include all development controls. Geometry
+and legacy base corrections transfer between input photos, and radiance gain
+transfers between angles. Applying a preset can be undone before Apply.
+Merge presets separately store the algorithm, alignment, motion tolerance
+and feathering. Preview-only settings do not affect the saved recipe.

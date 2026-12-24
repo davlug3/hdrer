@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'resettable_slider.dart';
+import 'edit_controls.dart';
+import 'dart:math' as math;
 import '../merge_settings.dart';
 
 Future<MergeSettings?> showMergeSettings(BuildContext context,
@@ -22,13 +24,21 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
   late MergeSettings draft = widget.initial;
 
   Widget control(String title, String description, double value,
-      double min, double max, int divisions, String label, double defaultValue,
+      double min, double max, String label, double defaultValue,
       ValueChanged<double> update) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text('$title · $label', style: Theme.of(context).textTheme.titleSmall),
+      Row(children: [
+        Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall)),
+        TextButton(onPressed: () async {
+          final percent = title == 'Local alignment';
+          final v = await enterValue(context, title, value, percent ? 0 : .01, percent ? 2 : 5,
+            factor: percent ? 100 : 1, unit: percent ? '%' : '×');
+          if (mounted && v != null) update(v);
+        }, child: Text(label)),
+      ]),
       Text(description, style: Theme.of(context).textTheme.bodySmall),
-      ResettableSlider(value: value, defaultValue: defaultValue, min: min, max: max, divisions: divisions,
+      ResettableSlider(value: value, defaultValue: defaultValue, min: math.min(value,min), max: math.max(value,max),
         label: label, onChanged: update),
     ],
   );
@@ -44,6 +54,14 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
         Text(widget.panoramaOnly ? 'Applies only to the final panorama display export.' : 'Applies only to this angle. Compare with the previous result. Stitch HDR angles together or composite angles together.'),
         const SizedBox(height: 20),
         if (!widget.panoramaOnly) ...[
+        TextButton.icon(icon: const Icon(Icons.bookmarks_outlined), label: const Text('Merge presets'),
+          onPressed: () async {
+            final saved = await presets(context, 'merge', draft.toJson());
+            if (mounted && saved != null) {
+              setState(() => draft = MergeSettings.fromJson(saved).copyWith(
+                radianceEv: draft.radianceEv, outputEv: draft.outputEv));
+            }
+          }),
         DropdownButtonFormField<MergeAlgorithm>(
           key: ValueKey(draft.algorithm),
           initialValue: draft.algorithm,
@@ -69,11 +87,11 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
         }),
         const SizedBox(height: 16),
         control('Local alignment', '0% uses verified global alignment only. Reduce if fine details appear warped.',
-          draft.localStrength, 0, 1, 10, '${(draft.localStrength * 100).round()}%', 1,
+          draft.localStrength, 0, 1, '${numberText(draft.localStrength * 100)}%', 1,
           (v) => setState(() => draft = draft.copyWith(localStrength: v))),
         if (draft.algorithm == MergeAlgorithm.reference || draft.algorithm == MergeAlgorithm.consensus || draft.algorithm == MergeAlgorithm.majority || draft.algorithm == MergeAlgorithm.cleanPlate) ...[
         control('Motion tolerance', 'Lower requires closer agreement; higher accepts more variation.',
-          draft.motionTolerance, .5, 2, 15, '${draft.motionTolerance.toStringAsFixed(1)}×', 1,
+          draft.motionTolerance, .5, 2, '${numberText(draft.motionTolerance)}×', 1,
           (v) => setState(() => draft = draft.copyWith(motionTolerance: v))),
         if (draft.algorithm.isHdr) SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Feather motion boundaries'),
           subtitle: const Text('Smooth compatible transitions around moving edges.'),

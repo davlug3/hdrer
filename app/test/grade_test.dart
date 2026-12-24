@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/development_settings.dart';
@@ -8,6 +9,39 @@ import 'package:hdrer_studio/widgets/develop_dialog.dart';
 import 'package:hdrer_studio/widgets/organize_modal.dart';
 
 void main() {
+  test('extended recipes survive native and workspace round trips', () {
+    final value = DevelopmentSettings(ev: 9, contrast: 1.25,
+      grade: Grade.neutral.change(1, 5).change(7, 2.5).change(38, -7).change(2, 1.5));
+    expect(DevelopmentSettings.parse(value.nativeRecipe).nativeRecipe, value.nativeRecipe);
+    expect(DevelopmentSettings.fromJson(value.toJson()).nativeRecipe, value.nativeRecipe);
+    expect(() => Grade.neutral.change(1, 0), throwsFormatException);
+  });
+
+  testWidgets('typed EV expands the slider and recalls as an undoable preset', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(const MaterialApp(home: DevelopDialog(
+      title: 'Test', initial: DevelopmentSettings())));
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+    final exposure = find.byKey(const ValueKey('type-Exposure'));
+    await tap(exposure);
+    await tester.enterText(find.byType(TextField), '9.25');
+    await tap(find.text('Set'));
+    expect(tester.widget<Slider>(find.byType(Slider).first).max, 9.25);
+    await tap(find.byTooltip('Presets'));
+    await tester.enterText(find.byType(TextField), 'Bright');
+    await tap(find.text('Save current settings'));
+    await tap(find.byTooltip('Undo'));
+    expect(tester.widget<Slider>(find.byType(Slider).first).value, 0);
+    await tap(find.byTooltip('Presets'));
+    await tap(find.text('Bright'));
+    expect(tester.widget<Slider>(find.byType(Slider).first).value, 9.25);
+    await tap(find.byTooltip('Undo'));
+    expect(tester.widget<Slider>(find.byType(Slider).first).value, 0);
+  });
+
   testWidgets('organizing photos keeps the input edits with each photo', (tester) async {
     final photos = [
       for (final i in [1, 2]) ImportedPhotoItem(path: '/frame$i.jpg',

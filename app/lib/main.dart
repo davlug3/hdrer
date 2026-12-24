@@ -88,6 +88,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.7': [
+      'Save presets and tap adjustment values to type beyond the slider range. More compact controls and navigation.',
+    ],
     '0.1.6': [
       'One Edit button per photo. Adjustments apply to the next merge and individual exports.',
     ],
@@ -1576,7 +1579,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ])))
     else
       for (var gIdx = 0; gIdx < _angleGroups.length; gIdx++)
-        Card(margin: const EdgeInsets.only(bottom: 12), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Card(margin: const EdgeInsets.only(bottom: 8), child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Text(_angleGroups[gIdx].angleLabel, style: Theme.of(context).textTheme.titleMedium),
             const Spacer(),
@@ -1797,9 +1800,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       body: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: bp == StudioBreakpoint.desktop ? 1120 : 760), child: ListView(
         controller: listScroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(20, 20, 20, bottomPad),
+        padding: EdgeInsets.fromLTRB(12, 10, 12, bottomPad),
         children: [
-          Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Card(child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Container(width: 8, height: 8, decoration: BoxDecoration(color: busy ? StudioColors.accentPrimary : taskFailed ? StudioColors.accentDanger : StudioColors.accentSuccess, shape: BoxShape.circle)),
               const SizedBox(width: 8),

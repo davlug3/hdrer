@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'resettable_slider.dart';
+import 'edit_controls.dart';
 import '../display_settings.dart';
 import '../development_settings.dart';
 import '../native/engine.dart';
@@ -568,6 +569,10 @@ class _ResultViewerState extends State<ResultViewer> {
             current: true,
           ),
         ),
+        TextButton(onPressed: () async {
+          final v = await enterValue(context, 'Split position', divider, 0, 1, factor: 100, unit: '%');
+          if (mounted && v != null) setState(() => divider = v);
+        }, child: Text('Split ${numberText(divider*100)}%')),
         ResettableSlider(
           defaultValue: .5,
           value: divider,
@@ -606,7 +611,10 @@ class _ResultViewerState extends State<ResultViewer> {
         ]),
         Row(
           children: [
-            Expanded(child: Text('Preview offset ${ev.toStringAsFixed(1)} EV')),
+            Expanded(child: TextButton(onPressed: busy ? null : () async {
+              final v = await enterValue(context, 'Preview offset', ev, -8, 8, unit: ' EV');
+              if (mounted && v != null) { changeEv(v); await endEv(v); }
+            }, child: Text('Preview offset ${numberText(ev)} EV'))),
             TextButton(
               onPressed: busy
                   ? null
@@ -627,9 +635,8 @@ class _ResultViewerState extends State<ResultViewer> {
         ResettableSlider(
           defaultValue: 0,
           value: ev,
-          min: -6,
-          max: 6,
-          divisions: 48,
+          min: math.min(-6.0, ev),
+          max: math.max(6.0, ev),
           label: '${ev.toStringAsFixed(2)} EV',
           onChangeStart: busy ? null : startEv,
           onChanged: busy ? null : changeEv,
