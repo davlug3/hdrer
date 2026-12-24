@@ -1,6 +1,7 @@
 #include "hdrer/core.h"
 #include "hdrer/codec.h"
 #include "../src/display_color.h"
+#include "../src/grade.h"
 #include "../src/icc_matrix.h"
 #include "../src/proof_proxy.h"
 #include "../src/gpu_proof.h"

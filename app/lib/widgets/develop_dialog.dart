@@ -118,6 +118,11 @@ class _DevelopDialogState extends State<DevelopDialog> {
     super.dispose();
   }
 
+  void finish(DevelopResult result) {
+    timer?.cancel();
+    Navigator.pop(context, result);
+  }
+
   void checkpoint() {
     if (undo.length >= 60) undo.removeAt(0);
     undo.add(current);
@@ -180,9 +185,9 @@ class _DevelopDialogState extends State<DevelopDialog> {
         ],
       ];
       case 1: return [
-        grade(0, 'Input black', max: v[2] - .001, factor: 255),
+        grade(0, 'Input black', max: (v[2] - .001).clamp(v[0], 1.0).toDouble(), factor: 255),
         grade(1, 'Midtone gamma', factor: 1),
-        grade(2, 'Input white', min: v[0] + .001, factor: 255),
+        grade(2, 'Input white', min: (v[0] + .001).clamp(0.0, v[2]).toDouble(), factor: 255),
       ];
       case 2:
         final start = 18 + curve * 5;
@@ -309,9 +314,9 @@ class _DevelopDialogState extends State<DevelopDialog> {
     bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        if (widget.photo != null) OutlinedButton(onPressed: () =>
-          Navigator.pop(context, DevelopResult(draft, gain, export: true)), child: const Text('Save & export')),
-        FilledButton(onPressed: () => Navigator.pop(context, current), child: const Text('Apply')),
+        if (widget.photo != null) OutlinedButton(onPressed: working ? null : () =>
+          finish(DevelopResult(draft, gain, export: true)), child: const Text('Save & export')),
+        FilledButton(onPressed: working ? null : () => finish(current), child: const Text('Apply')),
       ]))),
   );
 }
