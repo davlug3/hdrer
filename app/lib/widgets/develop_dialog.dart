@@ -3,27 +3,30 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../development_settings.dart';
+import '../studio_workflow_models.dart';
 import '../display_settings.dart';
 import '../native/engine.dart';
 import '../raw_formats.dart';
 import 'resettable_slider.dart';
 
 class DevelopResult {
-  const DevelopResult(this.settings, this.radianceEv, {this.export = false});
+  const DevelopResult(this.settings, this.radianceEv, {this.export = false, this.base});
   final DevelopmentSettings settings;
   final double? radianceEv;
   final bool export;
+  final PhotoAdjustments? base;
 }
 
 Future<DevelopResult?> showDevelop(BuildContext context, String title,
-    DevelopmentSettings initial, {double? radianceEv, String? project, String? photo}) =>
+    DevelopmentSettings initial, {double? radianceEv, String? project, String? photo, PhotoAdjustments? base}) =>
     Navigator.of(context).push<DevelopResult>(MaterialPageRoute(
       builder: (_) => DevelopDialog(title: title, initial: initial,
-        radianceEv: radianceEv, project: project, photo: photo)));
+        radianceEv: radianceEv, project: project, photo: photo, base: base)));
 
 class DevelopDialog extends StatefulWidget {
   const DevelopDialog({super.key, required this.title, required this.initial,
-    this.radianceEv, this.project, this.photo});
+    this.radianceEv, this.project, this.photo, this.base});
+  final PhotoAdjustments? base;
   final String title;
   final DevelopmentSettings initial;
   final double? radianceEv;
@@ -34,6 +37,7 @@ class DevelopDialog extends StatefulWidget {
 
 class _DevelopDialogState extends State<DevelopDialog> {
   late DevelopmentSettings draft = widget.initial;
+  late PhotoAdjustments base = widget.base?.copy() ?? PhotoAdjustments();
   late double? gain = widget.radianceEv;
   final undo = <DevelopResult>[], redo = <DevelopResult>[];
   int panel = 0, channel = 0, curve = 0, band = 0;
@@ -48,10 +52,10 @@ class _DevelopDialogState extends State<DevelopDialog> {
   bool get hasSource => widget.photo != null || widget.project != null;
   late final bool hdr = widget.project != null &&
       File('${widget.project}/master/panorama.hdr').existsSync();
-  DevelopResult get current => DevelopResult(draft, gain);
+  DevelopResult get current => DevelopResult(draft, gain, base: base.copy());
   static const channels = ['RGB', 'Red', 'Green', 'Blue'];
   static const bands = ['Red', 'Yellow', 'Green', 'Cyan', 'Blue', 'Magenta'];
-  static const panels = ['Light', 'Levels', 'Curves', 'Channels', 'HDR tone', 'Color', 'HSL', 'Detail', 'Effects'];
+  late final panels = ['Light', 'Levels', 'Curves', 'Channels', 'HDR tone', 'Color', 'HSL', 'Detail', 'Effects', if (widget.photo != null) 'Geometry'];
 
   @override
   void initState() {
@@ -73,6 +77,8 @@ class _DevelopDialogState extends State<DevelopDialog> {
     final id = revision;
     final recipe = before ? widget.initial : draft;
     final mode = channel;
+    final native = widget.photo == null ? recipe.nativeRecipe
+        : 'input ${inputRow(before ? widget.base ?? PhotoAdjustments() : base, recipe)}';
     setState(() { working = true; error = null; });
     File? file;
     try {
@@ -88,7 +94,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
       }
       if (closed || id != revision) return;
       file = File('${dir.path}/view-$id.png');
-      await Engine.editor(source!, file.path, recipe.nativeRecipe, widget.photo == null ? 0 : 1, 1024, mode);
+      await Engine.editor(source!, file.path, native, widget.photo == null ? 0 : 1, 1024, mode);
       final bytes = await file.readAsBytes();
       if (!closed && id == revision) setState(() => image = bytes);
     } catch (e) {
@@ -138,6 +144,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
     to.add(current);
     final next = from.removeLast();
     gain = next.radianceEv;
+    base = next.base!.copy();
     change(next.settings);
   }
 
@@ -247,6 +254,36 @@ class _DevelopDialogState extends State<DevelopDialog> {
         grade(7,'Clarity'),grade(8,'Texture'),grade(9,'Sharpening'),
         grade(10,'Luminance noise reduction'),grade(11,'Color noise reduction'),
       ];
+      case 9: return [
+        slider('Rotation', base.rotate, (a) { base.rotate = a; change(draft); },
+          min: -180, max: 180, factor: 1, unit: '°'),
+        slider('Lens distortion', base.lensDistortion, (a) { base.lensDistortion = a; change(draft); }),
+        SwitchListTile(title: const Text('Crop mask'), value: base.cropEnabled,
+          onChanged: (enabled) {
+            checkpoint();
+            base.cropEnabled = enabled;
+            base.cropX = base.cropX.clamp(0.0, 1-base.cropWidth).toDouble();
+            base.cropY = base.cropY.clamp(0.0, 1-base.cropHeight).toDouble();
+            change(draft);
+          }),
+        if (base.cropEnabled) ...[
+          const Text('Outside the mask, other exposures can contribute. A single PNG shows black there.'),
+          slider('Width', base.cropWidth, (a) {
+            base.cropWidth = a;
+            base.cropX = base.cropX.clamp(0.0, 1-a).toDouble();
+            change(draft);
+          }, min: .001, reset: 1, unit: '%'),
+          slider('Height', base.cropHeight, (a) {
+            base.cropHeight = a;
+            base.cropY = base.cropY.clamp(0.0, 1-a).toDouble();
+            change(draft);
+          }, min: .001, reset: 1, unit: '%'),
+          slider('Left', base.cropX, (a) { base.cropX = a; change(draft); },
+            min: 0, max: 1-base.cropWidth, unit: '%'),
+          slider('Top', base.cropY, (a) { base.cropY = a; change(draft); },
+            min: 0, max: 1-base.cropHeight, unit: '%'),
+        ],
+      ];
       default: return [grade(12,'Dehaze'),grade(13,'Vignette')];
     }
   }
@@ -284,11 +321,15 @@ class _DevelopDialogState extends State<DevelopDialog> {
     Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(18,10,18,24),
       children: [
         ...controls(),
+        if (widget.photo != null && base.values.take(28).join(' ') !=
+            PhotoAdjustments().values.take(28).join(' ')) ...[
+          const Text('Earlier input corrections are included. Reset all clears them too.'),
+        ],
         Text(widget.photo == null ? 'Applied to PNG and TIFF. Linear master and EXR stay unchanged.'
-            : 'Edits are saved separately from pre-merge settings. Export saves a 16-bit sRGB PNG.',
+            : 'Edits apply to this photo before merging and to its 16-bit PNG export.',
           style: Theme.of(context).textTheme.bodySmall),
         TextButton(onPressed: () {
-          checkpoint(); gain = gain == null ? null : 0; change(const DevelopmentSettings());
+          checkpoint(); base = PhotoAdjustments(); gain = gain == null ? null : 0; change(const DevelopmentSettings());
         }, child: const Text('Reset all')),
       ])),
   ]);
@@ -315,7 +356,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
       child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         if (widget.photo != null) OutlinedButton(onPressed: working ? null : () =>
-          finish(DevelopResult(draft, gain, export: true)), child: const Text('Save & export')),
+          finish(DevelopResult(draft, gain, export: true, base: base.copy())), child: const Text('Save & export')),
         FilledButton(onPressed: working ? null : () => finish(current), child: const Text('Apply')),
       ]))),
   );

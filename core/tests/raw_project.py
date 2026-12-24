@@ -109,7 +109,11 @@ def test(lib, root):
     result = cv2.imread(str(raw_edit),cv2.IMREAD_UNCHANGED)
     assert result.shape == (480,640,3) and result.dtype == np.uint16
     assert files[0].read_bytes()==original_bytes
-    project = root/'hdr' 
+    dark = root/'dark-input.png'
+    assert lib.hdrer_editor_v1(bytes(files[0]),bytes(dark),b'input 0 0 0 0 0 0 | 1 -1 0 0 0 0 0 0',2,0,0)==0
+    assert 0 < cv2.imread(str(dark),cv2.IMREAD_UNCHANGED).mean() < result.mean()
+    assert files[0].read_bytes()==original_bytes
+    project = root/'hdr'
     def run(p, stage):
         result = lib.hdrer_project_run(bytes(p), stage, None, None)
         assert result == 0, (p, stage, result)

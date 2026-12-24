@@ -7,6 +7,20 @@ import 'package:hdrer_studio/studio_workspace.dart';
 import 'package:hdrer_studio/widgets/develop_dialog.dart';
 
 void main() {
+  test('input rows follow the bracket order and carry the editor recipe once', () {
+    final a = ImportedPhotoItem(path: 'a', angleLabel: '1', exposureLabel: '0');
+    final b = ImportedPhotoItem(path: 'b', angleLabel: '1', exposureLabel: '1');
+    final groups = [['b', 'a']];
+    expect(encodeEdits(groups, [a, b]), isNull);
+    a.rendition = DevelopmentSettings(ev: 1, grade: Grade.neutral.change(16, -.4));
+    final rows = encodeEdits(groups, [a, b])!.trim().split('\n');
+    expect(rows, ['2', b.adjustments.values.join(' '), a.editRow]);
+    expect(rows.last.split(' | ').last, a.rendition.nativeRecipe.trim());
+    expect(a.copy().editRow, a.editRow);
+    a.rendition = const DevelopmentSettings();
+    expect(encodeEdits(groups, [a, b]), isNull);
+  });
+
   test('grade v2 survives workspace, native serialization and photo copies', () {
     final grade = Grade.neutral.change(1, 1.3).change(25, .35).change(53, -.45);
     final edit = DevelopmentSettings(ev: 1, grade: grade);

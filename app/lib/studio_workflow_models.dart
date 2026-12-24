@@ -192,6 +192,13 @@ class PhotoAdjustments {
   }
 }
 
+String inputRow(PhotoAdjustments base, DevelopmentSettings edit) {
+  final row = base.values.join(' ');
+  final recipe = edit.nativeRecipe;
+  return recipe == const DevelopmentSettings().nativeRecipe
+      ? row : '$row | ${recipe.trim()}';
+}
+
 class ImportedPhotoItem {
   final String path;
   String angleLabel;
@@ -221,6 +228,9 @@ class ImportedPhotoItem {
       exposureLabel: exposureLabel, rendition: rendition, adjustments: next.copy(),
       adjustmentHistory: history.skip(history.length > 20 ? history.length - 20 : 0).toList());
   }
+
+  String get editRow => inputRow(adjustments, rendition);
+  bool get edited => editRow != inputRow(PhotoAdjustments(), const DevelopmentSettings());
 
   String get fileName {
     final normalized = path.replaceAll('\\', '/');
@@ -362,12 +372,12 @@ List<AngleMergeGroup> organizedGroups(List<ImportedPhotoItem> photos) {
 }
 
 String? encodeEdits(List<List<String>> groups, List<ImportedPhotoItem> photos) {
-  final lookup = {for (final p in photos) p.path: p.adjustments};
+  final lookup = {for (final p in photos) p.path: p};
   final ordered = groups
       .expand((group) => group)
       .map((path) => lookup[path]!)
       .toList();
-  if (!ordered.any((a) => a.isModified)) return null;
-  final rows = ordered.map((a) => a.values.join(' '));
+  if (!ordered.any((a) => a.edited)) return null;
+  final rows = ordered.map((a) => a.editRow);
   return '${ordered.length}\n${rows.join('\n')}\n';
 }

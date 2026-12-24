@@ -1,5 +1,6 @@
 #pragma once
 #include "hdrer/core.h"
+#include "grade.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -33,11 +34,28 @@ struct PhotoEdit {
     double cropX=0, cropY=0, cropWidth=1, cropHeight=1, rotate=0;
     bool cropEnabled=false;
     bool active=false;
+    // Optional input development follows the legacy correction row.
+    Grade grade;
+    double exposure=1, light[5]={};
+    int tone=0;
+    bool graded=false;
     bool read(std::istream& in) {
         // Each edit is exactly one row. Support earlier 6/19-field projects
         // and the current 34-field schema; never consume a subsequent row.
         std::string row;
         if (!std::getline(in >> std::ws, row)) return false;
+        const auto separator=row.find('|');
+        if(separator!=std::string::npos){
+            std::istringstream recipe(row.substr(separator+1));
+            int version;double stops;
+            if(!(recipe>>version>>stops>>tone)||!std::isfinite(stops)||std::abs(stops)>6||
+                tone<0||tone>5||(version!=1&&version!=2))return false;
+            for(double& v:light)if(!(recipe>>v)||!std::isfinite(v)||std::abs(v)>1)return false;
+            if(version==2&&!grade.read(recipe))return false;
+            recipe>>std::ws;if(!recipe.eof())return false;
+            graded=true;exposure=std::exp2(stops);
+            row.resize(separator);
+        }
         std::istringstream stream(row);
         std::vector<double> values;
         for (double v; stream >> v;) {
@@ -76,7 +94,7 @@ struct PhotoEdit {
               cropWidth>0 && cropWidth<=1 && cropHeight>0 && cropHeight<=1 &&
               (!cropEnabled || (cropX+cropWidth<=1.000001 && cropY+cropHeight<=1.000001)) &&
               std::abs(rotate)<=180)) return false;
-        active=ev||contrast||highlights||shadows||whites||blacks||
+        active=graded||ev||contrast||highlights||shadows||whites||blacks||
               temperature||tint||vibrance||saturation||
               clarity||dehaze||sharpness||texture||
               luminanceNr||chrominanceNr||lensDistortion||lensVignette||
@@ -209,6 +227,47 @@ struct PhotoEdit {
             for(int k=0;k<3;++k)p[k]=T(p[k]*gain);
         }
         apply(p,seconds);
+        if(!graded)return;
+        // Work in measured input units, then restore the radiance scale.
+        // Alignment, response fitting and deghost selection use untouched samples.
+        using RGB=display::RGB;
+        RGB c{p[2]*seconds,p[1]*seconds,p[0]*seconds};
+        auto neighbor=[&](size_t j,RGB& n){
+            if(!read(int(j%width),int(j/width),n))return false;
+            std::swap(n[0],n[2]);
+            for(double& a:n)a*=seconds;
+            return true;
+        };
+        if(grade.detail)c=grade.spatial(c,x,y,width,height,neighbor);
+        double l=std::max(0.,display::luma(c))*exposure;
+        const double t=l/(l+.18);
+        double gain=exposure*std::exp2(light[0]*(2*t-1)+light[1]*t*t+
+            light[2]*(1-t)*(1-t)+light[3]*t+light[4]*(1-t));
+        l*=gain/exposure;
+        if(grade.v[14]&&l>1e-12){
+            double local=l;
+            if(tone==2||tone==5){
+                const int step=std::max(1,std::min(width,height)/50);
+                double sum=std::log(l);int count=1;
+                for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+                    int a=x+dx*step,b=y+dy*step;RGB n{};
+                    if((dx||dy)&&a>=0&&a<width&&b>=0&&b<height&&neighbor(size_t(b)*width+a,n)){
+                        sum+=std::log(std::max(1e-8,display::luma(n)*exposure));++count;
+                    }
+                }
+                local=std::exp(sum/count);
+            }
+            gain*=1+grade.v[14]*(display::tone(l,1,local,tone)/l-1);
+        }
+        for(double& v:c)v*=gain;
+        if(grade.enabled){
+            const double headroom=(grade.curves||grade.hsl||grade.v[0]||grade.v[1]!=1||grade.v[2]!=1)
+                ?std::max({1.,c[0],c[1],c[2]}):1.;
+            for(double& v:c)v/=headroom;
+            c=grade.color(c,2*(x+.5)/width-1,2*(y+.5)/height-1);
+            for(double& v:c)v*=headroom;
+        }
+        for(int k=0;k<3;++k)p[k]=T(std::max(0.,c[2-k])/seconds);
     }
 
 };

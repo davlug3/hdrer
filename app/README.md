@@ -145,11 +145,15 @@ saved before the next starts, and the batch stops on cancellation or error.
 Resolve the error and tap Merge all again to resume pending angles. Turn off
 one-checkpoint-at-a-time processing before starting a batch.
 
-## Non-destructive editor (0.1.5)
+## Non-destructive editor (0.1.6)
 
 Use Import → Edit to develop one image, then Apply to save the recipe in the
 workspace or Save & export to write a new full-size 16-bit sRGB PNG. Original
-shows the source. Pre-merge still controls the bracket input independently.
+shows the source. The same input adjustments apply to each photo before blending.
+Re-merge the affected angle after editing. Older input corrections are retained
+as a base until Reset all. Previously standalone edits now affect future merges.
+Registration and motion classification still use ungraded observations.
+The crop mask excludes samples and appears black in individual PNGs.
 Use Develop on an angle or panorama, or Export → Edit output, for the saved
 PNG and color-managed TIFF. Output adjustments leave linear EXR and masters
 unchanged. Angle radiance gain is a separate pre-stitch control.

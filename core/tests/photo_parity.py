@@ -373,6 +373,25 @@ def project_test(lib):
         adjusted = rgbe.read(root/"master/panorama.hdr")
         np.testing.assert_allclose(adjusted,hdr*2,rtol=.01,atol=.01)
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+        # Shared editor recipe: exactly one EV of gain on each observation.
+        assert lib.hdrer_project_reset(r,2)==0
+        base_row=[0.]*34
+        for i in (26,27,31,32):base_row[i]=1.
+        prefix=" ".join(map(str,base_row))+" | "
+        row=prefix+"1 1 0 0 0 0 0 0"
+        edits.write_text("2\n"+(row+"\n")*2)
+        for stage in range(2,5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0
+        np.testing.assert_allclose(rgbe.read(root/"master/panorama.hdr"),adjusted,rtol=.01,atol=.01)
+        assert lib.hdrer_project_reset(r,2)==0
+        row=prefix+recipe.decode().strip()
+        edits.write_text("2\n"+row+"\n"+prefix+"2 0 0\n")
+        assert lib.hdrer_project_run(r,2,progress,None)!=0
+        edits.write_text("2\n"+row+"\n"+prefix.split("|")[0]+"\n")
+        assert lib.hdrer_project_run(r,2,progress,None)==0
+        single=parent/"input-edit.png"
+        assert lib.hdrer_editor_v1(paths[0],bytes(single),("input "+row).encode(),1,0,0)==0
+        assert cv.imread(str(single),cv.IMREAD_UNCHANGED).mean()>0
         # Full editor schema: rotate the registered observations by 180 degrees
         # and mask the right half. Reference color/mask are exact at 180 degrees.
         ref=int((root/"register/size.txt").read_text().split()[2])

@@ -385,6 +385,42 @@ void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer
     }
     throw Failure("No complete verified reference");
 }
+void transform_input(const cv::Mat& src,cv::Mat& dst,const hdrer::PhotoEdit& e,
+                     Size s,const cv::Mat& rotation,uint32_t y,uint32_t rows,bool mask){
+    if(e.lensDistortion!=0){
+        const double cx=(s.w-1)*.5,cy=(s.h-1)*.5;
+        const double norm=std::max(s.w,s.h)*.5;
+        const double rad=e.rotate*std::acos(-1.)/180;
+        const double co=std::cos(rad),si=std::sin(rad);
+        cv::Mat mx(rows,s.w,CV_32F),my(rows,s.w,CV_32F);
+        for(uint32_t j=0;j<rows;++j)for(uint32_t x=0;x<s.w;++x){
+            const double xx=x-cx,yy=y+j-cy;
+            const double rx=co*xx-si*yy,ry=si*xx+co*yy;
+            const double factor=1+.25*e.lensDistortion*(rx*rx+ry*ry)/(norm*norm);
+            mx.at<float>(j,x)=float(cx+rx*factor);
+            my.at<float>(j,x)=float(cy+ry*factor);
+        }
+        cv::remap(src,dst,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+        if(mask) cv::compare(dst,255,dst,cv::CMP_EQ);
+    }else if(e.rotate!=0){
+        auto T=rotation.clone();
+        T.at<double>(1,2)-=y;
+        cv::warpAffine(src,dst,T,dst.size(),cv::INTER_LINEAR,
+            cv::BORDER_CONSTANT);
+        if(mask) cv::compare(dst,255,dst,cv::CMP_EQ);
+    }else src.rowRange(y,y+rows).copyTo(dst);
+    if(mask && e.cropEnabled){
+        for(uint32_t j=0;j<rows;++j){
+            auto* data=dst.ptr<uint8_t>(j);
+            const double yy=(y+j+.5)/s.h;
+            for(uint32_t x=0;x<s.w;++x){
+                const double xx=(x+.5)/s.w;
+                if(xx<e.cropX || xx>=e.cropX+e.cropWidth ||
+                   yy<e.cropY || yy>=e.cropY+e.cropHeight) data[x]=0;
+            }
+        }
+    }
+}
 // Geometry is an explicit edit of registered observations, not a mutation
 // of source files. Rotation preserves canvas dimensions and crop is a validity
 // mask, so other bracket frames may still contribute outside this crop.
@@ -416,39 +452,7 @@ void apply_registered_geometry(const fs::path& root,const Config& c,
                     const auto rows=std::min(32u,s.h-y);
                     cv::Mat dst(rows,s.w,item.second,
                         output.ptr<uint8_t>()+size_t(y)*s.w*pixel);
-                    if(e.lensDistortion!=0){
-                        const double cx=(s.w-1)*.5,cy=(s.h-1)*.5;
-                        const double norm=std::max(s.w,s.h)*.5;
-                        const double rad=e.rotate*std::acos(-1.)/180;
-                        const double co=std::cos(rad),si=std::sin(rad);
-                        cv::Mat mx(rows,s.w,CV_32F),my(rows,s.w,CV_32F);
-                        for(uint32_t j=0;j<rows;++j)for(uint32_t x=0;x<s.w;++x){
-                            const double xx=x-cx,yy=y+j-cy;
-                            const double rx=co*xx-si*yy,ry=si*xx+co*yy;
-                            const double factor=1+.25*e.lensDistortion*(rx*rx+ry*ry)/(norm*norm);
-                            mx.at<float>(j,x)=float(cx+rx*factor);
-                            my.at<float>(j,x)=float(cy+ry*factor);
-                        }
-                        cv::remap(src,dst,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
-                        if(mask) cv::compare(dst,255,dst,cv::CMP_EQ);
-                    }else if(e.rotate!=0){
-                        auto T=rotation.clone();
-                        T.at<double>(1,2)-=y;
-                        cv::warpAffine(src,dst,T,dst.size(),cv::INTER_LINEAR,
-                            cv::BORDER_CONSTANT);
-                        if(mask) cv::compare(dst,255,dst,cv::CMP_EQ);
-                    }else src.rowRange(y,y+rows).copyTo(dst);
-                    if(mask && e.cropEnabled){
-                        for(uint32_t j=0;j<rows;++j){
-                            auto* data=dst.ptr<uint8_t>(j);
-                            const double yy=(y+j+.5)/s.h;
-                            for(uint32_t x=0;x<s.w;++x){
-                                const double xx=(x+.5)/s.w;
-                                if(xx<e.cropX || xx>=e.cropX+e.cropWidth ||
-                                   yy<e.cropY || yy>=e.cropY+e.cropHeight) data[x]=0;
-                            }
-                        }
-                    }
+                    transform_input(src,dst,e,s,rotation,y,rows,mask);
                     tick(cb,ctx,y+rows,s.h);
                 }
                 output.sync();
@@ -1615,7 +1619,13 @@ extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,cons
     try{
         const fs::path dest(path);
         require(dest.extension()==".png");
-        std::istringstream in(recipe);const auto d=parse_development(in);
+        std::istringstream in(recipe);
+        hdrer::PhotoEdit edit;
+        Development d;
+        const bool inputRecipe=kind&&std::strncmp(recipe,"input ",6)==0;
+        if(inputRecipe){
+            in.ignore(6);require(edit.read(in));in>>std::ws;require(in.eof());
+        }else d=parse_development(in);
         const int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
         require(fd>=0);created=true;close(fd);
         auto render=[&](const float* data,const uint8_t* mask,int w,int h,bool hdr){
@@ -1624,7 +1634,19 @@ extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,cons
             for(int y=0;y<h;++y){
                 auto* row=img.ptr<uint16_t>(y);
                 for(int x=0;x<w;++x){
-                    auto rgb=proof.pixel(x,y);
+                    auto rgb=inputRecipe?hdrer::display::RGB{}:proof.pixel(x,y);
+                    if(inputRecipe&&mask[size_t(y)*w+x]){
+                        const auto* src=data+(size_t(y)*w+x)*3;
+                        double p[]={src[0],src[1],src[2]};
+                        edit.develop(p,1.,x,y,w,h,[&](int a,int b,std::array<double,3>& n){
+                            const size_t j=size_t(b)*w+a;
+                            if(!mask[j])return false;
+                            std::copy_n(data+j*3,3,n.begin());return true;
+                        });
+                        rgb={p[2],p[1],p[0]};
+                        rgb=hdrer::display::gamut(rgb,hdrer::display::luma(rgb));
+                        for(auto& v:rgb)v=hdrer::display::encode(v,0);
+                    }
                     if(channel)rgb.fill(rgb[channel-1]);
                     for(int k=0;k<3;++k)row[3*x+k]=uint16_t(std::lround(65535*hdrer::display::clamp(rgb[2-k])));
                 }
@@ -1649,15 +1671,27 @@ extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,cons
             const auto scratch=dest.string()+".linear";
             Map linear(scratch,n*12);require(fs::remove(scratch));
             auto* pixels=linear.ptr<float>();
+            std::vector<uint8_t> coverage(n,255);
+            const bool geometry=edit.rotate||edit.lensDistortion||edit.cropEnabled;
+            const Size size{uint32_t(w),uint32_t(h),0};
+            const auto rotation=cv::getRotationMatrix2D(cv::Point2f((w-1)*.5f,(h-1)*.5f),edit.rotate,1.);
+            cv::Mat valid,strip;
+            if(geometry)valid=cv::Mat(h,w,CV_8U,cv::Scalar(255));
             for(int y=0;y<h;++y){
-                const auto* row=input.ptr(y);
+                if(geometry&&y%32==0){
+                    const int rows=std::min(32,h-y);
+                    strip.create(rows,w,input.type());
+                    cv::Mat m(rows,w,CV_8U,coverage.data()+size_t(y)*w);
+                    transform_input(input,strip,edit,size,rotation,y,rows,false);
+                    transform_input(valid,m,edit,size,rotation,y,rows,true);
+                }
+                const auto* row=geometry?strip.ptr(y%32):input.ptr(y);
                 for(int j=0;j<3*w;++j){
                     double v=u8?row[j]/255.:reinterpret_cast<const uint16_t*>(row)[j]/65535.;
                     pixels[size_t(y)*w*3+j]=float(kind==2?v:hdrer::display::decode(v,0));
                 }
             }
-            input.release();
-            std::vector<uint8_t> coverage(n,255);
+            input.release();valid.release();strip.release();
             render(pixels,coverage.data(),w,h,false);
         }
         return HDRER_OK;

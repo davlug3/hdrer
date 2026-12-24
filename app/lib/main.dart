@@ -28,7 +28,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'studio_theme.dart';
 import 'studio_workflow_models.dart';
 import 'widgets/organize_modal.dart';
-import 'widgets/photo_edit_view.dart';
 import 'widgets/photo_view_screen.dart';
 import 'widgets/angle_photo_grid.dart';
 import 'angle_batch.dart';
@@ -89,6 +88,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.6': [
+      'One Edit button per photo. Adjustments apply to the next merge and individual exports.',
+    ],
     '0.1.5': [
       'Edit imported photos, merged angles and panoramas with levels, RGB curves, HSL, tone mapping and noise reduction.',
       'Export a standalone 16-bit PNG without changing your original or its merge settings.',
@@ -366,6 +368,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (w == null || restoring) return;
     try {
       await w.save({
+        'inputEditorVersion': 1,
         'photos': _importedPhotos.map(w.photo).toList(),
         'groups': [for (final g in _angleGroups) {
           'label': g.angleLabel, 'paths': g.photoPaths.map(w.relative).toList(),
@@ -467,7 +470,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         lowStorage = data['lowStorage'] == true;
         final savedFilter = data['formatFilter'];
         _formatFilter = savedFilter is int && savedFilter >= 0 && savedFilter <= 2 ? savedFilter : 0;
-        status = missing == 0 ? 'Workspace restored.' : '$missing original(s) missing. Reimport before processing.';
+        var migrated = false;
+        if (data['inputEditorVersion'] == null && missing == 0) {
+          for (final photo in photos) {
+            if (photo.rendition.nativeRecipe == const DevelopmentSettings().nativeRecipe) continue;
+            invalidate(regroup: false, changed: photo.path);
+            migrated = true;
+          }
+        }
+        status = migrated ? 'Photo edits now apply to inputs. Merge affected angles again.'
+            : missing == 0 ? 'Workspace restored.' : '$missing original(s) missing. Reimport before processing.';
       });
     } finally { restoring = false; }
   }
@@ -702,13 +714,17 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> _developPhoto(int index) async {
     if (busy) return;
     final photo = _importedPhotos[index];
-    final result = await showDevelop(context, photo.fileName, photo.rendition, photo: photo.path);
+    final result = await showDevelop(context, photo.fileName, photo.rendition, photo: photo.path, base: photo.adjustments);
     if (!mounted || result == null) return;
-    setState(() {
-      photo.rendition = result.settings;
-      status = 'Saved edits for ${photo.fileName}. Merge inputs unchanged.';
-    });
-    await persist();
+    final updated = photo.withAdjustments(result.base!)..rendition = result.settings;
+    if (updated.editRow != photo.editRow) {
+      setState(() {
+        invalidate(regroup: false, changed: photo.path);
+        _importedPhotos[index] = updated;
+        status = 'Saved edits for ${photo.fileName}. They apply on the next merge.';
+      });
+      await persist();
+    }
     if (!mounted || !result.export) return;
     final folder = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Save edited PNG');
     if (!mounted || folder == null) return;
@@ -719,7 +735,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       try {
         final rendered = File('${scratch.path}/export.png');
         updateBackgroundRender(detail: 'Rendering 16-bit PNG', force: true);
-        await Engine.editor(photo.path, rendered.path, result.settings.nativeRecipe,
+        await Engine.editor(photo.path, rendered.path, 'input ${updated.editRow}',
           supportedRawName(photo.path) ? 2 : 1, 0, 0);
         _ensureRenderActive();
         await output.create(exclusive: true);
@@ -730,21 +746,6 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         await scratch.delete(recursive: true);
       }
     }, label: 'Exporting edited photo', protectRender: true);
-  }
-
-  Future<void> _editPhoto(int index) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final updated = await Navigator.of(context).push<PhotoAdjustments>(MaterialPageRoute(builder: (_) => PhotoEditView(photo: _importedPhotos[index])));
-    if (updated != null && mounted &&
-        updated.values.join(' ') != _importedPhotos[index].adjustments.values.join(' ')) {
-      setState(() {
-        invalidate(regroup:false,changed:_importedPhotos[index].path);
-        final photo = _importedPhotos[index];
-        _importedPhotos[index] = photo.withAdjustments(updated);
-        status = 'Updated pre-process settings for ${_importedPhotos[index].fileName}.';
-      });
-      await persist();
-    }
   }
 
   Future<void> analyzeImported() => task(() async {
@@ -1529,12 +1530,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             Text('Photo ${idx + 1} · ${_importedPhotos[idx].fileName}', maxLines: 2,
               overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleSmall),
             Text('${_importedPhotos[idx].angleLabel} · ${_importedPhotos[idx].exposureLabel}'
-              '${_importedPhotos[idx].adjustments.isModified ? ' · Pre-merge edits' : ''}'
-              '${_importedPhotos[idx].rendition.nativeRecipe != const DevelopmentSettings().nativeRecipe ? ' · Edited' : ''}'),
+              '${_importedPhotos[idx].edited ? ' · Edited' : ''}'),
             Wrap(spacing: 4, children: [
               FilledButton.tonal(onPressed: busy ? null : () => _developPhoto(idx), child: const Text('Edit')),
               TextButton(onPressed: busy ? null : () => _viewPhoto(_importedPhotos[idx]), child: const Text('Original')),
-              TextButton(onPressed: busy ? null : () => _editPhoto(idx), child: const Text('Pre-merge')),
               IconButton(tooltip: 'Remove photo', onPressed: busy ? null : () => _removePhoto(idx),
                 icon: const Icon(Icons.remove_circle_outline)),
             ]),

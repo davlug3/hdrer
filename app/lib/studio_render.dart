@@ -112,7 +112,7 @@ class RenderPlan {
     final useTuning = stack < 0 && method < 3;
     final composite = method == 5 || method == 6;
     final geometry = edits?.trim().split('\n').skip(1).map((row) =>
-        [double.parse(row.split(' ')[16]), ...row.split(' ').skip(28).map(double.parse)]).toList();
+        [double.parse(row.split(' ')[16]), ...row.split(' ').skip(28).take(6).map(double.parse)]).toList();
     final hasGeometry = geometry?.any((row) => row[0] != 0 || row[1] == 1 || row.last != 0) ?? false;
     String registrationFor(Object sources, int stack, List<MergeSettings> angles) => jsonEncode([5, sources, method, stack,
       if (hasGeometry) geometry,
