@@ -158,7 +158,7 @@ Use Develop on an angle or panorama, or Export → Edit output, for the saved
 PNG and color-managed TIFF. Output adjustments leave linear EXR and masters
 unchanged. Angle radiance gain is a separate pre-stitch control.
 
-The editor offers levels, five fixed input knots per RGB/master curve, channel
+The editor offers levels, free RGB and master curve points, channel
 gain and isolated grayscale inspection, six interpolated HSL ranges, tone
 mapping, white balance, vibrance, detail, denoising, dehaze and vignette.
 The compare button toggles the last saved look. Double-tap sliders to reset.
@@ -205,3 +205,25 @@ DNGs and JSON, then Flutter receives paths in bracket order. Unmatched buffers
 expire after the exposure budget plus 15 seconds. Closing drains queued writes
 before releasing the reader. Buffers can require substantial camera memory.
 Actual OIS, focus, burst timing and peak memory need physical device testing.
+
+## Local editing and batch presets (0.1.9)
+
+Tap a numeric value to type or reset it. Each control has its own full-width track.
+Curves support up to 16 knots per channel. Tap to add or select, drag to adjust,
+or enter exact input and output coordinates. Existing five-point curves keep
+their original linear interpolation until edited.
+
+Masks offers 12 layers per recipe. Position radial and linear gradients on
+the photo, restrict a selection by luminance or hue, or paint and erase with
+a feathered brush. Turn off Position or Paint to pan. Red coverage is only
+shown in the editor. Brushes store up to 2,048 normalized dabs per layer,
+rasterized to a 512-square coverage map. Masks use relative frame coordinates,
+not subject tracking. For HDR inputs, adjustments are evaluated on registered
+observations. The reduced preview can differ from the final merge.
+
+Import → Batch presets copies from a preset or edited shot to selected photos
+or angles. Selected sections replace existing values. Strength is relative to
+neutral, with geometry and legacy input settings copied exactly if selected.
+Masks and geometry are excluded by default. Use Undo immediately after applying.
+Only affected angles need to be merged again. Older apps cannot read recipes
+with new curve points or masks.

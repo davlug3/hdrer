@@ -1613,7 +1613,7 @@ static cv::Mat editor_source(const char* source,int kind,int edge){
 
 extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,const char* recipe,
     int kind,int edge,int channel){
-    if(!source||!path||!recipe||kind<0||kind>2||channel<0||channel>3||
+    if(!source||!path||!recipe||kind<0||kind>2||channel<0||channel>15||
        (edge&&(edge<256||edge>2048))||(!edge&&(!kind||channel)))return HDRER_INVALID_ARGUMENT;
     bool created=false;
     try{
@@ -1626,6 +1626,12 @@ extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,cons
         if(inputRecipe){
             in.ignore(6);require(edit.read(in));in>>std::ws;require(in.eof());
         }else d=parse_development(in);
+        if(channel>=4){
+            auto& grade=inputRecipe?edit.grade:d.grade;
+            require(size_t(channel-4)<grade.masks.size());
+            grade.overlay=channel-4;
+            channel=0;
+        }
         const int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
         require(fd>=0);created=true;close(fd);
         auto render=[&](const float* data,const uint8_t* mask,int w,int h,bool hdr){

@@ -4,7 +4,29 @@ import 'display_settings.dart';
 
 /// Positional native recipe v2. Offsets mirror core/src/grade.h.
 class Grade {
-  const Grade._(this.values);
+  const Grade._(this.values, [this.lines = const [[], [], [], []], this.layers = const []]);
+  final List<List<double>> lines, layers;
+  bool get extended => layers.isNotEmpty || lines.any((l) => l.isNotEmpty);
+  List<double> get encoded => [
+    ...values,
+    if (extended) ...[
+      for (final line in lines) ...[line.length/2, ...line],
+      layers.length.toDouble(),
+      for (final layer in layers) ...[...layer.take(17), (layer.length-17)/3, ...layer.skip(17)],
+    ],
+  ];
+  List<double> line(int i) => lines[i].isNotEmpty ? lines[i] : [
+    for (var j = 0; j < 5; j++) ...[j/4, values[18+i*5+j]],
+  ];
+  Grade withLine(int i, List<double> points) {
+    final next = [...lines]..[i] = List.unmodifiable(points);
+    final v = [...values];
+    for (var j = 0; j < 5; j++) { v[18+i*5+j] = j/4; }
+    return Grade._(List.unmodifiable(v), List.unmodifiable(next), layers);
+  }
+  Grade withLayers(List<List<double>> next) => Grade._(values, lines, List.unmodifiable(next));
+  static const layerMin = <double>[0,0,0,0,0,.001,.001,-36000,0,0,-16,-4,-4,-4,-4,0,0];
+  static const layerMax = <double>[4,1,1,1,1,2,2,36000,1,1,16,4,4,4,4,1,1];
   final List<double> values;
   static const neutral = Grade._([
     0,1,1, 0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,
@@ -25,9 +47,9 @@ class Grade {
     0 || 2 => 5, >= 18 && < 38 => 5, _ => 10,
   };
   factory Grade.parse(List<dynamic> source) {
-    if (source.length != 56) throw const FormatException('Invalid grade size');
+    if (source.length < 56) throw const FormatException('Invalid grade size');
     final copy = <double>[];
-    for (var i = 0; i < source.length; i++) {
+    for (var i = 0; i < 56; i++) {
       final n = source[i];
       if (n is! num || !n.isFinite || n < floorFor(i) || n > ceilingFor(i)) {
         throw const FormatException('Invalid grade value');
@@ -35,10 +57,51 @@ class Grade {
       copy.add(n.toDouble());
     }
     if (copy[0] >= copy[2]) throw const FormatException('Invalid levels');
-    return Grade._(List.unmodifiable(copy));
+    if (source.length == 56) return Grade._(List.unmodifiable(copy));
+    var cursor = 56;
+    double take(double low, double high) {
+      final n = cursor < source.length ? source[cursor++] : null;
+      if (n is! num || !n.isFinite || n < low || n > high) throw const FormatException('Invalid local grade');
+      return n.toDouble();
+    }
+    int count(int max) {
+      final n = take(0, max.toDouble());
+      if (n != n.toInt()) throw const FormatException('Invalid count');
+      return n.toInt();
+    }
+    final lines = <List<double>>[], layers = <List<double>>[];
+    for (var c=0; c<4; c++) {
+      final line = <double>[];
+      final n = count(16);
+      for (var j=0; j<n; j++) {
+        final x = take(0,1);
+        if ((j==0 ? x!=0 : x<=line[line.length-2]) || (j==n-1 && x!=1)) {
+          throw const FormatException('Invalid curve');
+        }
+        line.addAll([x,take(-4,5)]);
+      }
+      lines.add(List.unmodifiable(line));
+    }
+    final n = count(12);
+    for (var k=0; k<n; k++) {
+      final a = [for (var j=0;j<17;j++) take(layerMin[j],layerMax[j])];
+      final dabs = count(2048);
+      if (a.take(3).any((v) => v != v.toInt()) || a[15]>a[16] || (a[0]!=4 && dabs>0)) {
+        throw const FormatException('Invalid mask');
+      }
+      for (var j=0;j<dabs;j++) {
+        a.addAll([take(0,1),take(0,1),take(-.25,.25)]);
+        if (a.last.abs()<.002) throw const FormatException('Invalid radius');
+      }
+      layers.add(List.unmodifiable(a));
+    }
+    if (cursor!=source.length) throw const FormatException('Extra mask data');
+    return Grade._(List.unmodifiable(copy),List.unmodifiable(lines),List.unmodifiable(layers));
   }
-  Grade change(int i, double value) => Grade.parse([...values]..[i] = value);
+  Grade change(int i, double value) =>
+      Grade._(Grade.parse([...values]..[i] = value).values, lines, layers);
   bool get active {
+    if (extended) return true;
     for (var i = 0; i < values.length; i++) {
       if (values[i] != neutral.values[i]) return true;
     }
@@ -69,11 +132,12 @@ class DevelopmentSettings {
 
   String get nativeRecipe {
     final base = '$ev ${tone.index} $contrast $highlights $shadows $whites $blacks';
+    if (grade.extended) return '3 $base ${grade.encoded.join(" ")}\n';
     return grade.active ? '2 $base ${grade.values.join(" ")}\n' : '1 $base\n';
   }
 
   Map<String, Object> toJson() => {
-    if (grade.active) 'grade': grade.values,
+    if (grade.active) 'grade': grade.encoded,
     'ev': ev, 'tone': tone.name, 'contrast': contrast, 'highlights': highlights,
     'shadows': shadows, 'whites': whites, 'blacks': blacks,
   };
@@ -94,8 +158,9 @@ class DevelopmentSettings {
 
   static DevelopmentSettings parse(String source) {
     final fields = source.trim().split(RegExp(r'\s+'));
-    final advanced = fields.first == '2';
-    if (advanced ? fields.length != 64 : fields.length != 8 || fields.first != '1') throw const FormatException('Invalid development recipe');
+    final extended = fields.first == '3';
+    final advanced = extended || fields.first == '2';
+    if (extended ? fields.length < 69 : advanced ? fields.length != 64 : fields.length != 8 || fields.first != '1') throw const FormatException('Invalid development recipe');
     final values = fields.skip(1).take(7).map(double.parse).toList();
     final tone = values[1];
     if (values.any((v) => !v.isFinite) || values[0].abs() > 24 ||

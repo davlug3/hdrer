@@ -6,9 +6,47 @@ import 'package:hdrer_studio/development_settings.dart';
 import 'package:hdrer_studio/studio_workflow_models.dart';
 import 'package:hdrer_studio/studio_workspace.dart';
 import 'package:hdrer_studio/widgets/develop_dialog.dart';
+import 'package:hdrer_studio/widgets/batch_presets.dart';
 import 'package:hdrer_studio/widgets/organize_modal.dart';
 
 void main() {
+  test('v3 points and masks persist and selectively copy across shots', () {
+    final g=Grade.neutral.withLine(0,[0,0,.3,.5,1,1]).withLayers([
+      [4,1,0,.5,.5,.04,.3,0,.5,1,1,0,0,0,0,0,1,.4,.6,.04],
+    ]);
+    final edit=DevelopmentSettings(ev:2,grade:g);
+    final restored=DevelopmentSettings.parse(edit.nativeRecipe);
+    expect(restored.grade.encoded,g.encoded);
+    expect(DevelopmentSettings.fromJson(edit.toJson()).nativeRecipe,edit.nativeRecipe);
+    expect(()=>DevelopmentSettings.parse('${edit.nativeRecipe} 9'),throwsFormatException);
+    final photo=ImportedPhotoItem(path:'a',angleLabel:'Angle 1',exposureLabel:'0',
+      rendition:const DevelopmentSettings(contrast: .3));
+    final applied=copySections(photo,restored,null,{'Curves','Masks'},.5);
+    expect(applied.rendition.grade.layers.first[9],.5);
+    expect(applied.rendition.grade.lines.first[3],.4);
+    expect(applied.rendition.contrast,.3);
+    expect(photo.rendition.grade.layers,isEmpty);
+  });
+
+  testWidgets('full-width slider, modal reset and mask undo', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: DevelopDialog(
+      title:'Edit', initial:DevelopmentSettings(ev:2))));
+    expect(tester.getSize(find.byType(Slider).first).width,greaterThan(730));
+    Future<void> tap(Finder f) async {
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+    await tap(find.byKey(const ValueKey('type-Exposure')));
+    await tap(find.text('Reset'));
+    expect(tester.widget<Slider>(find.byType(Slider).first).value,0);
+    await tap(find.text('Masks'));
+    await tap(find.byTooltip('Add mask'));
+    await tap(find.text('Radial'));
+    expect(find.text('Opacity'),findsOneWidget);
+    await tap(find.byTooltip('Undo'));
+    expect(find.text('No masks yet'),findsOneWidget);
+  });
+
   test('extended recipes survive native and workspace round trips', () {
     final value = DevelopmentSettings(ev: 9, contrast: 1.25,
       grade: Grade.neutral.change(1, 5).change(7, 2.5).change(38, -7).change(2, 1.5));

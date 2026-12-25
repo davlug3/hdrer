@@ -33,7 +33,7 @@ class _MergeSettingsDialogState extends State<MergeSettingsDialog> {
         TextButton(onPressed: () async {
           final percent = title == 'Local alignment';
           final v = await enterValue(context, title, value, percent ? 0 : .01, percent ? 2 : 5,
-            factor: percent ? 100 : 1, unit: percent ? '%' : '×');
+            reset: defaultValue, factor: percent ? 100 : 1, unit: percent ? '%' : '×');
           if (mounted && v != null) update(v);
         }, child: Text(label)),
       ]),

@@ -570,7 +570,7 @@ class _ResultViewerState extends State<ResultViewer> {
           ),
         ),
         TextButton(onPressed: () async {
-          final v = await enterValue(context, 'Split position', divider, 0, 1, factor: 100, unit: '%');
+          final v = await enterValue(context, 'Split position', divider, 0, 1, reset: .5, factor: 100, unit: '%');
           if (mounted && v != null) setState(() => divider = v);
         }, child: Text('Split ${numberText(divider*100)}%')),
         ResettableSlider(

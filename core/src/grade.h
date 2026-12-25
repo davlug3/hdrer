@@ -1,6 +1,7 @@
 #pragma once
 #include "display_color.h"
 #include <istream>
+#include "local_grade.h"
 
 namespace hdrer {
 // Recipe v2. All color transforms operate on a display copy, never merge data.
@@ -9,6 +10,21 @@ struct Grade {
     std::array<double,56> v{};
     bool enabled=false, detail=false, hsl=false, curves=false;
     RGB gain{1,1,1};
+    std::array<PointCurve,4> points;
+    std::vector<LocalGrade> masks;
+    int overlay=-1;
+    bool extensions(std::istream& in){
+        for(auto& line:points){
+            if(!line.read(in))return false;
+            if(!line.knots.empty())enabled=curves=true;
+        }
+        double count;
+        if(!(in>>count)||count<0||count>12||count!=int(count))return false;
+        masks.resize(int(count));
+        for(auto& layer:masks)if(!layer.read(in))return false;
+        if(count)enabled=true;
+        return true;
+    }
     Grade(){
         v[1]=v[2]=1;
         for(int i=18;i<38;++i)v[i]=((i-18)%5)/4.;
@@ -60,6 +76,8 @@ struct Grade {
         return c;
     }
     double curve(int start,double x)const{
+        const auto& line=points[(start-18)/5];
+        if(!line.knots.empty())return line.sample(display::clamp(x));
         const double t=display::clamp(x)*4;
         const int i=std::min(3,int(t));
         return v[start+i]+(t-i)*(v[start+i+1]-v[start+i]);
@@ -101,6 +119,17 @@ struct Grade {
             c[k]=a;
         }
         if(hsl){c=mixHsl(c);for(auto& a:c)a=display::decode(a,0);}
+        const auto reference=c;
+        double selection=0;
+        for(size_t i=0;i<masks.size();++i){
+            double w=masks[i].weight(reference,(x+1)*.5,(y+1)*.5);
+            if(int(i)==overlay)selection=w;
+            masks[i].apply(c,w);
+        }
+        if(selection>0){
+            const RGB red{1,.01,.06};
+            for(int k=0;k<3;k++)c[k]+=.65*selection*(red[k]-c[k]);
+        }
         return c;
     }
 };

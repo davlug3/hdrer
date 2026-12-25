@@ -12,6 +12,7 @@ import 'native/background_render.dart';
 import 'display_settings.dart';
 import 'development_settings.dart';
 import 'widgets/develop_dialog.dart';
+import 'widgets/batch_presets.dart';
 import 'studio_render.dart';
 import 'stage_manager.dart';
 import 'merge_settings.dart';
@@ -88,6 +89,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.9': [
+      'Full-width sliders, point curves, local masks and selective batch presets for photos and angles.',
+    ],
     '0.1.8': [
       'Android RAW exposure brackets use stabilized bursts with locked focus and white balance, timestamp matching and background DNG saving.',
     ],
@@ -715,6 +719,39 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         byPath[path] ?? ImportedPhotoItem(path: path, angleLabel: group.angleLabel,
           exposureLabel: 'From metadata'),
     ];
+  }
+
+  Future<void> _batchEdit() async {
+    final changes = await batchPresets(context, _importedPhotos);
+    if (!mounted || busy || changes == null) return;
+    final original = <int,ImportedPhotoItem>{};
+    final owner = workspace;
+    setState(() {
+      for (final e in changes.entries) {
+        final photo = _importedPhotos[e.key];
+        if (photo.path != e.value.path || photo.editRow == e.value.editRow) continue;
+        original[e.key] = photo;
+        _importedPhotos[e.key] = e.value;
+        invalidate(regroup:false,changed:photo.path);
+      }
+    });
+    if (original.isEmpty) return;
+    await persist();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Edited ${original.length} photos. Merge affected angles again.'),
+      duration: const Duration(seconds:10),
+      action: SnackBarAction(label:'Undo',onPressed:() {
+        if(!mounted || busy || owner!=workspace) return;
+        setState(() {
+          for(final e in original.entries) {
+            if(e.key>=_importedPhotos.length || !identical(_importedPhotos[e.key],changes[e.key]))continue;
+            _importedPhotos[e.key]=e.value;
+            invalidate(regroup:false,changed:e.value.path);
+          }
+        });
+        unawaited(persist());
+      })));
   }
 
   Future<void> _developPhoto(int index) async {
@@ -1525,7 +1562,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ),
     ]),
     const SizedBox(height: 14),
-    Text('Photos (${_importedPhotos.length}):', style: Theme.of(context).textTheme.titleMedium),
+    Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,children:[
+      Text('Photos (${_importedPhotos.length})', style: Theme.of(context).textTheme.titleMedium),
+      if (_importedPhotos.isNotEmpty) OutlinedButton.icon(onPressed:busy?null:_batchEdit,
+        icon:const Icon(Icons.library_add_check_outlined),label:const Text('Batch presets')),
+    ]),
     const SizedBox(height: 8),
     if (_importedPhotos.isEmpty)
       const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No photos imported yet. Tap + Import Photos or + Camera.')))

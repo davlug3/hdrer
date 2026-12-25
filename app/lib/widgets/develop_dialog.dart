@@ -11,6 +11,8 @@ import 'resettable_slider.dart';
 import 'edit_controls.dart';
 import 'dart:math' as math;
 
+part 'local_tools.dart';
+
 class DevelopResult {
   const DevelopResult(this.settings, this.radianceEv, {this.export = false, this.base});
   final DevelopmentSettings settings;
@@ -42,6 +44,9 @@ class _DevelopDialogState extends State<DevelopDialog> {
   late PhotoAdjustments base = widget.base?.copy() ?? PhotoAdjustments();
   late double? gain = widget.radianceEv;
   final undo = <DevelopResult>[], redo = <DevelopResult>[];
+  int knot=0, layer=0;
+  bool overlay=true, editingMask=true, erase=false;
+  void redraw(VoidCallback f) => setState(f);
   int panel = 0, channel = 0, curve = 0, band = 0;
   final scroll = ScrollController();
   final zoom = TransformationController();
@@ -57,7 +62,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
   DevelopResult get current => DevelopResult(draft, gain, base: base.copy());
   static const channels = ['RGB', 'Red', 'Green', 'Blue'];
   static const bands = ['Red', 'Yellow', 'Green', 'Cyan', 'Blue', 'Magenta'];
-  late final panels = ['Light', 'Levels', 'Curves', 'Channels', 'HDR tone', 'Color', 'HSL', 'Detail', 'Effects', if (widget.photo != null) 'Geometry'];
+  late final panels = ['Light', 'Levels', 'Curves', 'Channels', 'HDR tone', 'Color', 'HSL', 'Detail', 'Effects', 'Geometry', 'Masks'];
 
   @override
   void initState() {
@@ -78,7 +83,8 @@ class _DevelopDialogState extends State<DevelopDialog> {
     if (working || closed) return;
     final id = revision;
     final recipe = before ? widget.initial : draft;
-    final mode = channel;
+    final mode = panel==10 && overlay && !before && recipe.grade.layers.isNotEmpty
+        ? 4+layer : channel;
     final native = widget.photo == null ? recipe.nativeRecipe
         : 'input ${inputRow(before ? widget.base ?? PhotoAdjustments() : base, recipe)}';
     setState(() { working = true; error = null; });
@@ -138,7 +144,10 @@ class _DevelopDialogState extends State<DevelopDialog> {
   }
 
   void change(DevelopmentSettings value) {
-    setState(() { draft = value; before = false; });
+    setState(() {
+      draft = value; before = false;
+      if (layer>=value.grade.layers.length) layer=math.max(0,value.grade.layers.length-1);
+    });
     schedule();
   }
 
@@ -187,11 +196,11 @@ class _DevelopDialogState extends State<DevelopDialog> {
     final shown = numberText(double.parse((value*factor).toStringAsFixed(3)));
     final field = TextButton(
       key: ValueKey('type-$label'),
-      style: TextButton.styleFrom(minimumSize: const Size(58, 36),
+      style: TextButton.styleFrom(minimumSize: const Size(60, 30), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 6),
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest),
       onPressed: () async {
-        final v = await enterValue(context, label, value, floor, ceiling, factor: factor, unit: unit);
+        final v = await enterValue(context, label, value, floor, ceiling, factor: factor, unit: unit, reset: reset);
         if (!mounted || v == null || v == value) return;
         checkpoint();
         update(v);
@@ -199,12 +208,13 @@ class _DevelopDialogState extends State<DevelopDialog> {
       child: Text('$shown$unit'));
     final bar = ResettableSlider(key: ValueKey(key), value: value, defaultValue: reset,
       min: lo, max: hi, onChangeStart: (_) => checkpoint(), onChanged: update);
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(children: [
-        Expanded(flex: 4, child: Text(label)),
-        Expanded(flex: 6, child: bar),
-        field,
-      ]));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text(label, style: Theme.of(context).textTheme.labelLarge)),
+        Tooltip(message: 'Type a value or reset', child: field),
+      ]),
+      bar,
+    ]);
   }
 
   Widget grade(int i, String label, {double factor = 100, String unit = ''}) {
@@ -240,31 +250,8 @@ class _DevelopDialogState extends State<DevelopDialog> {
         grade(1, 'Midtone gamma', factor: 1),
         grade(2, 'Input white', factor: 255),
       ];
-      case 2:
-        final start = 18 + curve * 5;
-        return [
-          choices(channels, curve, (i) => curve = i),
-          const SizedBox(height: 8),
-          LayoutBuilder(builder: (context, box) {
-            void drag(Offset point) {
-              final node = (4 * point.dx / box.maxWidth).round().clamp(0, 4).toInt();
-              final a = (1 - point.dy / 150).clamp(0.0, 1.0).toDouble();
-              change(draft.copyWith(grade: draft.grade.change(start + node, a)));
-            }
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanStart: (d) { checkpoint(); drag(d.localPosition); },
-              onPanUpdate: (d) => drag(d.localPosition),
-              onTapUp: (d) { checkpoint(); drag(d.localPosition); },
-              child: CustomPaint(size: Size(box.maxWidth, 150), painter: _CurvePainter(
-                v.sublist(start, start+5), [Theme.of(context).colorScheme.primary,
-                Colors.redAccent, Colors.green, Colors.blueAccent][curve],
-                Theme.of(context).colorScheme.outlineVariant)),
-            );
-          }),
-          const SizedBox(height: 14),
-          for (var i = 0; i < 5; i++) grade(start+i, '${channels[curve]} · ${i*25}% input', factor: 255),
-        ];
+      case 2: return curvesPanel();
+      case 10: return maskPanel();
       case 3: return [
         const Text('Channel preview only. Exports always include all three channels.'),
         choices(channels, channel, (i) { channel = i; schedule(now: true); }),
@@ -333,8 +320,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
   }
 
   Widget preview() => ColoredBox(color: Colors.black, child: Stack(fit: StackFit.expand, children: [
-    if (image != null) InteractiveViewer(transformationController: zoom, maxScale: 12,
-      child: Image.memory(image!, fit: BoxFit.contain, gaplessPlayback: true)),
+    if (image != null) imageCanvas(),
     if (working) const Align(alignment: Alignment.topCenter, child: LinearProgressIndicator()),
     if (error != null) Center(child: ColoredBox(color: Colors.black87, child: TextButton(
       onPressed: () => schedule(now: true), child: Text('$error · Retry')))),
@@ -351,18 +337,23 @@ class _DevelopDialogState extends State<DevelopDialog> {
   Widget tools() => Column(children: [
     SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(children: [
-        for (var i = 0; i < panels.length; i++)
+        for (final i in [0,10,2,5,6,1,3,4,7,8,if(widget.photo!=null)9])
           Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
-            label: Text(panels[i]), selected: panel == i, showCheckmark: false,
+            label: Text(panels[i],style:const TextStyle(fontSize:12)), selected: panel == i,
+            showCheckmark: false, avatar:Icon(const [Icons.wb_sunny_outlined,Icons.tune,
+              Icons.show_chart,Icons.layers_outlined,Icons.hdr_on,Icons.palette_outlined,
+              Icons.colorize,Icons.details,Icons.auto_awesome,Icons.crop,Icons.gradient][i],size:16),
             onSelected: (_) {
               setState(() {
+                final update = panel==10 || i==10 || channel!=0;
                 panel = i;
-                if (i != 3 && channel != 0) { channel = 0; schedule(now: true); }
+                if(i!=3)channel=0;
+                if(update)schedule(now:true);
               });
               if (scroll.hasClients) scroll.jumpTo(0);
             })),
       ])),
-    Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(12,4,12,16),
+    Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(14,6,14,16),
       children: [
         ...controls(),
         if (widget.photo != null && base.values.take(28).join(' ') !=
@@ -379,7 +370,17 @@ class _DevelopDialogState extends State<DevelopDialog> {
   ]);
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Theme(
+    data: Theme.of(context).copyWith(
+      textTheme: Theme.of(context).textTheme.copyWith(
+        bodyMedium: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize:12),
+        labelLarge: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize:12),
+        bodySmall: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize:11)),
+      sliderTheme: SliderTheme.of(context).copyWith(trackHeight:2,
+        padding:const EdgeInsets.symmetric(horizontal:10,vertical:8),
+        thumbShape:const RoundSliderThumbShape(enabledThumbRadius:6),
+        overlayShape:const RoundSliderOverlayShape(overlayRadius:12))),
+    child: Scaffold(
     appBar: AppBar(title: Text(widget.title, overflow: TextOverflow.ellipsis), actions: [
       IconButton(tooltip: 'Presets', icon: const Icon(Icons.bookmarks_outlined), onPressed: openPresets),
       IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: undo.isEmpty ? null : () => history(undo, redo)),
@@ -404,31 +405,5 @@ class _DevelopDialogState extends State<DevelopDialog> {
           finish(DevelopResult(draft, gain, export: true, base: base.copy())), child: const Text('Save & export')),
         FilledButton(onPressed: working ? null : () => finish(current), child: const Text('Apply')),
       ]))),
-  );
-}
-
-class _CurvePainter extends CustomPainter {
-  _CurvePainter(this.values, this.color, this.grid);
-  final List<double> values;
-  final Color color, grid;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final brush = Paint()..color = grid;
-    for (var i = 0; i <= 4; i++) {
-      final x = size.width*i/4, y = size.height*i/4;
-      canvas.drawLine(Offset(x,0),Offset(x,size.height),brush);
-      canvas.drawLine(Offset(0,y),Offset(size.width,y),brush);
-    }
-    canvas.drawLine(Offset(0,size.height),Offset(size.width,0),brush);
-    brush..color = color..strokeWidth = 2;
-    Offset? previous;
-    for (var i = 0; i < 5; i++) {
-      final point = Offset(i*size.width/4, (1-values[i].clamp(0.0,1.0).toDouble())*size.height);
-      if (previous != null) canvas.drawLine(previous,point,brush);
-      canvas.drawCircle(point,5,brush);
-      previous = point;
-    }
-  }
-  @override
-  bool shouldRepaint(_CurvePainter old) => old.values != values || old.color != color || old.grid != grid;
+  ));
 }

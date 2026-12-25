@@ -397,6 +397,21 @@ def project_test(lib):
         row=prefix+"2 9 0 1.25 0 0 0 0 "+" ".join(map(str,extended))
         assert lib.hdrer_editor_v1(paths[0],bytes(parent/"typed.png"),("input "+row).encode(),1,0,0)==0
         assert lib.hdrer_editor_v1(r,bytes(parent/"typed-project.png"),row.split("|")[1].encode(),0,1024,0)==0
+        # v3 smooth point curve and local inverted mask. A mask overlay is proof-only.
+        knots="3 0 0 .5 .72 1 1 0 0 0"
+        local="1 0 1 1 .5 .5 .25 .25 0 .4 1 -1 0 0 0 0 0 1 0"
+        v3=("3 0 0 0 0 0 0 0 "+" ".join(map(str,grade))+" "+knots+" "+local).encode()
+        v3path=parent/"mask-grade.png"
+        overlay=parent/"coverage.png"
+        assert lib.hdrer_editor_v1(r,bytes(v3path),v3,0,2048,0)==0
+        assert lib.hdrer_editor_v1(r,bytes(overlay),v3,0,2048,4)==0
+        plain=cv.imread(str(v3path),cv.IMREAD_UNCHANGED)
+        highlighted=cv.imread(str(overlay),cv.IMREAD_UNCHANGED)
+        assert np.any(plain!=highlighted)
+        center=(plain.shape[0]//2,plain.shape[1]//2)
+        np.testing.assert_array_equal(plain[center],highlighted[center])
+        assert lib.hdrer_editor_v1(r,bytes(parent/"broken.png"),v3[:-3],0,2048,0)!=0
+        assert lib.hdrer_editor_v1(paths[0],bytes(parent/"masked-input.png"),b"input "+prefix.encode()+v3,1,0,0)==0
         # Full editor schema: rotate the registered observations by 180 degrees
         # and mask the right half. Reference color/mask are exact at 180 degrees.
         ref=int((root/"register/size.txt").read_text().split()[2])
