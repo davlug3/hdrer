@@ -187,11 +187,16 @@ and feathering. Preview-only settings do not affect the saved recipe.
 
 ## Android still capture
 
-For RAW exposure brackets, select an OIS-capable rear camera with manual sensor
-control, AWB lock and video stabilization off. The app submits 2–7 tagged still
-requests as one Camera2 burst. OIS is enabled in preview and capture. Autofocus
-locks before the burst unless the lens has fixed focus or a manual distance
-was selected. All requests use AWB lock, fixed ISO and manual shutter times.
+For RAW exposure brackets, select a rear camera with manual sensor and RAW
+support. The app submits 2–7 tagged still requests as one Camera2 burst.
+The Exposure tab has an optional OIS toggle on lenses with both modes
+and result reporting; the choice applies to preview and capture. Lenses
+without OIS can bracket too. Video stabilization is explicitly disabled
+when the control is supported. Autofocus locks before the burst unless
+the lens has fixed focus or a manual distance was selected. All requests
+use fixed ISO and manual shutter times, plus AWB lock or a fixed white
+balance preset. Cameras without AWB lock require a fixed preset.
+Slider drags stay in the control; scroll from outside slider tracks.
 
 The app rounds EV offsets to the camera compensation step and clamps them
 to its index range when supported, then clamps times to sensor and frame

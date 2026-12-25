@@ -2,6 +2,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/capture_plan.dart';
 
 void main() {
+  test('manual RAW bracketing works irrespective of optical stabilization support', () {
+    for (final ois in [false, true]) {
+      expect(rawBurstCapabilityIssue({'rawBurst': true, 'ois': ois, 'awbLock': true}, 1), isNull);
+      expect(rawBurstCapabilityIssue({'rawBurst': true, 'ois': ois, 'awbLock': false}, 5), isNull);
+      expect(rawBurstCapabilityIssue({'rawBurst': true, 'ois': ois, 'awbLock': false}, 1),
+        contains('fixed preset'));
+      expect(rawBurstCapabilityIssue({'rawBurst': false, 'ois': ois, 'awbLock': true}, 1),
+        contains('manual RAW'));
+    }
+  });
+
   const sensor = SensorLimits(50, 1600, 100000, 1000000000, 5, true);
   List<int> plan({int iso=100, int ns=10000000, int count=3, int stops=2, bool stack=false}) =>
     sensor.exposures(iso:iso, baseNs:ns, count:count, stops:stops, stack:stack);

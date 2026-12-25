@@ -124,12 +124,20 @@ class _ResettableSliderState extends State<ResettableSlider> {
     behavior: HitTestBehavior.translucent,
     onPointerDown: onDown, onPointerMove: onMove,
     onPointerUp: onUp, onPointerCancel: onCancel,
-    child: Slider(
+    // Claim vertical drags starting on an enabled slider before an ancestor
+    // Scrollable can move the controls. Horizontal dragging and taps still
+    // belong to Flutter's Slider; scrolling elsewhere stays unchanged.
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onVerticalDragUpdate: widget.onChanged == null ? null : (_) {},
+      child: Slider(
       value: widget.value, min: widget.min, max: widget.max, divisions: widget.divisions,
       label: widget.label, semanticFormatterCallback: widget.semanticFormatterCallback,
       focusNode: widget.focusNode, onChangeStart: widget.onChangeStart,
       onChanged: widget.onChanged,
       onChangeEnd: widget.onChangeEnd == null ? null : finish,
+      ),
     ),
   ));
 }

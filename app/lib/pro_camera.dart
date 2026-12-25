@@ -284,7 +284,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         'aperture': s.aperture,
         'torch': s.torch,
         'zoom': s.zoom,
-        'ois': rawBracket ? supports('rawBurst') : s.ois,
+        'ois': supports('ois') && s.ois,
         'kelvin': s.kelvin,
         'tint': s.tint,
         'quality': s.quality,
@@ -496,7 +496,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     final allowed = math.min(widget.remaining, limits.maxFrames);
     try {
       if (rawBracket) {
-        if (!supports('rawBurst')) throw ArgumentError('Unsupported stabilized RAW burst.');
+        final issue = rawBurstCapabilityIssue(capabilities, s.awbMode);
+        if (issue != null) throw ArgumentError(issue);
         times = limits.rawBurstTimes(s.iso, s.ns, bracketOffsets,
             evMin: evMin, evMax: evMax, evStep: evStep);
       } else if (mode == 'single') {
@@ -646,6 +647,17 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (supports('ois'))
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Optical stabilization (OIS)'),
+                value: s.ois,
+                onChanged: busy ? null : (v) => update(() => s.ois = v),
+              )
+            else
+              const Text('OIS control unavailable on this lens',
+                style: TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
             if (mode == 'single' && supports('autoExposure'))
               SwitchListTile.adaptive(
                 dense: true,
@@ -694,15 +706,6 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               const Text(
                 'RAW uses full sensor; digital zoom disabled.',
                 style: TextStyle(fontSize: 12, color: StudioColors.textSecondary),
-              ),
-            if (supports('ois'))
-              SwitchListTile.adaptive(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Optical image stabilization (OIS)'),
-                subtitle: rawBracket ? const Text('Required during RAW exposure bracketing') : null,
-                value: rawBracket ? supports('rawBurst') : s.ois,
-                onChanged: busy || rawBracket ? null : (v) => update(() => s.ois = v),
               ),
             if (apertures.length > 1)
               DropdownButtonFormField<double>(
@@ -924,8 +927,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             if (rawBracket && supports('rawBurst'))
               Text(evStep > 0 && evMax > evMin
-                  ? 'OIS on · fixed ISO · EV rounded to ${evStep.toStringAsFixed(2)} within ${(evMin*evStep).toStringAsFixed(1)}…${(evMax*evStep).toStringAsFixed(1)}. Shutter limited by sensor.'
-                  : 'OIS on · fixed ISO · shutter limited by sensor.',
+                  ? '${supports('ois') ? (s.ois ? 'OIS on' : 'OIS off') : 'OIS unavailable'} · fixed ISO · EV rounded to ${evStep.toStringAsFixed(2)} within ${(evMin*evStep).toStringAsFixed(1)}…${(evMax*evStep).toStringAsFixed(1)}. Shutter limited by sensor.'
+                  : '${supports('ois') ? (s.ois ? 'OIS on' : 'OIS off') : 'OIS unavailable'} · fixed ISO · shutter limited by sensor.',
                 style: Theme.of(context).textTheme.bodySmall),
             if (mode == 'default' || mode == 'burst')
               _choices(
@@ -979,9 +982,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     final seq = _computeSequence(limits);
     final summary = seq.times == null
         ? rawBracket
-            ? supports('rawBurst')
-                ? 'Check EV values and frame count. Each shutter time must be distinct after clamping.'
-                : 'This camera lacks stabilized RAW bracketing. Choose another camera or Single photo.'
+            ? rawBurstCapabilityIssue(capabilities, s.awbMode) ??
+                'Check EV values and frame count. Each shutter time must be distinct after clamping.'
             : 'Invalid sequence. Check exposure, spacing, focus, or frame count.'
         : (mode == 'single' && s.autoExposure)
             ? 'Automatic single exposure'

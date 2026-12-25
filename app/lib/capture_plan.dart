@@ -1,5 +1,16 @@
 import 'dart:math' as math;
 
+/// RAW bracketing does not depend on OIS. Fixed WB is an alternative to AWB lock.
+String? rawBurstCapabilityIssue(Map<Object?, Object?> capabilities, int awbMode) {
+  if (capabilities['rawBurst'] != true) {
+    return 'This camera lacks manual RAW bracketing. Choose another camera or Single photo.';
+  }
+  if (awbMode == 1 && capabilities['awbLock'] != true) {
+    return 'AWB lock unavailable. Choose a fixed preset in WB & Color.';
+  }
+  return null;
+}
+
 class SensorLimits {
   final int minIso, maxIso, minNs, maxNs, maxFrames;
   final bool focus;

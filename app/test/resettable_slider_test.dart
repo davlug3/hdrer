@@ -3,6 +3,40 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/widgets/resettable_slider.dart';
 
 void main() {
+  testWidgets('slider gestures never drag the surrounding vertical scroll view', (tester) async {
+    final scroll = ScrollController();
+    var value = .3;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: StatefulBuilder(
+      builder: (context, setState) => SingleChildScrollView(
+        controller: scroll,
+        child: Column(children: [
+          const SizedBox(height: 100),
+          ResettableSlider(value: value, defaultValue: .3,
+            onChanged: (v) => setState(() => value = v)),
+          const SizedBox(height: 1000, width: double.infinity, key: ValueKey('scroll area')),
+        ]),
+      ),
+    ))));
+    final slider = find.byType(Slider);
+    await tester.drag(slider, const Offset(0, -90));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    final before = value;
+    final gesture = await tester.startGesture(tester.getCenter(slider));
+    await gesture.moveBy(const Offset(30, -4));
+    await tester.pump();
+    await gesture.moveBy(const Offset(100, -40));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(value, greaterThan(before));
+    expect(scroll.offset, 0);
+    await tester.dragFrom(const Offset(200, 300), const Offset(0, -150));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+    scroll.dispose();
+  });
+
   testWidgets('double tap restores specified default and commits it', (tester) async {
     var value = .8;
     final completed = <double>[];
