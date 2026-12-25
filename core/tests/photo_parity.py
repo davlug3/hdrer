@@ -432,6 +432,26 @@ def project_test(lib):
         np.testing.assert_array_equal(actual[3:],clean[3:])
         assert lib.hdrer_editor_v1(bytes(samples),bytes(parent/"invalid-key.png"),input3,1,0,16)!=0
         assert lib.hdrer_editor_v1(r,bytes(parent/"project-key.png"),recipe3,0,1024,16)==0
+        # Compose a color key with a spatial window. Matte and final render
+        # must use identical group algebra, including when a child is selected.
+        radial="0 1 0 .333333 .5 .14 1 0 .01 1 0 0 0 0 0 0 1 0"
+        group=("4 0 0 0 0 0 0 0 "+" ".join(map(str,neutral))+" 0 0 0 0 2 "+key+" "+radial+" -1 ")
+        def combined(op,mode):
+            target=parent/f"combined-{op}-{mode}.png"
+            recipe=b"input "+prefix.encode()+(group+str(op)).encode()
+            assert lib.hdrer_editor_v1(bytes(samples),bytes(target),recipe,1,512,mode)==0
+            return cv.imread(str(target),cv.IMREAD_UNCHANGED)[8,8::16]
+        union,subtract,intersect=(combined(op,16) for op in range(3))
+        # At patch centers the radial window selects patches 1 and 2.
+        assert np.all(union[:3]>65530) and np.all(union[3:]==0),union
+        assert np.all(subtract[0]>65530) and np.all(subtract[1:]==0),subtract
+        assert np.all(intersect[1:3]>65530) and np.all(intersect[[0,3,4,5]]==0),intersect
+        np.testing.assert_array_equal(combined(2,17),intersect)
+        final=combined(2,0)
+        assert np.all(final[1:3,2]<clean[1:3,2])
+        np.testing.assert_array_equal(final[[0,3,4,5]],clean[[0,3,4,5]])
+        assert lib.hdrer_editor_v1(bytes(samples),bytes(parent/"cycle.png"),
+            b"input "+prefix.encode()+(group.rstrip().rsplit(" ",1)[0]+" 3 2").encode(),1,512,16)!=0
         # Full editor schema: rotate the registered observations by 180 degrees
         # and mask the right half. Reference color/mask are exact at 180 degrees.
         ref=int((root/"register/size.txt").read_text().split()[2])

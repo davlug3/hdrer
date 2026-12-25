@@ -12,9 +12,28 @@ struct Grade {
     RGB gain{1,1,1};
     std::array<PointCurve,4> points;
     std::vector<LocalGrade> masks;
+    std::array<int,12> links{};
+    std::array<std::vector<size_t>,12> children;
     int overlay=-1;
+    int rootOf(int i)const{return links[i]<0?i:links[i]/3;}
+    double combinedWeight(size_t i,const RGB& c,double x,double y)const{
+        const auto& root=masks[i];
+        if(!root.p[1])return 0;
+        if(children[i].empty())return root.weight(c,x,y);
+        double w=root.weight(c,x,y,false);
+        for(size_t j:children[i]){
+            if(!masks[j].p[1])continue;
+            const double b=masks[j].weight(c,x,y);
+            switch(links[j]%3){
+                case 0:w=std::max(w,b);break;
+                case 1:w*=1-b;break;
+                case 2:w*=b;break;
+            }
+        }
+        return w*root.p[9];
+    }
     bool matte=false, sampleOnly=false;
-    bool extensions(std::istream& in){
+    bool extensions(std::istream& in,bool combined=false){
         for(auto& line:points){
             if(!line.read(in))return false;
             if(!line.knots.empty())enabled=curves=true;
@@ -23,10 +42,25 @@ struct Grade {
         if(!(in>>count)||count<0||count>12||count!=int(count))return false;
         masks.resize(int(count));
         for(auto& layer:masks)if(!layer.read(in))return false;
+        if(combined){
+            bool any=false;
+            for(size_t i=0;i<masks.size();++i){
+                double link;
+                if(!(in>>link)||!std::isfinite(link)||link<-1||link>=count*3||link!=int(link))return false;
+                links[i]=int(link);any|=link>=0;
+            }
+            if(!any)return false;
+            for(size_t i=0;i<masks.size();++i)if(links[i]>=0){
+                const int parent=links[i]/3;
+                if(size_t(parent)==i||links[parent]>=0)return false;
+                children[parent].push_back(i);
+            }
+        }
         if(count)enabled=true;
         return true;
     }
     Grade(){
+        links.fill(-1);
         v[1]=v[2]=1;
         for(int i=18;i<38;++i)v[i]=((i-18)%5)/4.;
     }
@@ -125,14 +159,15 @@ struct Grade {
             return c;
         }
         if(matte && overlay>=0 && size_t(overlay)<masks.size()){
-            const auto a=display::decode(masks[overlay].weight(c,(x+1)*.5,(y+1)*.5),0);
+            const auto a=display::decode(combinedWeight(rootOf(overlay),c,(x+1)*.5,(y+1)*.5),0);
             return {a,a,a};
         }
         const auto reference=c;
         double selection=0;
         for(size_t i=0;i<masks.size();++i){
-            double w=masks[i].weight(reference,(x+1)*.5,(y+1)*.5);
-            if(int(i)==overlay)selection=w;
+            if(links[i]>=0)continue;
+            double w=combinedWeight(i,reference,(x+1)*.5,(y+1)*.5);
+            if(overlay>=0&&size_t(overlay)<masks.size()&&int(i)==rootOf(overlay))selection=w;
             masks[i].apply(c,w);
         }
         if(selection>0){

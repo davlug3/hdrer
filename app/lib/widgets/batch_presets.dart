@@ -30,9 +30,13 @@ ImportedPhotoItem copySections(ImportedPhotoItem photo, DevelopmentSettings sour
     }
     grade=grade.withLine(i,line);
   }
-  grade=grade.withLayers(sections.contains('Masks')
-      ? [for(final a in source.grade.layers) [...a]..[9]=a[9]*amount]
-      : old.grade.layers);
+  final maskGrade = (sections.contains('Masks') ? source : old).grade;
+  grade=grade.withLayers([
+    for(var i=0;i<maskGrade.layers.length;i++)
+      if(sections.contains('Masks') && maskGrade.link(i)<0)
+        [...maskGrade.layers[i]]..[9]=maskGrade.layers[i][9]*amount
+      else maskGrade.layers[i],
+  ], links: maskGrade.maskLinks);
   final light=sections.contains('Light');
   final next=old.copyWith(grade:grade,ev:light?source.ev*amount:null,
     contrast:light?source.contrast*amount:null,highlights:light?source.highlights*amount:null,

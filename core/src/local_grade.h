@@ -91,7 +91,7 @@ struct LocalGrade {
     static double hue(const RGB& c,double hi,double d){
         return (hi==c[0]?(c[1]-c[2])/d:hi==c[1]?2+(c[2]-c[0])/d:4+(c[0]-c[1])/d)/6;
     }
-    double qualify(RGB c,double x,double y)const{
+    double qualify(RGB c,double x,double y,bool opacity=true)const{
         // Use the same display-encoded reference RGB shown by the picker.
         for(auto& v:c)v=display::encode(v,0);
         const auto bounds=std::minmax_element(c.begin(),c.end());
@@ -111,11 +111,11 @@ struct LocalGrade {
             const double distance=q[3]==1?std::sqrt(a*a+b*b):std::max(std::abs(a),std::abs(b));
             w*=smooth((1-distance)/std::max(.00001,q[9]));
         }
-        return w*p[9];
+        return w*(opacity?p[9]:1);
     }
-    double weight(const RGB& c,double x,double y)const{
+    double weight(const RGB& c,double x,double y,bool opacity=true)const{
         if(!p[1])return 0;
-        if(p[0]==5)return qualify(c,x,y);
+        if(p[0]==5)return qualify(c,x,y,opacity);
         const double dx=x-p[3],dy=y-p[4],u=(dx*cs+dy*sn)/p[5],v=(dy*cs-dx*sn)/p[6];
         const double f=std::max(.0001,p[8]);
         double w=1;
@@ -140,7 +140,7 @@ struct LocalGrade {
             if(p[15]>0)w*=smooth(1+(l-p[15])/(f*.25));
             if(p[16]<1)w*=smooth(1+(p[16]-l)/(f*.25));
         }
-        return (p[2]?1-w:w)*p[9];
+        return (p[2]?1-w:w)*(opacity?p[9]:1);
     }
     void apply(RGB& c,double w)const{
         if(w<=0)return;

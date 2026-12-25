@@ -84,9 +84,9 @@ extension _LocalTools on _DevelopDialogState {
   }
 
   List<List<double>> get layers => draft.grade.layers;
-  void putLayers(List<List<double>> values) {
+  void putLayers(List<List<double>> values, {List<int>? links}) {
     layer=values.isEmpty?0:layer.clamp(0,values.length-1).toInt();
-    change(draft.copyWith(grade:draft.grade.withLayers(values)));
+    change(draft.copyWith(grade:draft.grade.withLayers(values, links: links)));
   }
   void putLayer(List<double> a) => putLayers([...layers]..[layer]=List<double>.unmodifiable(a));
 
@@ -132,11 +132,17 @@ extension _LocalTools on _DevelopDialogState {
       }))));
   }
 
-  Future<void> addMask() async {
+  static const maskOperations = ['Add', 'Subtract', 'Intersect'];
+  List<int> get currentLinks => [for(var i=0;i<layers.length;i++) draft.grade.link(i)];
+  void combineMask(int parent, int operation) {
+    checkpoint();
+    putLayers(layers, links: currentLinks..[layer]=parent<0?-1:parent*3+operation);
+  }
+  Future<void> addMask({int parent=-1}) async {
     final kind=await showModalBottomSheet<int>(context:context,useSafeArea:true,isScrollControlled:true,
       builder:(c)=>SafeArea(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         const SizedBox(height:16),
-        Text('Add mask',style:Theme.of(c).textTheme.titleLarge),
+        Text(parent<0?'Add mask':'Combine with mask ${parent+1}',style:Theme.of(c).textTheme.titleLarge),
         for(final i in [5,0,1,4,2,3]) ListTile(
           leading:Icon(const [Icons.circle_outlined,Icons.gradient,Icons.light_mode,
             Icons.palette_outlined,Icons.brush,Icons.colorize][i],color:Theme.of(c).colorScheme.primary),
@@ -147,10 +153,11 @@ extension _LocalTools on _DevelopDialogState {
       ]))));
     if(!mounted||kind==null)return;
     checkpoint();
+    final links=[...currentLinks,parent<0?-1:parent*3+2];
     layer=layers.length;maskView=1;editingMask=true;erase=false;
     putLayers([...layers,kind==5?Grade.qualifier:<double>[
       kind.toDouble(),1,0,kind==3?0:.5,.5,kind==4 ? .04:kind==3 ? .09:.3,.3,0,.5,1,
-      0,0,0,0,0,kind==2 ? .5:0,1]]);
+      0,0,0,0,0,kind==2 ? .5:0,1]],links:links);
     if(scroll.hasClients)scroll.jumpTo(0);
   }
 
@@ -257,6 +264,9 @@ extension _LocalTools on _DevelopDialogState {
     final current=layers.isEmpty?null:layers[layer];
     final a=current;
     final kind=a?[0].toInt();
+    final grade=draft.grade;
+    final link=a==null?-1:grade.link(layer);
+    final parent=link<0?-1:link~/3;
     Widget control(int i,String label,{double? min,double? max,double reset=0,double factor=100,String unit=''}) {
       final lo=math.max(Grade.layerMin[i],i==16?a![15]:i==5 && kind==4 ? .002:Grade.layerMin[i]);
       final hi=math.min(Grade.layerMax[i],i==15?a![16]:i==5 && kind==4 ? .25:Grade.layerMax[i]);
@@ -267,21 +277,43 @@ extension _LocalTools on _DevelopDialogState {
       Tooltip(message:'Add mask',child:FilledButton.icon(
         style:FilledButton.styleFrom(backgroundColor:const Color(0xffffa817),
           foregroundColor:const Color(0xff11151b),minimumSize:const Size.fromHeight(44)),
-        onPressed:layers.length>=12?null:addMask,icon:const Icon(Icons.add),
+        onPressed:layers.length>=12?null:()=>addMask(),icon:const Icon(Icons.add),
         label:Text(layers.length>=12?'12 masks · limit reached':'Add mask'))),
       Row(children:[
         Expanded(child:DropdownButton<int>(value:layers.isEmpty?null:layer,isExpanded:true,
           hint:const Text('No masks yet'),items:[
             for(int i=0;i<layers.length;i++)DropdownMenuItem(value:i,
-              child:Text('${i+1} · ${_kinds[layers[i][0].toInt()]}${layers[i][1]==0?" · Off":""}')),
+              child:Text('${i+1} · ${_kinds[layers[i][0].toInt()]}${grade.link(i)>=0?" · ↳ ${grade.rootOf(i)+1}":""}${layers[i][1]==0?" · Off":""}',overflow:TextOverflow.ellipsis)),
           ],onChanged:(i){if(i!=null){redraw((){layer=i;erase=false;picker=0;});schedule();}})),
         if(a!=null) ...[
-          IconButton(tooltip:'Duplicate mask',onPressed:layers.length>=12?null:(){checkpoint();layer=layers.length;putLayers([...layers,a]);},icon:const Icon(Icons.copy)),
-          IconButton(tooltip:'Delete mask',onPressed:(){checkpoint();putLayers([...layers]..removeAt(layer));},icon:const Icon(Icons.delete_outline)),
+          IconButton(tooltip:'Duplicate selected mask shape',onPressed:layers.length>=12?null:(){checkpoint();final links=[...currentLinks,link];layer=layers.length;putLayers([...layers,a],links:links);},icon:const Icon(Icons.copy)),
+          IconButton(tooltip:grade.hasChildren(layer)?'Delete mask and detach combined shapes':'Delete mask',onPressed:(){checkpoint();change(draft.copyWith(grade:grade.removeLayer(layer)));},icon:const Icon(Icons.delete_outline)),
         ],
       ]),
       if(a==null)const Text('Choose HSL qualifier to sample a color, or use a window, gradient, luminance range or brush.'),
       if(a!=null)...[
+        Row(children:[
+          Expanded(child: OutlinedButton.icon(
+            onPressed:layers.length>=12?null:()=>addMask(parent:grade.rootOf(layer)),
+            icon:const Icon(Icons.add),label:const Text('Combine mask'))),
+          if (parent>=0) TextButton(onPressed:()=>combineMask(-1,0),child:const Text('Detach')),
+        ]),
+        if (!grade.hasChildren(layer) && layers.length>1)
+          DropdownButtonFormField<int>(
+            key:ValueKey('combine-$layer-$parent'),initialValue:parent,
+            decoration:const InputDecoration(labelText:'Combine with',isDense:true),
+            isExpanded:true,
+            items:[
+              const DropdownMenuItem(value:-1,child:Text('Independent correction')),
+              for(var i=0;i<layers.length;i++)
+                if(i!=layer && grade.link(i)<0)
+                  DropdownMenuItem(value:i,child:Text('Mask ${i+1} · ${_kinds[layers[i][0].toInt()]}')),
+            ],
+            onChanged:(v){if(v!=null)combineMask(v,link<0?2:link%3);}),
+        if(parent>=0) ...[
+          choices(maskOperations,link%3,(i)=>combineMask(parent,i)),
+          Text('Adjustments belong to mask ${parent+1}. Shapes combine in mask order.'),
+        ],
         Wrap(spacing:5,children:[
           for(final i in [1,2])FilterChip(label:Text(i==1?'Enabled':'Invert'),selected:a[i]==1,
             onSelected:(v){checkpoint();putLayer([...a]..[i]=v?1:0);}),
@@ -298,7 +330,7 @@ extension _LocalTools on _DevelopDialogState {
         if(kind==5)...qualifierPanel(a),
         if(kind==4) Text(a.length>=6161?'Brush full. Add another mask.':'Paint on the photo. Turn off Paint to zoom or pan.'),
         if(kind==0||kind==1) const Text('Drag on the photo to position. Turn off Position to zoom or pan.'),
-        control(9,'Opacity',reset:1,unit:'%'),
+        control(9,parent<0?'Opacity':'Mask strength',reset:1,unit:'%'),
         if(kind!=5)control(8,'Feather',reset:.5,unit:'%'),
         if(kind==4)control(5,'Brush size',reset:.04,unit:'%'),
         if(kind==3)...[control(3,'Hue',factor:360,unit:'°'),control(5,'Hue tolerance',max:.5,reset:.09,factor:360,unit:'°')],
@@ -309,11 +341,15 @@ extension _LocalTools on _DevelopDialogState {
           control(3,'Center X',reset:.5,unit:'%'),control(4,'Center Y',reset:.5,unit:'%'),
         ],
         if(kind!=5)...[control(15,'Luminance low',factor:255),control(16,'Luminance high',factor:255,reset:1)],
-        const Divider(),
-        if(kind==5)keySlider(a,28,'Local hue shift',factor:360,unit:'°'),
-        control(10,'Local exposure',min:-4,max:4,factor:1,unit:' EV'),
-        for(final e in {11:'Local contrast',12:'Local warmth',13:'Local tint',14:'Local saturation'}.entries)
-          control(e.key,e.value,min:-1,max:1),
+        if(parent<0)...[
+          const Divider(),
+          if(kind==5)keySlider(a,28,'Local hue shift',factor:360,unit:'°'),
+          control(10,'Local exposure',min:-4,max:4,factor:1,unit:' EV'),
+          for(final e in {11:'Local contrast',12:'Local warmth',13:'Local tint',14:'Local saturation'}.entries)
+            control(e.key,e.value,min:-1,max:1),
+        ] else
+          OutlinedButton(onPressed:(){redraw((){layer=parent;picker=0;erase=false;});schedule();},
+            child:Text('Edit correction for mask ${parent+1}')),
       ],
     ];
   }

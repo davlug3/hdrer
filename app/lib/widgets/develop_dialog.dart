@@ -404,7 +404,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
     bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        if (widget.photo != null) OutlinedButton(onPressed: working ? null : () =>
+        if (hasSource) OutlinedButton(onPressed: working ? null : () =>
           finish(DevelopResult(draft, gain, export: true, base: base.copy())), child: const Text('Save & export')),
         FilledButton(onPressed: working ? null : () => finish(current), child: const Text('Apply')),
       ]))),

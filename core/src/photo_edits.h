@@ -49,10 +49,10 @@ struct PhotoEdit {
             std::istringstream recipe(row.substr(separator+1));
             int version;double stops;
             if(!(recipe>>version>>stops>>tone)||!std::isfinite(stops)||std::abs(stops)>24||
-                tone<0||tone>5||(version<1||version>3))return false;
+                tone<0||tone>5||(version<1||version>4))return false;
             for(double& v:light)if(!(recipe>>v)||!std::isfinite(v)||std::abs(v)>10)return false;
             if(version>=2&&!grade.read(recipe))return false;
-            if(version==3&&!grade.extensions(recipe))return false;
+            if(version>=3&&!grade.extensions(recipe,version==4))return false;
             recipe>>std::ws;if(!recipe.eof())return false;
             graded=true;exposure=std::exp2(stops);
             row.resize(separator);

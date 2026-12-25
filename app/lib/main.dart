@@ -1103,7 +1103,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (!mounted || draft == null) return;
     final changedGain = draft.radianceEv != prior.radianceEv;
     final changedDisplay = draft.settings.nativeRecipe != angleDevelopment(group).nativeRecipe;
-    if (!changedGain && !changedDisplay) return;
+    if (!changedGain && !changedDisplay && !draft.export) return;
     final path = group.projectPath;
     final wasMerged = group.merged;
     setState(() {
@@ -1126,16 +1126,23 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     } else if (!changedGain && wasMerged && path != null) {
       await refreshDevelopment(path, draft.settings, group: group);
     }
+    if (mounted && draft.export && !taskFailed && group.merged && group.projectPath != null) {
+      await exportDeveloped(group.projectPath!, draft.settings, group.angleLabel);
+    }
   }
 
   Future<void> tunePanorama() async {
     if (busy) return;
     final path = stitchedOutputPath == null ? null : File(stitchedOutputPath!).parent.parent.path;
     final draft = await showDevelop(context, 'Panorama', panoramaDevelopment, project: path);
-    if (!mounted || draft == null || draft.settings.nativeRecipe == panoramaDevelopment.nativeRecipe) return;
+    if (!mounted || draft == null || (!draft.export &&
+        draft.settings.nativeRecipe == panoramaDevelopment.nativeRecipe)) return;
     setState(() => panoramaDevelopment = draft.settings);
     await persist();
-    if (mounted && path != null) await refreshDevelopment(path, draft.settings);
+    if (mounted && path != null) {
+      await refreshDevelopment(path, draft.settings);
+      if (mounted && draft.export && !taskFailed) await exportDeveloped(path, draft.settings, 'Panorama');
+    }
   }
 
   Future<void> developActive() async {
@@ -1147,7 +1154,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await tunePanorama(); return;
     }
     final draft = await showDevelop(context, 'Current result', DevelopmentSettings.readOrLegacy(path), project: path);
-    if (mounted && draft != null) await refreshDevelopment(path, draft.settings);
+    if (mounted && draft != null) {
+      await refreshDevelopment(path, draft.settings);
+      if (mounted && draft.export && !taskFailed) await exportDeveloped(path, draft.settings, 'Result');
+    }
   }
 
   Future<void> chooseDevelop() async {
@@ -1356,12 +1366,35 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   OutputTransfer outputTransfer = OutputTransfer.srgb;
   String? outputLut, outputIcc;
 
-  Future<void> exportQuality(int format) => task(() async {
-    final path = root;
+  Future<void> exportDeveloped(String path, DevelopmentSettings settings, String label) async {
+    if (!mounted || busy) return;
+    if (!await settings.previewMatches(path)) {
+      if (mounted) setState(() {status = 'Developed result is not ready. Retry Apply before exporting.'; taskFailed = true;});
+      return;
+    }
+    if (!mounted) return;
+    final format = await showDialog<int>(context: context, builder: (c) => SimpleDialog(
+      title: const Text('Export edited image'),
+      children: [
+        SimpleDialogOption(onPressed:()=>Navigator.pop(c,0),child:const Text('PNG · 16-bit sRGB')),
+        SimpleDialogOption(onPressed:()=>Navigator.pop(c,1),child:const Text('TIFF · 16-bit, current output color settings')),
+      ],
+    ));
+    if (!mounted || format == null) return;
+    final stem = '${label.replaceAll(RegExp(r"[^a-zA-Z0-9_-]"), "-")}-edited-${DateTime.now().millisecondsSinceEpoch}';
+    if (format == 0) {
+      await exportFile('preview/preview.png', project:path, targetName:'$stem.png');
+    } else {
+      await exportQuality(1, project:path, targetName:'$stem.tiff');
+    }
+  }
+
+  Future<void> exportQuality(int format, {String? project, String? targetName}) => task(() async {
+    final path = project ?? root;
     if(path == null) throw StateError('No active result.');
     final folder = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose export folder');
     if(folder == null) return;
-    final target = File('$folder/${format == 0 ? "linear.exr" : "image16.tiff"}');
+    final target = File('$folder/${targetName ?? (format == 0 ? "linear.exr" : "image16.tiff")}');
     if(await target.exists()) throw StateError('Destination exists. Choose another folder.');
     final scratch = await Directory.systemTemp.createTemp('hdrer-export-');
     try {
@@ -1377,10 +1410,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       DiagnosticLog.event('export', 'Saved ${await target.length()} bytes');
       if(mounted) setState(() => status = 'Exported ${target.path}');
     } finally { await scratch.delete(recursive:true); }
-  }, label: 'Exporting image');
+  }, label: 'Exporting image', protectRender: true);
 
-  Future<void> exportFile(String name) => task(() async {
-    final path = root;
+  Future<void> exportFile(String name, {String? project, String? targetName}) => task(() async {
+    final path = project ?? root;
     if (path == null) { throw StateError('Open or run a project first.'); }
 
     final source = File('$path/$name');
@@ -1388,7 +1421,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final folder = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose export folder');
     if (folder == null) { return; }
 
-    final target = File('$folder/${name.split('/').last}');
+    final target = File('$folder/${targetName ?? name.split('/').last}');
     if (await target.exists()) throw StateError('Destination exists. Choose another folder.');
     await target.create(exclusive: true);
     try { await source.openRead().pipe(target.openWrite()); } catch (_) { await target.delete(); rethrow; }

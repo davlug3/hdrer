@@ -10,6 +10,26 @@ import 'package:hdrer_studio/widgets/batch_presets.dart';
 import 'package:hdrer_studio/widgets/organize_modal.dart';
 
 void main() {
+  test('combined masks round trip, remap on deletion and preserve preset geometry', () {
+    final radial=<double>[0,1,0,.5,.5,.3,.3,0,.5,1,1,0,0,0,0,0,1];
+    final g=Grade.neutral.withLayers([radial,Grade.qualifier],links:[-1,2]);
+    final settings=DevelopmentSettings(grade:g);
+    expect(settings.nativeRecipe.startsWith('4 '),isTrue);
+    expect(DevelopmentSettings.parse(settings.nativeRecipe).grade.maskLinks,[-1,2]);
+    expect(DevelopmentSettings.fromJson(settings.toJson()).nativeRecipe,settings.nativeRecipe);
+    expect(g.change(7,.5).maskLinks,[-1,2]);
+    expect(g.removeLayer(0).link(0),-1);
+    expect(g.removeLayer(1).combined,isFalse);
+    expect(()=>g.withLayers(g.layers,links:[3,2]),throwsFormatException);
+    final photo=ImportedPhotoItem(path:'a',angleLabel:'Angle 1',exposureLabel:'0');
+    final copied=copySections(photo,settings,null,{'Masks'},.5).rendition.grade;
+    expect(copied.maskLinks,[-1,2]);
+    expect(copied.layers[0][9],.5);
+    expect(copied.layers[1][9],1);
+    expect(copySections(photo,settings,null,{'Light'},1).rendition.grade.combined,isFalse);
+  });
+
+
   test('HSL qualifiers survive preset and workspace round trips', () {
     final a=[...Grade.qualifier]..[20]=2.0..[28]=.1;
     final settings=DevelopmentSettings(grade:Grade.neutral.withLayers([a]));
