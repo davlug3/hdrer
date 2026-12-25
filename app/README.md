@@ -2,7 +2,7 @@
 
 Shared Flutter UI and Dart FFI client for the existing HDRer C ABI. This branch is experimental: no replacement of the existing native apps yet.
 
-The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with reviewed angle assignments and **Use groups**), a Lightroom-style pre-process edit view (`PhotoEditView`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
+The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with reviewed angle assignments and **Use groups**), a unified input and output editor (`DevelopDialog`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
 
 Remaining: physical Android/iOS device validation (including real-camera RAW brackets, moving subjects, memory limits, and timing), iOS CI runner symbol verification, automatic photo grouping polish, additional tests, and signed release installation validation. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
 
@@ -184,3 +184,13 @@ and legacy base corrections transfer between input photos, and radiance gain
 transfers between angles. Applying a preset can be undone before Apply.
 Merge presets separately store the algorithm, alignment, motion tolerance
 and feathering. Preview-only settings do not affect the saved recipe.
+
+## Android still capture
+
+The camera worker pairs Image.timestamp with SENSOR_TIMESTAMP from the final
+still result. Either callback can arrive first. A second HandlerThread writes
+DNG/JPEG and JSON sidecars. A bracket advances after each file pair is saved,
+keeping one still request active. A missing result or image times out after
+the requested exposure plus 15 seconds. Closing during a write lets that
+writer finish before releasing the reader. Test disconnects, storage errors,
+long exposures and focus brackets on Camera2 hardware before relying on them.

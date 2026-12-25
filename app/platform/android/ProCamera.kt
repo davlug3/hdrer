@@ -16,6 +16,7 @@ import io.flutter.plugin.common.*
 import io.flutter.plugin.platform.*
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 
 private const val CAMERA = "hdrer/pro-camera"
@@ -58,6 +59,23 @@ class MainActivity : FlutterActivity() {
         val firstAttachment = RenderBackground.attach(this, flutterEngine)
         val app = applicationContext
         RenderBackground.install(app, flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/diagnostics").setMethodCallHandler { call, reply ->
+            if (call.method != "previousExit") { reply.notImplemented(); return@setMethodCallHandler }
+            try {
+                val am = app.getSystemService(android.app.ActivityManager::class.java)
+                val exit = if (Build.VERSION.SDK_INT >= 30)
+                    am?.getHistoricalProcessExitReasons(app.packageName, 0, 1)?.firstOrNull()
+                else null
+                reply.success(if (Build.VERSION.SDK_INT >= 30 && exit != null) mapOf(
+                    "timestamp" to exit.timestamp,
+                    "reason" to exit.reason,
+                    "status" to exit.status,
+                    "pssKiB" to exit.pss,
+                    "rssKiB" to exit.rss,
+                    "importance" to exit.importance
+                ) else null)
+            } catch (e: Exception) { reply.error("diagnostics", e.message, null) }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/resources").setMethodCallHandler { call, reply ->
             if (call.method != "sample") { reply.notImplemented(); return@setMethodCallHandler }
             try {
@@ -73,6 +91,8 @@ class MainActivity : FlutterActivity() {
                     metrics["totalRam"] = mem.totalMem
                     metrics["availableRam"] = mem.availMem
                 }
+                metrics["nativeHeapBytes"] = Debug.getNativeHeapAllocatedSize()
+                metrics["lowMemory"] = mem.lowMemory
                 metrics.putAll(readGpuStats())
                 reply.success(metrics)
             } catch (e: Exception) { reply.error("resources", e.message, null) }
@@ -102,6 +122,7 @@ class MainActivity : FlutterActivity() {
 /** Read GPU utilization from sysfs. Tries Qualcomm KGSL paths first, then generic devfreq. */
 private fun readGpuStats(): Map<String, Any> {
     val result = mutableMapOf<String, Any>()
+    // Qualcomm KGSL: read gpu_busy_percentage directly
     val kgslBusyPaths = listOf(
         "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
         "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_busy_percentage"
@@ -113,6 +134,7 @@ private fun readGpuStats(): Map<String, Any> {
             break
         }
     }
+    // If no busy % found, try devfreq cur/max frequency ratio
     if (!result.containsKey("gpuBusyPercent")) {
         val devfreqDirs = listOf(
             "/sys/class/devfreq",
@@ -162,8 +184,30 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var reader: ImageReader? = null
     private var surface: Surface? = null
     private var pending: MethodChannel.Result? = null
-    private var frame: Image? = null
-    private var metadata: TotalCaptureResult? = null
+    private val ioThread = HandlerThread("HDRer capture I/O", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+    private val io = Handler(ioThread.looper)
+    // Both callbacks and all cross-map transitions run on worker. Only a
+    // detached pair is handed to io. One still at a time bounds RAW memory.
+    private val images = ConcurrentHashMap<Long, Image>()
+    private val results = ConcurrentHashMap<Long, TotalCaptureResult>()
+    private var waiting = false
+    private var shot = 0L
+    private val deadline = Runnable {
+        if (!closed && pending != null) fail("Camera timed out waiting for a capture or its matching metadata.")
+    }
+
+    private fun armTimeout(exposureNs: Long) {
+        worker.removeCallbacks(deadline)
+        worker.postDelayed(deadline, 15000L + exposureNs / 1000000L)
+    }
+
+    private fun clearPairs() {
+        waiting = false
+        worker.removeCallbacks(deadline)
+        for (image in images.values) runCatching { image.close() }
+        images.clear()
+        results.clear()
+    }
     private var authorized = false
     private var selectedId: String? = null
     private var captureFormat = ImageFormat.RAW_SENSOR
@@ -240,6 +284,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     init {
         view.surfaceTextureListener = this
         channel.setMethodCallHandler { call, result ->
+            if (closed && call.method != "close") {
+                result.error("closed", "Camera closed.", null)
+                return@setMethodCallHandler
+            }
             when (call.method) {
                 "monitor" -> {
                     if (closed) result.error("closed", "Camera closed.", null)
@@ -254,6 +302,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     result.success(cameras())
                 } catch (e: Exception) { result.error("camera", e.message, null) }
                 "start" -> {
+                    if (opening || pending != null) {
+                        result.error("busy", "Camera is already starting or open.", null)
+                        return@setMethodCallHandler
+                    }
                     selectedId = call.argument<String>("cameraId")
                     pending = result
                     activity.authorize { ok ->
@@ -324,9 +376,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 }
                                 sequenceFocus = points
                                 sequenceIso = gains
-                                frame?.close()
-                                frame = null
-                                metadata = null
+                                clearPairs()
                                 saved.clear()
                                 sequence = requestedTimes
                                 orientation = when (rotation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
@@ -340,6 +390,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                     awbLock = true
                                 }
                                 pending = result
+                                armTimeout(shutter)
                                 // Stop unlocked preview requests from interleaving with the bracket.
                                 session!!.stopRepeating()
                                 // Apply sequence locks before the first still request.
@@ -360,23 +411,41 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         }
     }
 
-    private fun shutdown() {
+    // Called on main. The reader owns acquired buffers even after the
+    // camera session closes, so retire it only after the last writer exits.
+    private fun shutdown(reason: String? = null) {
         if (closed) return
         closed = true
         worker.post {
-            pending?.error("closed", "Camera closed.", null)
+            val reply = pending
             pending = null
-            frame?.close()
-            session?.close()
-            device?.close()
-            reader?.close()
-            surface?.release()
+            clearPairs()
+            runCatching { reader?.setOnImageAvailableListener(null, null) }
+            runCatching { session?.close() }
+            runCatching { device?.close() }
+            runCatching { surface?.release() }
+            session = null
+            device = null
+            surface = null
+            val retired = reader
+            reader = null
+            io.post {
+                runCatching { retired?.close() }
+                ioThread.quitSafely()
+            }
             thread.quitSafely()
+            reply?.error(if (reason == null) "closed" else "capture",
+                reason ?: "Camera closed.", null)
         }
     }
 
     private fun fail(reason: String) {
-        main.post { if (!closed) { channel.invokeMethod("failed", reason); shutdown() } }
+        main.post {
+            if (!closed) {
+                shutdown(reason)
+                channel.invokeMethod("failed", reason)
+            }
+        }
     }
 
     private fun rotation() = (sensorAngle - activity.windowManager.defaultDisplay.rotation*90 + 360) % 360
@@ -431,17 +500,26 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 it.setOnImageAvailableListener({ source ->
                     if (!closed) try {
                         val image = source.acquireNextImage() ?: return@setOnImageAvailableListener
-                        if (pending == null || sequence.isEmpty() || saved.size >= sequence.size) {
-                            image.close()
-                        } else if (frame != null) {
-                            image.close()
-                            fail("Unexpected RAW frame.")
-                        } else { frame = image; savePair() }
-                    } catch (e: Exception) { fail(e.message ?: "Cannot read RAW frame.") }
+                        var retained = false
+                        try {
+                            if (!waiting || pending == null) return@setOnImageAvailableListener
+                            val timestamp = image.timestamp
+                            if (images.putIfAbsent(timestamp, image) != null) return@setOnImageAvailableListener
+                            retained = true
+                            match(timestamp)
+                        } finally {
+                            if (!retained) image.close()
+                        }
+                    } catch (e: Exception) { fail(e.message ?: "Cannot acquire camera frame.") }
                 }, worker)
             }
             manager.openCamera(id,object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    // The open callback can arrive after disposal. Main stays
+                    // alive even when the camera worker has already quit.
+                    if (closed || !worker.post { configure(camera) }) camera.close()
+                }
+                private fun configure(camera: CameraDevice) {
                     if (closed) { camera.close(); return }
                     device = camera
                     try {
@@ -476,7 +554,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 }
                 override fun onDisconnected(camera: CameraDevice) { camera.close(); fail("Camera disconnected.") }
                 override fun onError(camera: CameraDevice, error: Int) { camera.close(); fail("Camera error $error") }
-            },worker)
+            },main)
         } catch (e: Exception) { fail(e.message ?: "Camera unavailable.") }
     }
 
@@ -539,6 +617,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     private fun next() {
         if (closed || pending == null) return
+        armTimeout(sequence[saved.size])
         val positions = sequenceFocus
         if (positions != null) {
             val target = (1f-positions[saved.size])*minFocus
@@ -573,44 +652,114 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     private fun captureStill() {
         if (closed || pending == null) return
-        try { session!!.capture(request(sequence[saved.size],true,sequenceIso[saved.size]),object : CameraCaptureSession.CaptureCallback() {
-            override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) =
-                fail("Exposure failed. Check saved captures.")
-            override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
-                if (!closed) { metadata = data; savePair() }
-            }
-        },worker) } catch (e: Exception) { fail(e.message ?: "Still capture failed.") }
+        val index = saved.size
+        val ticket = ++shot
+        waiting = true
+        armTimeout(sequence[index])
+        try {
+            session!!.capture(request(sequence[index], true, sequenceIso[index]),
+                object : CameraCaptureSession.CaptureCallback() {
+                    private fun current() = !closed && waiting && ticket == shot
+                    override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                        if (current()) fail("Exposure failed (reason ${f.reason}). Check saved captures.")
+                    }
+                    override fun onCaptureSequenceAborted(s: CameraCaptureSession, sequenceId: Int) {
+                        if (current()) fail("Capture sequence aborted.")
+                    }
+                    override fun onCaptureBufferLost(s: CameraCaptureSession, r: CaptureRequest,
+                                                     target: Surface, frameNumber: Long) {
+                        if (current()) fail("Lost still image buffer for frame $frameNumber.")
+                    }
+                    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
+                        if (!current()) return
+                        val timestamp = data.get(CaptureResult.SENSOR_TIMESTAMP)
+                            ?: return fail("Still result has no sensor timestamp.")
+                        results.putIfAbsent(timestamp, data)
+                        match(timestamp)
+                    }
+                }, worker)
+        } catch (e: Exception) { fail(e.message ?: "Still capture failed.") }
     }
 
-    private fun savePair() {
-        val image = frame ?: return
-        val result = metadata ?: return
-        frame = null
-        metadata = null
-        val extension = if (captureFormat == ImageFormat.JPEG) "jpg" else "dng"
-        val output = File(folder, "frame-${saved.size+1}.$extension")
-        val tmp = File(folder, "frame.part")
-        try {
-            image.use {
-                require(result.get(CaptureResult.SENSOR_TIMESTAMP) == image.timestamp) { "RAW timestamp mismatch." }
-                require(tmp.createNewFile() && !output.exists())
-                if (captureFormat == ImageFormat.RAW_SENSOR) {
-                    DngCreator(info,result).use { dng ->
-                        dng.setOrientation(orientation)
-                        FileOutputStream(tmp).use { stream -> dng.writeImage(stream,image); stream.fd.sync() }
-                    }
-                } else {
-                    val bytes = image.planes[0].buffer
-                    FileOutputStream(tmp).use { stream ->
-                        val outputChannel = stream.channel
-                        while (bytes.hasRemaining()) outputChannel.write(bytes)
-                        stream.fd.sync()
+    private fun match(timestamp: Long) {
+        if (!waiting || closed) return
+        val result = results[timestamp] ?: return
+        val image = images.remove(timestamp) ?: return
+        results.remove(timestamp)
+        clearPairs()
+        val index = saved.size
+        val accepted = io.post {
+            try {
+                val path = writeFrame(index, image, result)
+                if (closed) return@post
+                val verified = sequenceFocus?.let { focusMatches(result,(1f-it[index])*minFocus) } ?: true
+                val stabilized = !ois || result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) ==
+                    CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON
+                worker.post {
+                    if (!closed && pending != null) {
+                        saved.add(path)
+                        when {
+                            !verified -> fail("Focus moved during capture. Original saved; bracket is incomplete.")
+                            !stabilized -> fail("OIS was not confirmed. Original saved; capture is incomplete.")
+                            saved.size < sequence.size -> next()
+                            else -> {
+                                val reply = pending
+                                pending = null
+                                reply?.success(saved.toList())
+                            }
+                        }
                     }
                 }
-                require(tmp.renameTo(output))
+            } catch (e: Exception) {
+                fail("Cannot save frame ${index+1}. ${e.message ?: e.javaClass.simpleName}")
+            } catch (_: OutOfMemoryError) {
+                fail("Not enough memory to save the camera frame.")
             }
-            require(output.exists() && output.length() > 0L) { "Empty camera output." }
-            val sidecar = File(folder, "frame-${saved.size+1}.json")
+        }
+        if (!accepted) {
+            image.close()
+            fail("Capture writer is unavailable.")
+        }
+    }
+
+    // The writer exclusively owns image, including when the view is disposed.
+    // Release native resources before syncing metadata or starting another shot.
+    private fun writeFrame(index: Int, image: Image, result: TotalCaptureResult): String {
+        var temporary: File? = null
+        try {
+            val output: File
+            val tmp: File
+            var stream: FileOutputStream? = null
+            try {
+                var creator: DngCreator? = null
+                try {
+                    val extension = if (captureFormat == ImageFormat.JPEG) "jpg" else "dng"
+                    output = File(folder, "frame-${index+1}.$extension")
+                    require(!output.exists()) { "Capture already exists." }
+                    tmp = File.createTempFile("capture-", ".part", folder)
+                    temporary = tmp
+                    val out = FileOutputStream(tmp)
+                    stream = out
+                    if (captureFormat == ImageFormat.RAW_SENSOR) {
+                        val dng = DngCreator(info, result)
+                        creator = dng
+                        dng.setOrientation(orientation)
+                        dng.writeImage(out, image)
+                    } else {
+                        val bytes = image.planes[0].buffer
+                        while (bytes.hasRemaining()) out.channel.write(bytes)
+                    }
+                } finally {
+                    try { creator?.close() } finally { image.close() }
+                }
+                checkNotNull(stream).fd.sync()
+            } finally {
+                stream?.close()
+            }
+            require(tmp.length() > 0L) { "Empty camera output." }
+            require(!output.exists() && tmp.renameTo(output)) { "Cannot commit captured image." }
+            temporary = null
+            val sidecar = File(folder, "frame-${index+1}.json")
             val record = JSONObject()
                 .put("schema", 1)
                 .put("file", output.name)
@@ -620,8 +769,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("actualIso", result.get(CaptureResult.SENSOR_SENSITIVITY))
                 .put("actualAperture", result.get(CaptureResult.LENS_APERTURE)?.toDouble())
                 .put("focusDiopters", result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.toDouble())
-                .put("requestedIso", if (autoExposure) JSONObject.NULL else sequenceIso[saved.size])
-                .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[saved.size])
+                .put("requestedIso", if (autoExposure) JSONObject.NULL else sequenceIso[index])
+                .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[index])
                 .put("automaticExposure", autoExposure)
                 .put("requestedZoom", zoom.toDouble())
                 .put("actualCropRegion", result.get(CaptureResult.SCALER_CROP_REGION)?.flattenToString())
@@ -629,24 +778,22 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("actualOisMode", result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE))
                 .put("focusDistanceCalibration", info.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION))
                 .put("lensState", result.get(CaptureResult.LENS_STATE))
-                .put("requestedFocusPosition", sequenceFocus?.get(saved.size)?.toDouble())
-                .put("focusVerified", sequenceFocus?.let { focusMatches(result,(1f-it[saved.size])*minFocus) })
-            require(sidecar.createNewFile()) { "Capture metadata already exists." }
-            FileOutputStream(sidecar).use { stream ->
+                .put("requestedFocusPosition", sequenceFocus?.get(index)?.toDouble())
+                .put("focusVerified", sequenceFocus?.let { focusMatches(result,(1f-it[index])*minFocus) })
+            val metadataFile = File.createTempFile("metadata-", ".part", folder)
+            temporary = metadataFile
+            FileOutputStream(metadataFile).use { stream ->
                 stream.write(record.toString().toByteArray(Charsets.UTF_8))
                 stream.fd.sync()
             }
-            val verified = sequenceFocus?.let { focusMatches(result,(1f-it[saved.size])*minFocus) } ?: true
-            saved.add(output.canonicalPath)
-            if (!verified) { fail("Focus moved during capture. Original saved; bracket is incomplete."); return }
-            if (ois && result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) != CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON) {
-                fail("Requested OIS was not confirmed by the camera. Original saved; capture is incomplete."); return
+            require(!sidecar.exists() && metadataFile.renameTo(sidecar)) {
+                "Image saved but metadata could not be committed."
             }
-            if (saved.size == sequence.size) {
-                pending?.success(saved.toList())
-                pending = null
-            } else next()
-        } catch (e: Exception) { tmp.delete(); fail(e.message ?: "Cannot save RAW exposure.") }
+            temporary = null
+            return output.canonicalPath
+        } finally {
+            temporary?.delete()
+        }
     }
 }
 
