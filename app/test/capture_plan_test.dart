@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/capture_plan.dart';
 
 void main() {
+  test('RAW metadata warnings distinguish AWB and video stabilization', () {
+    expect(bracketWarnings({'requestedAwbLock':false,'awbLocked':false,'videoStabilization':0},1),isEmpty);
+    expect(bracketWarnings({'requestedAwbLock':true,'awbLocked':false},2).single,contains('unlocked'));
+    expect(bracketWarnings({'videoStabilization':1},3).single,contains('Video stabilization'));
+    expect(bracketWarnings({'requestedAwbMode':5,'actualAwbMode':1},1).single,contains('mode differs'));
+  });
   test('standard manual stops respect sensor limits and snap old preferences', () {
     final iso = exposureStops(87, 1090, iso: true);
     expect(iso.take(4), [100,125,160,200]);

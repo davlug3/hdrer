@@ -136,3 +136,16 @@ List<int> exposureStops(int low, int high, {required bool iso}) {
 
 int closestStop(List<int> stops, int value) => stops.reduce((a,b) =>
     value * value.toDouble() > a * b.toDouble() ? b : a);
+
+List<String> bracketWarnings(Map record, int frame) {
+  final video = record['videoStabilization'];
+  final actual = record['actualAwbMode'];
+  return [
+    if (record['requestedAwbLock'] == true && record['awbLocked'] == false)
+      'Frame $frame · Auto white balance reported unlocked',
+    if (actual != null && actual != record['requestedAwbMode'])
+      'Frame $frame · White balance mode differs from request',
+    if (video != null && video != 0)
+      'Frame $frame · Video stabilization reported active (mode $video)',
+  ];
+}

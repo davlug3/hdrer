@@ -485,9 +485,40 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         'Saved $got ${s.format} frames in ${clock.elapsedMilliseconds} ms (${files.map((p) => File(p).lengthSync()).fold<int>(0, (a, b) => a + b)} bytes)',
       );
       DiagnosticLog.resources();
+      final warnings = <String>[];
+      if (rawBracket) {
+        for (var i = 1; i <= got; i++) {
+          try {
+            final record = jsonDecode(await File('${dir.path}/frame-$i.json').readAsString()) as Map;
+            warnings.addAll(bracketWarnings(record, i));
+          } catch (_) {
+            warnings.add('Frame $i · Could not verify camera metadata');
+          }
+        }
+        if (warnings.isNotEmpty) DiagnosticLog.event('camera', warnings.join(' | '));
+      }
       if (mounted && !closed) {
         closeCamera();
         activity.close();
+        if (warnings.isNotEmpty) {
+          final use = await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: Text('$got DNGs saved'),
+              scrollable: true,
+              content: Text('${warnings.join("\n")}\n\nColor or framing may vary. Originals are in Saved captures.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep only')),
+                FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Import anyway')),
+              ],
+            ),
+          );
+          if (!mounted) return;
+          if (use != true) {
+            Navigator.pop(context);
+            return;
+          }
+        }
         if (focuses != null) {
           await showDialog<void>(
             context: context,

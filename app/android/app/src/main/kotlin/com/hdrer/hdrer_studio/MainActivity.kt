@@ -830,17 +830,12 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 if (closed) return@post
                 val verified = sequenceFocus?.let { focusMatches(result,(1f-it[index])*minFocus) } ?: true
                 val stabilized = oisMatches(result)
-                val lockLost = burst && ((awbLock && result.get(CaptureResult.CONTROL_AWB_LOCK) == false) ||
-                    result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)?.let {
-                        it != CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-                    } == true)
                 worker.post {
                     if (!closed && pending != null) {
                         saved[index] = path
                         when {
                             !verified -> fail("Focus moved during capture. Original saved; bracket is incomplete.")
                             !stabilized -> fail("Requested OIS state was not confirmed. Original saved; capture is incomplete.")
-                            lockLost -> fail("Stabilization or white balance changed during capture.")
                             saved.size == sequence.size -> {
                                 val reply = pending
                                 pending = null
@@ -906,6 +901,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("cameraId", selectedId)
                 .put("bracketIndex", index)
                 .put("bracketEv", bracketEv.getOrNull(index))
+                .put("requestedAwbLock", awbLock)
+                .put("requestedAwbMode", awbMode)
+                .put("actualAwbMode", result.get(CaptureResult.CONTROL_AWB_MODE))
                 .put("awbLocked", result.get(CaptureResult.CONTROL_AWB_LOCK))
                 .put("afState", result.get(CaptureResult.CONTROL_AF_STATE))
                 .put("videoStabilization", result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE))
