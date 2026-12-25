@@ -187,10 +187,21 @@ and feathering. Preview-only settings do not affect the saved recipe.
 
 ## Android still capture
 
-The camera worker pairs Image.timestamp with SENSOR_TIMESTAMP from the final
-still result. Either callback can arrive first. A second HandlerThread writes
-DNG/JPEG and JSON sidecars. A bracket advances after each file pair is saved,
-keeping one still request active. A missing result or image times out after
-the requested exposure plus 15 seconds. Closing during a write lets that
-writer finish before releasing the reader. Test disconnects, storage errors,
-long exposures and focus brackets on Camera2 hardware before relying on them.
+For RAW exposure brackets, select an OIS-capable rear camera with manual sensor
+control, AWB lock and video stabilization off. The app submits 2–7 tagged still
+requests as one Camera2 burst. OIS is enabled in preview and capture. Autofocus
+locks before the burst unless the lens has fixed focus or a manual distance
+was selected. All requests use AWB lock, fixed ISO and manual shutter times.
+
+The app rounds EV offsets to the camera compensation step and clamps them
+to its index range when supported, then clamps times to sensor and frame
+duration limits. The UI shows the planned shutter times. Duplicate exposures
+are rejected. With no AE compensation range, only manual sensor limits apply.
+Focus stacks still wait for lens movement between shots.
+
+The RAW ImageReader allows nine acquired images (seven plus two spare).
+The camera handler matches sensor timestamps. One background writer saves
+DNGs and JSON, then Flutter receives paths in bracket order. Unmatched buffers
+expire after the exposure budget plus 15 seconds. Closing drains queued writes
+before releasing the reader. Buffers can require substantial camera memory.
+Actual OIS, focus, burst timing and peak memory need physical device testing.

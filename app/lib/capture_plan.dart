@@ -17,6 +17,27 @@ class SensorLimits {
     return limits;
   }
 
+  /// Match Camera2 compensation quantization (ties toward positive infinity).
+  /// Use manual shutter bracketing when compensation is unavailable.
+  List<int> rawBurstTimes(int iso, int baseNs, List<double> offsets,
+      {required int evMin, required int evMax, required double evStep}) {
+    if (iso < minIso || iso > maxIso || baseNs < minNs || baseNs > maxNs ||
+        offsets.length < 2 || offsets.length > maxFrames || offsets.length > 7 ||
+        offsets.any((ev) => !ev.isFinite || ev.abs() > 16)) {
+      throw ArgumentError('Invalid RAW burst.');
+    }
+    final times = offsets.map((ev) {
+      final applied = evMax > evMin && evStep.isFinite && evStep > 0
+          ? (ev / evStep + .5).floor().clamp(evMin, evMax) * evStep
+          : ev;
+      return (baseNs * math.pow(2, applied)).round().clamp(minNs, maxNs).toInt();
+    }).toList();
+    if (times.toSet().length != times.length) {
+      throw ArgumentError('Two EV offsets resolve to the same exposure.');
+    }
+    return times;
+  }
+
   /// Custom offsets may be uneven and unordered. Never silently clamp.
   List<int> customExposures(int iso, int baseNs, List<double> offsets) {
     if (iso < minIso || iso > maxIso || offsets.isEmpty ||

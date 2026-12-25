@@ -6,6 +6,16 @@ void main() {
   List<int> plan({int iso=100, int ns=10000000, int count=3, int stops=2, bool stack=false}) =>
     sensor.exposures(iso:iso, baseNs:ns, count:count, stops:stops, stack:stack);
 
+  test('Camera2 bracketing rounds, clamps, preserves order and rejects duplicates', () {
+    List<int> planRaw(List<double> offsets) => sensor.rawBurstTimes(
+      100, 10000000, offsets, evMin: -4, evMax: 4, evStep: .5);
+    expect(planRaw([-3, 0, 3]), [2500000, 10000000, 40000000]);
+    expect(planRaw([2, -.25, -2]), [40000000, 10000000, 2500000]);
+    expect(() => planRaw([0, .1, 2]), throwsArgumentError);
+    expect(() => planRaw([double.nan, 0]), throwsArgumentError);
+    expect(sensor.rawBurstTimes(100, 10000000, [-12, 0, 12],
+      evMin: 0, evMax: 0, evStep: 0), [100000, 10000000, 1000000000]);
+  });
   test('brackets are centered on the manual shutter at fixed ISO', () {
     expect(plan(), [2500000,10000000,40000000]);
     expect(plan(count:5,stops:1),[2500000,5000000,10000000,20000000,40000000]);

@@ -266,6 +266,13 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     }
   }
 
+  bool get rawBracket => Platform.isAndroid && s.format == 'dng' &&
+      (mode == 'custom' || (mode == 'default' && !widget.stack));
+
+  List<double> get bracketOffsets => mode == 'custom'
+      ? custom.split(',').map((v) => double.parse(v.trim())).toList()
+      : List.generate(s.count, (i) => ((i - s.count ~/ 2) * s.stops).toDouble());
+
   Map<String, Object?> get settings => {
         'iso': s.iso,
         'ns': s.ns,
@@ -277,7 +284,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         'aperture': s.aperture,
         'torch': s.torch,
         'zoom': s.zoom,
-        'ois': s.ois,
+        'ois': rawBracket ? supports('rawBurst') : s.ois,
         'kelvin': s.kelvin,
         'tint': s.tint,
         'quality': s.quality,
@@ -319,7 +326,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       await channel!.invokeMethod<void>('adjust', requested);
       if (closed) return;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(preferenceKey, jsonEncode(requested));
+      await prefs.setString(preferenceKey, jsonEncode({...requested, 'ois': s.ois}));
     } catch (e) {
       if (mounted && !closed) setState(() => status = e.toString());
     }
@@ -362,6 +369,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         'isos': isos,
         'directory': dir.path,
         'focusPositions': focuses,
+        if (rawBracket) 'bracketEv': bracketOffsets,
       }).timeout(
         Duration(
           seconds: 45 +
@@ -487,7 +495,11 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     List<double>? focuses;
     final allowed = math.min(widget.remaining, limits.maxFrames);
     try {
-      if (mode == 'single') {
+      if (rawBracket) {
+        if (!supports('rawBurst')) throw ArgumentError('Unsupported stabilized RAW burst.');
+        times = limits.rawBurstTimes(s.iso, s.ns, bracketOffsets,
+            evMin: evMin, evMax: evMax, evStep: evStep);
+      } else if (mode == 'single') {
         times = [s.ns];
       } else if (mode == 'custom') {
         times = limits.customExposures(
@@ -688,8 +700,9 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Optical image stabilization (OIS)'),
-                value: s.ois,
-                onChanged: busy ? null : (v) => update(() => s.ois = v),
+                subtitle: rawBracket ? const Text('Required during RAW exposure bracketing') : null,
+                value: rawBracket ? supports('rawBurst') : s.ois,
+                onChanged: busy || rawBracket ? null : (v) => update(() => s.ois = v),
               ),
             if (apertures.length > 1)
               DropdownButtonFormField<double>(
@@ -909,6 +922,11 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                       }),
             ),
             const SizedBox(height: 8),
+            if (rawBracket && supports('rawBurst'))
+              Text(evStep > 0 && evMax > evMin
+                  ? 'OIS on · fixed ISO · EV rounded to ${evStep.toStringAsFixed(2)} within ${(evMin*evStep).toStringAsFixed(1)}…${(evMax*evStep).toStringAsFixed(1)}. Shutter limited by sensor.'
+                  : 'OIS on · fixed ISO · shutter limited by sensor.',
+                style: Theme.of(context).textTheme.bodySmall),
             if (mode == 'default' || mode == 'burst')
               _choices(
                 'Frames',
@@ -960,7 +978,11 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   Widget _buildDock(SensorLimits limits, {required bool compact}) {
     final seq = _computeSequence(limits);
     final summary = seq.times == null
-        ? 'Invalid sequence. Check exposure, spacing, focus, or frame count.'
+        ? rawBracket
+            ? supports('rawBurst')
+                ? 'Check EV values and frame count. Each shutter time must be distinct after clamping.'
+                : 'This camera lacks stabilized RAW bracketing. Choose another camera or Single photo.'
+            : 'Invalid sequence. Check exposure, spacing, focus, or frame count.'
         : (mode == 'single' && s.autoExposure)
             ? 'Automatic single exposure'
             : List.generate(

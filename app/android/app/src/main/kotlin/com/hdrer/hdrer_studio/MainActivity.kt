@@ -18,6 +18,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private const val CAMERA = "hdrer/pro-camera"
 private const val VIDEO = "hdrer/pro-video"
@@ -187,7 +190,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private val ioThread = HandlerThread("HDRer capture I/O", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
     private val io = Handler(ioThread.looper)
     // Both callbacks and all cross-map transitions run on worker. Only a
-    // detached pair is handed to io. One still at a time bounds RAW memory.
+    // detached pair is handed to io. Tags preserve request order. Only one
+    // bracket can own the reader until all its writes have completed.
+    private val maxFrames = 7
+    private var burst = false
+    private var bracketEv = emptyList<Double>()
+    private val paired = mutableSetOf<Int>()
+    private val timestamps = mutableSetOf<Long>()
     private val images = ConcurrentHashMap<Long, Image>()
     private val results = ConcurrentHashMap<Long, TotalCaptureResult>()
     private var waiting = false
@@ -229,6 +238,41 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON in it && CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF in it
     } && info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE) == true &&
         info.availableCaptureResultKeys?.contains(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) == true
+    private fun supportsRawBurst(): Boolean {
+        val caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+        val video = info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()
+        return captureFormat == ImageFormat.RAW_SENSOR &&
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps &&
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps &&
+            supportsOis() && CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF in video &&
+            info.availableCaptureRequestKeys?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE) == true &&
+            info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
+    }
+
+    // Snap requested offsets to compensation indices, then use fixed ISO
+    // and manual shutter times. AE cannot converge separately inside a burst.
+    private fun planBurst(offsets: List<Double>): List<Long> {
+        require(offsets.size in 2..maxFrames && offsets.all { it.isFinite() && it in -16.0..16.0 }) {
+            "Invalid EV sequence."
+        }
+        val range = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+        val step = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: 0.0
+        val limits = requireNotNull(info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE))
+        val maximum = minOf(limits.upper, requireNotNull(info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)))
+        bracketEv = offsets.map { ev ->
+            if (range != null && range.upper > range.lower && step.isFinite() && step > 0.0)
+                (ev / step).roundToInt().coerceIn(range.lower,range.upper) * step
+            else ev // No compensation support. Manual exposure still has sensor limits.
+        }
+        val times = bracketEv.map { ev ->
+            (shutter.toDouble() * 2.0.pow(ev)).roundToLong().coerceIn(limits.lower,maximum)
+        }
+        require(times.distinct().size == times.size) {
+            "EV steps collapse to the same shutter time. Reduce spacing or change base exposure."
+        }
+        return times
+    }
+
     private fun supportsFocusBracket(): Boolean = minFocus > 0f &&
         CaptureRequest.CONTROL_AF_MODE_OFF in (info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()) &&
         info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_FOCUS_DISTANCE) == true &&
@@ -272,7 +316,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var focus: Float? = null
     private var shutter = 0L
     private var sequence = emptyList<Long>()
-    private val saved = mutableListOf<String>()
+    private val saved = sortedMapOf<Int, String>()
     private lateinit var folder: File
 
     override fun getView(): View = view
@@ -359,12 +403,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 folder = File(call.argument<String>("directory")!!).canonicalFile
                                 require(folder.isDirectory && folder.parentFile?.name == "captures" &&
                                     folder.path.startsWith(File(activity.applicationInfo.dataDir).canonicalPath + "/"))
-                                val requestedTimes = call.argument<List<Number>>("times")!!.map { it.toLong() }
+                                var requestedTimes = call.argument<List<Number>>("times")!!.map { it.toLong() }
                                 require(requestedTimes.size in 1..7)
                                 val gains = call.argument<List<Number>>("isos")?.map { it.toInt() } ?: List(requestedTimes.size) { iso }
                                 require(gains.size == requestedTimes.size)
                                 require(!autoExposure || requestedTimes.size == 1) { "Automatic exposure is only supported for single shots." }
-                                requestedTimes.zip(gains).forEach { (t, g) -> validateExposure(g, t) }
                                 val points = call.argument<List<Number>>("focusPositions")?.map { it.toFloat() }
                                 if (points != null) {
                                     require(supportsFocusBracket() && points.size in 2..7 && points.size == requestedTimes.size &&
@@ -374,13 +417,28 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                         "Unsupported focus bracket; fixed exposure and distinct lens positions required."
                                     }
                                 }
+                                val offsets = call.argument<List<Number>>("bracketEv")?.map { it.toDouble() }
+                                burst = captureFormat == ImageFormat.RAW_SENSOR && points == null &&
+                                    requestedTimes.size > 1 && (offsets != null || requestedTimes.distinct().size > 1)
+                                bracketEv = emptyList()
+                                if (burst) {
+                                    require(supportsRawBurst()) { "RAW bracket needs OIS, video stabilization off and AWB lock." }
+                                    require(!autoExposure && gains.all { it == iso }) { "Use one manual ISO for the bracket." }
+                                    require(offsets == null || offsets.size == requestedTimes.size) { "EV count mismatch." }
+                                    requestedTimes = planBurst(offsets ?: requestedTimes.map { kotlin.math.log2(it.toDouble()/shutter) })
+                                    ois = true
+                                    awbLock = true
+                                }
+                                requestedTimes.zip(gains).forEach { (t, g) -> validateExposure(g, t) }
                                 sequenceFocus = points
                                 sequenceIso = gains
                                 clearPairs()
                                 saved.clear()
+                                paired.clear()
+                                timestamps.clear()
                                 sequence = requestedTimes
                                 orientation = when (rotation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
-                                if (points == null && sequence.size > 1 && minFocus > 0f && focus == null) {
+                                if (!burst && points == null && sequence.size > 1 && minFocus > 0f && focus == null) {
                                     focus = requireNotNull(lens) { "Wait for autofocus before capturing a sequence." }
                                 }
                                 if (sequence.size > 1 && awbMode == CaptureRequest.CONTROL_AWB_MODE_AUTO) {
@@ -393,6 +451,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 armTimeout(shutter)
                                 // Stop unlocked preview requests from interleaving with the bracket.
                                 session!!.stopRepeating()
+                                if (burst) {
+                                    prepareBurst()
+                                    return@post
+                                }
                                 // Apply sequence locks before the first still request.
                                 session!!.capture(request(shutter.coerceAtMost(100000000L).coerceAtLeast(info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!.lower),false),
                                     object : CameraCaptureSession.CaptureCallback() {
@@ -496,7 +558,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             texture.setDefaultBufferSize(previewW,previewH)
             transform()
             surface = Surface(texture)
-            reader = ImageReader.newInstance(size.width,size.height,captureFormat,2).also {
+            // The reader is attached before Flutter chooses a bracket length.
+            val buffers = if (captureFormat == ImageFormat.RAW_SENSOR) maxFrames + 2 else 2
+            reader = ImageReader.newInstance(size.width,size.height,captureFormat,buffers).also {
                 it.setOnImageAvailableListener({ source ->
                     if (!closed) try {
                         val image = source.acquireNextImage() ?: return@setOnImageAvailableListener
@@ -504,7 +568,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         try {
                             if (!waiting || pending == null) return@setOnImageAvailableListener
                             val timestamp = image.timestamp
-                            if (images.putIfAbsent(timestamp, image) != null) return@setOnImageAvailableListener
+                            if (timestamp in timestamps || images.putIfAbsent(timestamp, image) != null)
+                                return@setOnImageAvailableListener
                             retained = true
                             match(timestamp)
                         } finally {
@@ -534,7 +599,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                         val time = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
                                         val maximum = minOf(time.upper, info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!)
                                         pending?.success(mapOf("minIso" to gain.lower, "maxIso" to gain.upper,
-                                            "minNs" to time.lower, "maxNs" to maximum, "maxFrames" to 7,
+                                            "minNs" to time.lower, "maxNs" to maximum, "maxFrames" to maxFrames, "rawBurst" to supportsRawBurst(),
                                             "focusBracket" to supportsFocusBracket(),
                                             "maxZoom" to maxZoom(), "ois" to supportsOis(),
                                             "focus" to (minFocus > 0f), "camera" to "${size.width} × ${size.height}",
@@ -558,9 +623,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         } catch (e: Exception) { fail(e.message ?: "Camera unavailable.") }
     }
 
-    private fun request(time: Long, still: Boolean, gain: Int = iso): CaptureRequest {
+    private fun request(time: Long, still: Boolean, gain: Int = iso, index: Int? = null,
+                        trigger: Int = CaptureRequest.CONTROL_AF_TRIGGER_IDLE): CaptureRequest {
         val kind = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
         return device!!.createCaptureRequest(kind).apply {
+            if (index != null) setTag(index)
             addTarget(if (still) reader!!.surface else surface!!)
             if (still && captureFormat == ImageFormat.JPEG) {
                 set(CaptureRequest.JPEG_QUALITY,jpegQuality)
@@ -595,9 +662,16 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             }
             if (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
                 set(CaptureRequest.FLASH_MODE,if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
-            if (focus == null && CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in
-                (info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()))
-                set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            if (focus == null) {
+                val modes = info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+                val af = when {
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in modes -> CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    CaptureRequest.CONTROL_AF_MODE_AUTO in modes -> CaptureRequest.CONTROL_AF_MODE_AUTO
+                    else -> CaptureRequest.CONTROL_AF_MODE_OFF
+                }
+                set(CaptureRequest.CONTROL_AF_MODE, af)
+                if (af != CaptureRequest.CONTROL_AF_MODE_OFF) set(CaptureRequest.CONTROL_AF_TRIGGER, trigger)
+            }
             focus?.let {
                 set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF)
                 set(CaptureRequest.LENS_FOCUS_DISTANCE,it)
@@ -650,34 +724,76 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         } catch(e: Exception) { fail(e.message ?: "Focus settling failed.") }
     }
 
+    // AF trigger is a one-shot event. Subsequent requests keep the same AF
+    // mode and IDLE trigger, preserving the lock through the whole burst.
+    private fun prepareBurst() {
+        val modes = info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+        val useAf = focus == null && minFocus > 0f
+        require(!useAf || CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in modes ||
+            CaptureRequest.CONTROL_AF_MODE_AUTO in modes) { "Select manual focus for this camera." }
+        val minimum = requireNotNull(info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)).lower
+        val time = shutter.coerceAtMost(100000000L).coerceAtLeast(minimum)
+        val session = requireNotNull(this.session)
+        var fired = false
+        val locks = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
+                if (closed || fired || pending == null) return
+                val state = data.get(CaptureResult.CONTROL_AF_STATE)
+                if (useAf && state == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) {
+                    fired = true
+                    return fail("Autofocus failed. Refocus or choose a fixed distance.")
+                }
+                if (useAf && state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED) return
+                if (focus != null && supportsFocusBracket() && !focusMatches(data,focus!!)) return
+                if (data.get(CaptureResult.CONTROL_AWB_LOCK) == false) return
+                if (data.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) !=
+                    CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON) return
+                fired = true
+                try {
+                    s.stopRepeating()
+                    captureStill()
+                } catch (e: Exception) { fail(e.message ?: "Cannot begin RAW burst.") }
+            }
+            override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) {
+                if (!closed && !fired) fail("Could not lock the camera for bracketing.")
+            }
+        }
+        if (useAf) session.capture(request(time,false,trigger=CaptureRequest.CONTROL_AF_TRIGGER_START),locks,worker)
+        session.setRepeatingRequest(request(time,false),locks,worker)
+    }
+
     private fun captureStill() {
         if (closed || pending == null) return
-        val index = saved.size
         val ticket = ++shot
+        val indices = if (burst) sequence.indices else saved.size..saved.size
         waiting = true
-        armTimeout(sequence[index])
+        armTimeout(indices.sumOf { sequence[it] })
         try {
-            session!!.capture(request(sequence[index], true, sequenceIso[index]),
-                object : CameraCaptureSession.CaptureCallback() {
-                    private fun current() = !closed && waiting && ticket == shot
-                    override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
-                        if (current()) fail("Exposure failed (reason ${f.reason}). Check saved captures.")
-                    }
-                    override fun onCaptureSequenceAborted(s: CameraCaptureSession, sequenceId: Int) {
-                        if (current()) fail("Capture sequence aborted.")
-                    }
-                    override fun onCaptureBufferLost(s: CameraCaptureSession, r: CaptureRequest,
-                                                     target: Surface, frameNumber: Long) {
-                        if (current()) fail("Lost still image buffer for frame $frameNumber.")
-                    }
-                    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
-                        if (!current()) return
-                        val timestamp = data.get(CaptureResult.SENSOR_TIMESTAMP)
-                            ?: return fail("Still result has no sensor timestamp.")
-                        results.putIfAbsent(timestamp, data)
-                        match(timestamp)
-                    }
-                }, worker)
+            val requests = indices.map { i -> request(sequence[i],true,sequenceIso[i],i) }
+            val callback = object : CameraCaptureSession.CaptureCallback() {
+                private fun current() = !closed && waiting && ticket == shot
+                override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) {
+                    if (current()) fail("Exposure failed (reason ${f.reason}). Check saved captures.")
+                }
+                override fun onCaptureSequenceAborted(s: CameraCaptureSession, sequenceId: Int) {
+                    if (current()) fail("Capture sequence aborted.")
+                }
+                override fun onCaptureBufferLost(s: CameraCaptureSession,r: CaptureRequest,
+                                                 target: Surface,frameNumber: Long) {
+                    if (current()) fail("Lost still image buffer for frame $frameNumber.")
+                }
+                override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
+                    if (!current()) return
+                    val timestamp = data.get(CaptureResult.SENSOR_TIMESTAMP)
+                        ?: return fail("Still result has no sensor timestamp.")
+                    val index = r.tag as? Int ?: return fail("Missing bracket index.")
+                    if (index !in indices || timestamp in timestamps || index in paired ||
+                        results.putIfAbsent(timestamp,data) != null) return fail("Duplicate or invalid capture metadata.")
+                    match(timestamp)
+                }
+            }
+            if (burst) session!!.captureBurst(requests,callback,worker)
+            else session!!.capture(requests.single(),callback,worker)
         } catch (e: Exception) { fail(e.message ?: "Still capture failed.") }
     }
 
@@ -686,8 +802,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         val result = results[timestamp] ?: return
         val image = images.remove(timestamp) ?: return
         results.remove(timestamp)
-        clearPairs()
-        val index = saved.size
+        val index = result.request.tag as? Int
+        if (index == null || index !in sequence.indices || !paired.add(index)) {
+            image.close()
+            return fail("Duplicate or untagged camera frame.")
+        }
+        timestamps.add(timestamp)
+        if (!burst || paired.size == sequence.size) clearPairs()
         val accepted = io.post {
             try {
                 val path = writeFrame(index, image, result)
@@ -695,18 +816,23 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 val verified = sequenceFocus?.let { focusMatches(result,(1f-it[index])*minFocus) } ?: true
                 val stabilized = !ois || result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) ==
                     CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON
+                val lockLost = burst && (result.get(CaptureResult.CONTROL_AWB_LOCK) == false ||
+                    result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)?.let {
+                        it != CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                    } == true)
                 worker.post {
                     if (!closed && pending != null) {
-                        saved.add(path)
+                        saved[index] = path
                         when {
                             !verified -> fail("Focus moved during capture. Original saved; bracket is incomplete.")
                             !stabilized -> fail("OIS was not confirmed. Original saved; capture is incomplete.")
-                            saved.size < sequence.size -> next()
-                            else -> {
+                            lockLost -> fail("Stabilization or white balance changed during capture.")
+                            saved.size == sequence.size -> {
                                 val reply = pending
                                 pending = null
-                                reply?.success(saved.toList())
+                                reply?.success(saved.values.toList())
                             }
+                            !burst -> next()
                         }
                     }
                 }
@@ -764,6 +890,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("schema", 1)
                 .put("file", output.name)
                 .put("cameraId", selectedId)
+                .put("bracketIndex", index)
+                .put("bracketEv", bracketEv.getOrNull(index))
+                .put("awbLocked", result.get(CaptureResult.CONTROL_AWB_LOCK))
+                .put("afState", result.get(CaptureResult.CONTROL_AF_STATE))
+                .put("videoStabilization", result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE))
                 .put("sensorTimestampNs", result.get(CaptureResult.SENSOR_TIMESTAMP))
                 .put("actualExposureNs", result.get(CaptureResult.SENSOR_EXPOSURE_TIME))
                 .put("actualIso", result.get(CaptureResult.SENSOR_SENSITIVITY))

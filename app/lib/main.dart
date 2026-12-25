@@ -88,6 +88,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.8': [
+      'Android RAW exposure brackets use stabilized bursts with locked focus and white balance, timestamp matching and background DNG saving.',
+    ],
     '0.1.7': [
       'Save presets and tap adjustment values to type beyond the slider range. More compact controls and navigation.',
     ],
