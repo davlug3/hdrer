@@ -412,6 +412,26 @@ def project_test(lib):
         np.testing.assert_array_equal(plain[center],highlighted[center])
         assert lib.hdrer_editor_v1(r,bytes(parent/"broken.png"),v3[:-3],0,2048,0)!=0
         assert lib.hdrer_editor_v1(paths[0],bytes(parent/"masked-input.png"),b"input "+prefix.encode()+v3,1,0,0)==0
+        # Colors straddling 0 degrees, then green, neutral and dark red.
+        samples=parent/"qualifier.png"
+        patches=np.array([[[0,0,255],[18,0,255],[0,18,255],[0,255,0],[120,120,120],[0,0,12]]],np.uint8)
+        assert cv.imwrite(str(samples),np.repeat(np.repeat(patches,16,0),16,1))
+        neutral=[0,1,1]+[0]*15+[0,.25,.5,.75,1]*4+[0]*18
+        key="5 1 0 0 .4 .05 1 .05 .08 1 -1 0 0 0 0 .25 .75 4 .08 0 0 0 .5 .5 .35 .35 0 .2 1 0"
+        recipe3=("3 0 0 0 0 0 0 0 "+" ".join(map(str,neutral))+" 0 0 0 0 1 "+key).encode()
+        input3=b"input "+prefix.encode()+recipe3
+        def render_key(mode):
+            target=parent/f"key-{mode}.png"
+            assert lib.hdrer_editor_v1(bytes(samples),bytes(target),input3,1,512,mode)==0
+            return cv.imread(str(target),cv.IMREAD_UNCHANGED)[8,8::16]
+        matte=render_key(16)
+        assert np.all(matte[:3]>65530) and np.all(matte[3:]==0),matte
+        clean=render_key(28)
+        actual=render_key(0)
+        assert actual[0,2]<clean[0,2] and clean[0,2]>65530
+        np.testing.assert_array_equal(actual[3:],clean[3:])
+        assert lib.hdrer_editor_v1(bytes(samples),bytes(parent/"invalid-key.png"),input3,1,0,16)!=0
+        assert lib.hdrer_editor_v1(r,bytes(parent/"project-key.png"),recipe3,0,1024,16)==0
         # Full editor schema: rotate the registered observations by 180 degrees
         # and mask the right half. Reference color/mask are exact at 180 degrees.
         ref=int((root/"register/size.txt").read_text().split()[2])

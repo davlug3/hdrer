@@ -120,7 +120,7 @@ hdrer_status hdrer_project_source_info_v1(const char* root,uint32_t index,hdrer_
 hdrer_status hdrer_raw_preview_v1(const char* path,const char* dest);
 /* Unsaved display recipe to a new 16-bit sRGB PNG. kind: 0 project, 1 sRGB
  * photo, 2 RAW. edge: 256..2048 proof or 0 for a full standalone copy.
- * channel: 0 RGB, 1..3 isolated R/G/B, 4..15 mask overlay (proof only). */
+ * channel: 0 RGB, 1..3 isolated R/G/B, 4..15 mask overlay, 16..27 matte, 28 pre-mask picker RGB (proof only). */
 hdrer_status hdrer_editor_v1(const char* source,const char* path,const char* recipe,
     int kind,int edge,int channel);
 #ifdef __cplusplus

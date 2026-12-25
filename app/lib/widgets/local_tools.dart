@@ -1,6 +1,6 @@
 part of 'develop_dialog.dart';
 
-const _kinds = ['Radial', 'Linear', 'Luminance', 'Color range', 'Brush'];
+const _kinds = ['Radial', 'Linear', 'Luminance', 'Color range', 'Brush', 'HSL qualifier'];
 
 extension _LocalTools on _DevelopDialogState {
   List<double> get line {
@@ -104,7 +104,7 @@ extension _LocalTools on _DevelopDialogState {
         final q=from+delta*(i/steps);
         a.addAll([q.dx.clamp(0.0,1.0).toDouble(),q.dy.clamp(0.0,1.0).toDouble(),r]);
       }
-    } else { a[3]=x; a[4]=y; }
+    } else if(a[0]==5) { a[21]=x; a[22]=y; } else { a[3]=x; a[4]=y; }
     putLayer(a);
   }
 
@@ -112,13 +112,17 @@ extension _LocalTools on _DevelopDialogState {
     final bytes=image!;
     final data=ByteData.sublistView(bytes);
     final aspect=data.getUint32(16)/data.getUint32(20);
-    final active=panel==10 && !before && layers.isNotEmpty && editingMask &&
-        [0,1,4].contains(layers[layer][0].toInt());
+    final active=picking || (panel==10 && !before && layers.isNotEmpty && editingMask &&
+        ([0,1,4].contains(layers[layer][0].toInt()) || (layers[layer][0]==5 && layers[layer][20]!=0)));
     return InteractiveViewer(transformationController:zoom,maxScale:12,
       panEnabled:!active,scaleEnabled:!active,
       child: Center(child:AspectRatio(aspectRatio:aspect,child:LayoutBuilder(builder:(context,box) {
         final photo=Image.memory(bytes,fit:BoxFit.contain,gaplessPlayback:true);
         if(!active)return photo;
+        if(picking){
+          return GestureDetector(behavior:HitTestBehavior.opaque,
+            onTapUp:(d)=>sampleKey(d.localPosition,box.biggest),child:photo);
+        }
         final a=layers[layer];
         void begin(Offset p){ checkpoint();drawAt(p,box.biggest,start:true); }
         return GestureDetector(behavior:HitTestBehavior.opaque,
@@ -126,6 +130,127 @@ extension _LocalTools on _DevelopDialogState {
           onPanUpdate:(d)=>drawAt(d.localPosition,box.biggest),
           child:CustomPaint(foregroundPainter:_MaskGuide(a),child:photo));
       }))));
+  }
+
+  Future<void> addMask() async {
+    final kind=await showModalBottomSheet<int>(context:context,useSafeArea:true,isScrollControlled:true,
+      builder:(c)=>SafeArea(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const SizedBox(height:16),
+        Text('Add mask',style:Theme.of(c).textTheme.titleLarge),
+        for(final i in [5,0,1,4,2,3]) ListTile(
+          leading:Icon(const [Icons.circle_outlined,Icons.gradient,Icons.light_mode,
+            Icons.palette_outlined,Icons.brush,Icons.colorize][i],color:Theme.of(c).colorScheme.primary),
+          title:Text(_kinds[i]),subtitle:Text(const ['Ellipse with soft edges','Graduated selection',
+            'Select by brightness','Select a hue','Paint or erase a selection',
+            'Sample a color and refine hue, saturation and lightness'][i]),
+          onTap:()=>Navigator.pop(c,i)),
+      ]))));
+    if(!mounted||kind==null)return;
+    checkpoint();
+    layer=layers.length;maskView=1;editingMask=true;erase=false;
+    putLayers([...layers,kind==5?Grade.qualifier:<double>[
+      kind.toDouble(),1,0,kind==3?0:.5,.5,kind==4 ? .04:kind==3 ? .09:.3,.3,0,.5,1,
+      0,0,0,0,0,kind==2 ? .5:0,1]]);
+    if(scroll.hasClients)scroll.jumpTo(0);
+  }
+
+  Future<void> sampleKey(Offset pos,Size size) async {
+    if(!picking||renderedMode!=28||working||image==null)return;
+    final id=revision;
+    ui.Codec? codec;
+    ui.Image? frame;
+    try {
+      codec=await ui.instantiateImageCodec(image!);
+      frame=(await codec.getNextFrame()).image;
+      final data=await frame.toByteData(format:ui.ImageByteFormat.rawRgba);
+      if(!mounted||id!=revision||!picking||data==null)return;
+      final x=(pos.dx*frame.width/size.width).floor().clamp(0,frame.width-1).toInt();
+      final y=(pos.dy*frame.height/size.height).floor().clamp(0,frame.height-1).toInt();
+      final j=4*(y*frame.width+x);
+      final sample=HSLColor.fromColor(Color.fromARGB(255,data.getUint8(j),data.getUint8(j+1),data.getUint8(j+2)));
+      final h=sample.hue/360, s=sample.saturation, l=sample.lightness;
+      final a=[...layers[layer]];
+      checkpoint();
+      if(picker==1){
+        a[3]=h;a[5]=s<.035 ? .5 : .055;
+        a[4]=math.max(0.0,s-.16);a[6]=math.min(1.0,s+.16);
+        a[15]=math.max(0.0,l-.15);a[16]=math.min(1.0,l+.15);
+      }else{
+        // Expand along the shortest arc, including reds across zero.
+        final distance=(h-a[3]+.5)%1-.5;
+        if(s<.035){a[5]=.5;}
+        else if(distance.abs()>a[5]){
+          final extra=math.min(.5-a[5],(distance.abs()-a[5]+.02)/2);
+          a[3]=(a[3]+distance.sign*extra)%1;a[5]+=extra;
+        }
+        a[4]=math.max(0.0,math.min(a[4],s-.04));a[6]=math.min(1.0,math.max(a[6],s+.04));
+        a[15]=math.max(0.0,math.min(a[15],l-.04));a[16]=math.min(1.0,math.max(a[16],l+.04));
+      }
+      a[1]=1;
+      if(maskView==0)maskView=1;
+      putLayer(a);
+    } catch(e){
+      if(mounted&&id==revision)redraw(()=>error='Could not sample this preview.');
+    } finally {frame?.dispose();codec?.dispose();}
+  }
+
+  Widget keySlider(List<double> a,int i,String label,{double? lo,double? hi,double factor=100,String unit='%'}) {
+    final low=lo??(i<17?Grade.layerMin[i]:Grade.keyMin[i-17]);
+    final high=hi??(i<17?Grade.layerMax[i]:Grade.keyMax[i-17]);
+    return slider(label,a[i],(v)=>putLayer([...layers[layer]]..[i]=v),
+      index:500+layer*30+i,min:i==25?-180:low,max:i==25?180:high,
+      floor:low,ceiling:high,factor:factor,unit:unit,reset:Grade.qualifier[i]);
+  }
+
+  List<Widget> qualifierPanel(List<double> a) {
+    Widget ramp(List<Color> colors,double low,double high,{bool wrap=false}){
+      return LayoutBuilder(builder:(_,box)=>SizedBox(height:18,child:Stack(children:[
+        Positioned.fill(top:3,bottom:3,child:DecoratedBox(decoration:BoxDecoration(
+          gradient:LinearGradient(colors:colors),borderRadius:BorderRadius.circular(3)))),
+        for(final x in [low,high])Positioned(left:(wrap?x%1:x)*(box.maxWidth-5),top:0,bottom:0,
+          child:Container(width:5,decoration:BoxDecoration(color:Colors.white,border:Border.all(color:Colors.black)))),
+      ])));
+    }
+    final hue=HSLColor.fromAHSL(1,a[3]*360,1,.5).toColor();
+    return [
+      Wrap(spacing:6,children:[
+        for(final i in [1,2])OutlinedButton.icon(onPressed:!hasSource?null:(){
+          redraw((){picker=picker==i?0:i;before=false;});schedule(now:true);
+        },icon:Icon(picker==i?Icons.close:i==1?Icons.colorize:Icons.add),
+          label:Text(picker==i?'Cancel pick':i==1?'Pick color':'Add sample')),
+      ]),
+      if(picking)Text(working||renderedMode!=28?'Preparing clean preview…':'Tap a color in the photo.'),
+      if(!hasSource)const Text('Picking becomes available after rendering.'),
+      const SizedBox(height:6),
+      ramp([for(int i=0;i<=6;i++)HSLColor.fromAHSL(1,i*60.0,1,.5).toColor()],a[3]-a[5],a[3]+a[5],wrap:true),
+      keySlider(a,3,'Hue center',factor:360,unit:'°'),
+      keySlider(a,5,'Hue radius',hi:.5,factor:360,unit:'°'),
+      keySlider(a,7,'Hue softness',lo:0,hi:1,factor:180,unit:'°'),
+      ramp([Colors.grey,hue],a[4],a[6]),
+      keySlider(a,4,'Saturation low',hi:a[6]),
+      keySlider(a,6,'Saturation high',lo:math.max(.001,a[4]),hi:1),
+      keySlider(a,8,'Saturation softness'),
+      ramp([Colors.black,hue,Colors.white],a[15],a[16]),
+      keySlider(a,15,'Lightness low',hi:a[16]),
+      keySlider(a,16,'Lightness high',lo:a[15]),
+      keySlider(a,17,'Lightness softness'),
+      ExpansionTile(tilePadding:EdgeInsets.zero,title:const Text('Matte finesse'),children:[
+        keySlider(a,18,'Clean black',hi:math.max(a[18],.999-a[19])),
+        keySlider(a,19,'Clean white',hi:math.max(a[19],.999-a[18])),
+        keySlider(a,27,'Matte gamma',factor:1,unit:''),
+      ]),
+      ExpansionTile(tilePadding:EdgeInsets.zero,title:const Text('Limit to window'),children:[
+        choices(const ['Off','Ellipse','Rectangle'],a[20].toInt(),(n){
+          checkpoint();editingMask=true;putLayer([...a]..[20]=n.toDouble());
+        }),
+        if(a[20]!=0)...[
+          const Text('Drag the window on the photo. Invert affects only the selection inside it.'),
+          keySlider(a,21,'Window X'),keySlider(a,22,'Window Y'),
+          keySlider(a,23,'Horizontal radius'),keySlider(a,24,'Vertical radius'),
+          keySlider(a,25,'Rotation',factor:1,unit:'°'),keySlider(a,26,'Edge feather'),
+        ],
+      ]),
+    ];
   }
 
   List<Widget> maskPanel() {
@@ -139,29 +264,29 @@ extension _LocalTools on _DevelopDialogState {
         min:min??lo,max:max??hi,floor:lo,ceiling:hi,reset:reset,factor:factor,unit:unit);
     }
     return [
+      Tooltip(message:'Add mask',child:FilledButton.icon(
+        style:FilledButton.styleFrom(backgroundColor:const Color(0xffffa817),
+          foregroundColor:const Color(0xff11151b),minimumSize:const Size.fromHeight(44)),
+        onPressed:layers.length>=12?null:addMask,icon:const Icon(Icons.add),
+        label:Text(layers.length>=12?'12 masks · limit reached':'Add mask'))),
       Row(children:[
         Expanded(child:DropdownButton<int>(value:layers.isEmpty?null:layer,isExpanded:true,
           hint:const Text('No masks yet'),items:[
             for(int i=0;i<layers.length;i++)DropdownMenuItem(value:i,
               child:Text('${i+1} · ${_kinds[layers[i][0].toInt()]}${layers[i][1]==0?" · Off":""}')),
-          ],onChanged:(i){if(i!=null){redraw((){layer=i;erase=false;});schedule();}})),
-        PopupMenuButton<int>(enabled:layers.length<12,tooltip:'Add mask',icon:const Icon(Icons.add_circle_outline),
-          itemBuilder:(_)=>[for(int i=0;i<_kinds.length;i++) PopupMenuItem(value:i,child:Text(_kinds[i]))],
-          onSelected:(i){
-            checkpoint();layer=layers.length;overlay=true;editingMask=true;erase=false;
-            putLayers([...layers,<double>[i.toDouble(),1,0,i==3?0:.5,.5,i==4 ? .04:i==3 ? .09:.3,.3,0,.5,1,0,0,0,0,0,i==2 ? .5:0,1]]);
-          }),
+          ],onChanged:(i){if(i!=null){redraw((){layer=i;erase=false;picker=0;});schedule();}})),
         if(a!=null) ...[
           IconButton(tooltip:'Duplicate mask',onPressed:layers.length>=12?null:(){checkpoint();layer=layers.length;putLayers([...layers,a]);},icon:const Icon(Icons.copy)),
           IconButton(tooltip:'Delete mask',onPressed:(){checkpoint();putLayers([...layers]..removeAt(layer));},icon:const Icon(Icons.delete_outline)),
         ],
       ]),
-      if(a==null)const Text('Use + to create a radial, linear, luminance, color or brush mask. Each mask has its own light and color controls.'),
+      if(a==null)const Text('Choose HSL qualifier to sample a color, or use a window, gradient, luminance range or brush.'),
       if(a!=null)...[
         Wrap(spacing:5,children:[
           for(final i in [1,2])FilterChip(label:Text(i==1?'Enabled':'Invert'),selected:a[i]==1,
             onSelected:(v){checkpoint();putLayer([...a]..[i]=v?1:0);}),
-          FilterChip(label:const Text('Overlay'),selected:overlay,onSelected:(v){redraw(()=>overlay=v);schedule();}),
+          if(kind==5 && a[20]!=0)FilterChip(label:const Text('Position'),selected:editingMask,
+            onSelected:(v)=>redraw(()=>editingMask=v)),
           if([0,1,4].contains(kind))FilterChip(label:Text(kind==4?'Paint':'Position'),selected:editingMask,
             onSelected:(v)=>redraw(()=>editingMask=v)),
           if(kind==4)...[
@@ -169,10 +294,12 @@ extension _LocalTools on _DevelopDialogState {
             TextButton(onPressed:(){checkpoint();putLayer(a.take(17).toList());},child:const Text('Clear brush')),
           ],
         ]),
+        choices(const ['Result','Overlay','Matte'],maskView,(i){maskView=i;picker=0;schedule(now:true);}),
+        if(kind==5)...qualifierPanel(a),
         if(kind==4) Text(a.length>=6161?'Brush full. Add another mask.':'Paint on the photo. Turn off Paint to zoom or pan.'),
         if(kind==0||kind==1) const Text('Drag on the photo to position. Turn off Position to zoom or pan.'),
         control(9,'Opacity',reset:1,unit:'%'),
-        control(8,'Feather',reset:.5,unit:'%'),
+        if(kind!=5)control(8,'Feather',reset:.5,unit:'%'),
         if(kind==4)control(5,'Brush size',reset:.04,unit:'%'),
         if(kind==3)...[control(3,'Hue',factor:360,unit:'°'),control(5,'Hue tolerance',max:.5,reset:.09,factor:360,unit:'°')],
         if(kind==0||kind==1)...[
@@ -181,8 +308,9 @@ extension _LocalTools on _DevelopDialogState {
           control(7,'Angle',min:-180,max:180,factor:1,unit:'°'),
           control(3,'Center X',reset:.5,unit:'%'),control(4,'Center Y',reset:.5,unit:'%'),
         ],
-        control(15,'Luminance low',factor:255),control(16,'Luminance high',factor:255,reset:1),
+        if(kind!=5)...[control(15,'Luminance low',factor:255),control(16,'Luminance high',factor:255,reset:1)],
         const Divider(),
+        if(kind==5)keySlider(a,28,'Local hue shift',factor:360,unit:'°'),
         control(10,'Local exposure',min:-4,max:4,factor:1,unit:' EV'),
         for(final e in {11:'Local contrast',12:'Local warmth',13:'Local tint',14:'Local saturation'}.entries)
           control(e.key,e.value,min:-1,max:1),
@@ -200,6 +328,16 @@ class _MaskGuide extends CustomPainter {
     if(a[0]==4) {
       if(a.length>17)c.drawOval(Rect.fromCenter(center:Offset(a[a.length-3]*s.width,a[a.length-2]*s.height),
         width:2*a.last.abs()*s.width,height:2*a.last.abs()*s.height),paint);
+      return;
+    }
+    if(a[0]==5){
+      c.translate(a[21]*s.width,a[22]*s.height);
+      c.drawCircle(Offset.zero,5,paint);
+      c.scale(s.width,s.height);
+      c.rotate(a[25]*math.pi/180);
+      paint.strokeWidth=1.2/math.min(s.width,s.height);
+      final rect=Rect.fromCenter(center:Offset.zero,width:2*a[23],height:2*a[24]);
+      if(a[20]==1){c.drawOval(rect,paint);}else{c.drawRect(rect,paint);}
       return;
     }
     c.translate(a[3]*s.width,a[4]*s.height);

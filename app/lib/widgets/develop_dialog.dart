@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../development_settings.dart';
 import '../studio_workflow_models.dart';
@@ -45,7 +46,9 @@ class _DevelopDialogState extends State<DevelopDialog> {
   late double? gain = widget.radianceEv;
   final undo = <DevelopResult>[], redo = <DevelopResult>[];
   int knot=0, layer=0;
-  bool overlay=true, editingMask=true, erase=false;
+  bool editingMask=true, erase=false;
+  int maskView=1, picker=0, renderedMode=0;
+  bool get picking => picker!=0 && panel==10 && !before && layers.isNotEmpty && layers[layer][0]==5;
   void redraw(VoidCallback f) => setState(f);
   int panel = 0, channel = 0, curve = 0, band = 0;
   final scroll = ScrollController();
@@ -83,8 +86,8 @@ class _DevelopDialogState extends State<DevelopDialog> {
     if (working || closed) return;
     final id = revision;
     final recipe = before ? widget.initial : draft;
-    final mode = panel==10 && overlay && !before && recipe.grade.layers.isNotEmpty
-        ? 4+layer : channel;
+    final mode = picking ? 28 : panel==10 && maskView!=0 && !before && recipe.grade.layers.isNotEmpty
+        ? (maskView==2?16:4)+layer : channel;
     final native = widget.photo == null ? recipe.nativeRecipe
         : 'input ${inputRow(before ? widget.base ?? PhotoAdjustments() : base, recipe)}';
     setState(() { working = true; error = null; });
@@ -104,7 +107,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
       file = File('${dir.path}/view-$id.png');
       await Engine.editor(source!, file.path, native, widget.photo == null ? 0 : 1, 1024, mode);
       final bytes = await file.readAsBytes();
-      if (!closed && id == revision) setState(() => image = bytes);
+      if (!closed && id == revision) setState(() { image = bytes; renderedMode=mode; });
     } catch (e) {
       if (!closed && id == revision) setState(() => error = e.toString());
     } finally {
@@ -145,7 +148,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
 
   void change(DevelopmentSettings value) {
     setState(() {
-      draft = value; before = false;
+      draft = value; before = false; picker=0;
       if (layer>=value.grade.layers.length) layer=math.max(0,value.grade.layers.length-1);
     });
     schedule();
@@ -327,7 +330,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
     Positioned(left: 8, top: 8, child: DecoratedBox(decoration: BoxDecoration(
       color: Colors.black54, borderRadius: BorderRadius.circular(4)),
       child: Padding(padding: const EdgeInsets.all(5),
-        child: Text('${before ? "Before" : "Preview"}${channel == 0 ? "" : " · ${channels[channel]}"}',
+        child: Text('${before ? "Before" : picking ? "Tap to sample" : panel==10 && renderedMode>=16 ? "Matte" : "Preview"}${channel == 0 ? "" : " · ${channels[channel]}"}',
           style: const TextStyle(color: Colors.white, fontSize: 12))))),
     Positioned(right: 4, bottom: 4, child: IconButton(
       tooltip: 'Fit image', color: Colors.white, icon: const Icon(Icons.fit_screen),
@@ -346,7 +349,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
             onSelected: (_) {
               setState(() {
                 final update = panel==10 || i==10 || channel!=0;
-                panel = i;
+                panel = i; picker=0;
                 if(i!=3)channel=0;
                 if(update)schedule(now:true);
               });
@@ -386,7 +389,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
       IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: undo.isEmpty ? null : () => history(undo, redo)),
       IconButton(tooltip: 'Redo', icon: const Icon(Icons.redo), onPressed: redo.isEmpty ? null : () => history(redo, undo)),
       if (hasSource) IconButton(tooltip: 'Compare with saved', isSelected: before,
-        icon: const Icon(Icons.compare), onPressed: () { setState(() => before = !before); schedule(now: true); }),
+        icon: const Icon(Icons.compare), onPressed: () { setState(() {before = !before; picker=0;}); schedule(now: true); }),
     ]),
     body: SafeArea(child: LayoutBuilder(builder: (context, size) {
       if (!hasSource) return Column(children: [

@@ -227,3 +227,19 @@ neutral, with geometry and legacy input settings copied exactly if selected.
 Masks and geometry are excluded by default. Use Undo immediately after applying.
 Only affected angles need to be merged again. Older apps cannot read recipes
 with new curve points or masks.
+
+## HSL qualifier (0.1.10)
+
+Open Masks → Add mask → HSL qualifier. Choose Pick color, then tap the
+photo. Add sample widens the existing ranges along the shortest hue arc.
+Sampling reads the clean, reduced sRGB preview after global settings and
+before any local corrections. Neutral samples open the whole hue range.
+Refine hue, saturation and HSL lightness using their independent softness
+controls. Matte displays white for selected pixels, gray for partial coverage
+and black elsewhere. Clean black and Clean white tighten the key. Matte
+gamma adjusts intermediate weights. Use Limit to window to intersect the key
+with a rotated, feathered ellipse or rectangle. Inversion stays inside that
+window. Result hides the preview overlay. Local hue shift and the other
+local controls affect just the selected pixels. The picker and matte never
+appear in exports. The window uses fixed image coordinates without tracking.
+Older builds cannot read recipes containing an HSL qualifier.

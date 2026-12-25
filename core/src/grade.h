@@ -13,6 +13,7 @@ struct Grade {
     std::array<PointCurve,4> points;
     std::vector<LocalGrade> masks;
     int overlay=-1;
+    bool matte=false, sampleOnly=false;
     bool extensions(std::istream& in){
         for(auto& line:points){
             if(!line.read(in))return false;
@@ -119,6 +120,14 @@ struct Grade {
             c[k]=a;
         }
         if(hsl){c=mixHsl(c);for(auto& a:c)a=display::decode(a,0);}
+        if(sampleOnly){
+            for(auto& v:c)v=display::clamp(v);
+            return c;
+        }
+        if(matte && overlay>=0 && size_t(overlay)<masks.size()){
+            const auto a=display::decode(masks[overlay].weight(c,(x+1)*.5,(y+1)*.5),0);
+            return {a,a,a};
+        }
         const auto reference=c;
         double selection=0;
         for(size_t i=0;i<masks.size();++i){

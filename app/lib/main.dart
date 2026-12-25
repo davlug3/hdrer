@@ -89,6 +89,9 @@ class HapticsHelper {
 
 class _StudioChangelog {
   static const Map<String, List<String>> entries = {
+    '0.1.10': [
+      'Use Add mask to pick colors, refine HSL ranges, preview the matte and limit a correction to a window.',
+    ],
     '0.1.9': [
       'Full-width sliders, point curves, local masks and selective batch presets for photos and angles.',
     ],

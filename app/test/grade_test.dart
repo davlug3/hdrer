@@ -10,6 +10,29 @@ import 'package:hdrer_studio/widgets/batch_presets.dart';
 import 'package:hdrer_studio/widgets/organize_modal.dart';
 
 void main() {
+  test('HSL qualifiers survive preset and workspace round trips', () {
+    final a=[...Grade.qualifier]..[20]=2.0..[28]=.1;
+    final settings=DevelopmentSettings(grade:Grade.neutral.withLayers([a]));
+    expect(DevelopmentSettings.parse(settings.nativeRecipe).grade.layers.single,a);
+    expect(DevelopmentSettings.fromJson(settings.toJson()).grade.layers.single,a);
+    final broken=[...a]..[18]=.7..[19]=.7;
+    expect(()=>Grade.parse(Grade.neutral.withLayers([broken]).encoded),throwsFormatException);
+  });
+  testWidgets('visible Add mask opens HSL qualifier and matte controls', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home:DevelopDialog(title:'Edit',initial:DevelopmentSettings())));
+    Future<void> tap(String text) async {
+      await tester.tap(find.text(text).first);
+      await tester.pumpAndSettle();
+    }
+    await tap('Masks');
+    await tap('Add mask');
+    await tap('HSL qualifier');
+    expect(find.text('Pick color'),findsOneWidget);
+    expect(find.text('Add sample'),findsOneWidget);
+    await tap('Matte');
+    expect(find.text('Hue center'),findsOneWidget);
+  });
+
   test('v3 points and masks persist and selectively copy across shots', () {
     final g=Grade.neutral.withLine(0,[0,0,.3,.5,1,1]).withLayers([
       [4,1,0,.5,.5,.04,.3,0,.5,1,1,0,0,0,0,0,1,.4,.6,.04],

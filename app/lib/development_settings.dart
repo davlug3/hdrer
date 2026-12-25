@@ -26,8 +26,14 @@ class Grade {
   }
   Grade withLayers(List<List<double>> next) => Grade._(values, lines, List.unmodifiable(next));
   static const layerMin = <double>[0,0,0,0,0,.001,.001,-36000,0,0,-16,-4,-4,-4,-4,0,0];
-  static const layerMax = <double>[4,1,1,1,1,2,2,36000,1,1,16,4,4,4,4,1,1];
+  static const layerMax = <double>[5,1,1,1,1,2,2,36000,1,1,16,4,4,4,4,1,1];
   final List<double> values;
+  static const qualifier = <double>[
+    5,1,0,0,.12,.055,1,.055,.08,1,0,0,0,0,0,.05,.95,
+    .08,0,0,0,.5,.5,.35,.35,0,.2,1,0,
+  ];
+  static const keyMin = <double>[0,0,0,0,0,0,.001,.001,-36000,0,.1,-.5];
+  static const keyMax = <double>[1,1,1,2,1,1,2,2,36000,1,5,.5];
   static const neutral = Grade._([
     0,1,1, 0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,
     0,.25,.5,.75,1, 0,.25,.5,.75,1, 0,.25,.5,.75,1, 0,.25,.5,.75,1,
@@ -86,10 +92,16 @@ class Grade {
     for (var k=0; k<n; k++) {
       final a = [for (var j=0;j<17;j++) take(layerMin[j],layerMax[j])];
       final dabs = count(2048);
-      if (a.take(3).any((v) => v != v.toInt()) || a[15]>a[16] || (a[0]!=4 && dabs>0)) {
+      if (a.take(3).any((v) => v != v.toInt()) || a[15]>a[16] || (a[0]!=4 && a[0]!=5 && dabs>0)) {
         throw const FormatException('Invalid mask');
       }
-      for (var j=0;j<dabs;j++) {
+      if(a[0]==5){
+        if(dabs!=4||a[4]>a[6]||a[5]>.5||a[6]>1||a[7]<0||a[7]>1) {
+          throw const FormatException('Invalid HSL key');
+        }
+        for(var j=0;j<12;j++){a.add(take(keyMin[j],keyMax[j]));}
+        if(a[20]!=a[20].toInt()||a[18]+a[19]>=1)throw const FormatException('Invalid matte');
+      } else for (var j=0;j<dabs;j++) {
         a.addAll([take(0,1),take(0,1),take(-.25,.25)]);
         if (a.last.abs()<.002) throw const FormatException('Invalid radius');
       }

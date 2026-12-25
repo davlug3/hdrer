@@ -105,7 +105,7 @@ ThemeData buildStudioTheme({required Brightness brightness}) {
       labelMedium: TextStyle(fontSize: 11.5),
       labelSmall: TextStyle(fontSize: 11),
     ),
-    iconTheme: const IconThemeData(size: 20),
+    iconTheme: IconThemeData(size: 20, color: colorScheme.onSurface),
     navigationBarTheme: const NavigationBarThemeData(
       height: 60, labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
       iconTheme: WidgetStatePropertyAll(IconThemeData(size: 20))),
