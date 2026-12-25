@@ -110,6 +110,29 @@ class SensorLimits {
 
 String shutterLabel(int ns) {
   if (ns >= 1000000000) return '${(ns / 1e9).toStringAsFixed(2)} s';
-  if (ns >= 100000000) return '${(ns / 1e6).toStringAsFixed(1)} ms';
+  if (ns > 250000000) return "${(ns / 1e9).toStringAsFixed(1)} s";
   return '1/${(1e9 / ns).round()} s';
 }
+
+// Nominal third-stop values. Keep every selectable value inside sensor limits.
+List<int> exposureStops(int low, int high, {required bool iso}) {
+  const scale = [10, 13, 16, 20, 25, 32, 40, 50, 64, 80,
+    100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250,
+    1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800,
+    16000, 20000, 25600, 32000, 40000, 51200, 64000, 80000, 100000,
+    125000, 160000, 200000, 250000, 320000, 400000, 500000, 640000, 800000, 1000000];
+  final values = iso ? scale : <int>[
+    for (final d in const [1000000,800000,640000,500000,400000,320000,250000,200000,160000,
+      125000,100000,80000,64000,50000,40000,32000,25000,20000,16000,12800,10000,8000,
+      6400,5000,4000,3200,2500,2000,1600,1250,1000,800,640,500,400,320,250,200,
+      160,125,100,80,60,50,40,30,25,20,15,13,10,8,6,5,4]) (1e9 / d).round(),
+    for (final ms in [300,400,500,600,800,1000,1300,1600,2000,2500,3200,
+      4000,5000,6000,8000,10000,13000,15000,20000,25000,30000,40000,50000,60000])
+      ms * 1000000,
+  ];
+  final stops = values.where((v) => v >= low && v <= high).toList();
+  return stops.isEmpty ? [low] : stops;
+}
+
+int closestStop(List<int> stops, int value) => stops.reduce((a,b) =>
+    value * value.toDouble() > a * b.toDouble() ? b : a);

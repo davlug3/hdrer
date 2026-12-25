@@ -20,7 +20,7 @@ Future<Directory> captureRoot() async =>
         .create(recursive: true);
 
 class CameraSettings {
-  int iso = 100, ns = 8333333, count = 3, stops = 1, delay = 2;
+  int iso = 100, ns = 8000000, count = 3, stops = 1, delay = 2;
   double? focus;
   String? cameraId;
   String format = 'dng';
@@ -71,6 +71,44 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   static const view = 'hdrer/pro-camera';
 
   MethodChannel? channel;
+  SharedPreferences? prefs;
+  int generation = 0;
+  List<Map> camerasAvailable = [];
+  String? nextCamera;
+  String get cameraKey => 'camera.last.${s.format}';
+  String get sequenceKey => '$preferenceKey.${widget.stack ? "stack" : "hdr"}';
+
+  void saveSettings() {
+    if (sensor == null || prefs == null) return;
+    unawaited(prefs!.setString(preferenceKey, jsonEncode({
+      ...settings, 'grid': s.grid, 'gridMode': gridMode.index, 'level': showLevel,
+    })));
+    unawaited(prefs!.setString(sequenceKey, jsonEncode({
+      'mode': mode, 'count': s.count, 'stops': s.stops, 'delay': s.delay,
+      'custom': custom, 'isoCustom': isoCustom, 'focusCustom': focusCustom,
+    })));
+  }
+
+  Future<void> switchCamera(String id) async {
+    if (busy || closed || id == s.cameraId) return;
+    saveSettings();
+    debounce?.cancel();
+    setState(() => busy = true);
+    channel?.setMethodCallHandler(null);
+    try {
+      await channel?.invokeMethod<void>('close');
+      if (!mounted || closed) return;
+      setState(() {
+        nextCamera = id;
+        generation++;
+        channel = null;
+        sensor = null;
+        busy = false;
+        focusReticle = null;
+        status = 'Opening camera…';
+      });
+    } catch (e) { fail(e); }
+  }
   SensorLimits? sensor;
   Map<Object?, Object?> capabilities = {};
 
@@ -120,6 +158,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
 
   void closeCamera() {
     if (closed) return;
+    saveSettings();
     closed = true;
     DiagnosticLog.event('camera', 'Closed');
     debounce?.cancel();
@@ -164,7 +203,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (call.method == 'failed') fail(call.arguments.toString());
     });
     try {
-      final format = widget.requiredFormat ??
+      final format = nextCamera != null ? s.format : widget.requiredFormat ??
           await showDialog<String>(
             context: context,
             builder: (context) => SimpleDialog(
@@ -197,8 +236,15 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (options.isEmpty) {
         throw StateError('No rear camera reports the requested manual capture capability.');
       }
+      camerasAvailable = options;
+      prefs = await SharedPreferences.getInstance();
+      if (!mounted || closed) return;
+      final preferred = nextCamera ?? prefs!.getString(cameraKey);
+      nextCamera = null;
       String? selected;
-      if (options.length == 1) {
+      if (preferred != null && options.any((o) => o['id'] == preferred)) {
+        selected = preferred;
+      } else if (options.length == 1) {
         selected = options.first['id'] as String;
       } else {
         selected = await showDialog<String>(
@@ -229,10 +275,19 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (data == null) throw StateError('Camera did not report capabilities.');
       final limits = SensorLimits.fromMap(data);
       capabilities = data;
+      unawaited(prefs!.setString(cameraKey, selected));
+      mode = 'default';
+      s.zoom = 1;
+      s.iso = 100; s.ns = 8000000; s.focus = null; s.aperture = null;
+      s.ois = false; s.awbMode = 1; s.awbLock = false; s.autoExposure = false;
+      s.evIndex = 0; s.count = 3; s.delay = 2; s.stops = 1;
+      s.tint = 0; s.kelvin = null; s.grid = false; s.quality = 100;
+      gridMode = _GridOverlayMode.thirds; showLevel = true;
+      custom = '-2, 0, 1.5'; isoCustom = '100, 200, 400'; focusCustom = '0.1, 0.5, 0.9';
       await restoreSettings();
       if (!mounted || closed) return;
       s.torch = false; // Never energize a torch from persisted settings.
-      s.zoom = 1; // Never start with a cropped capture.
+      s.zoom = s.zoom.clamp(1.0, maxZoom).toDouble();
       if (!supports('ois')) s.ois = false;
       DiagnosticLog.event(
         'camera',
@@ -240,20 +295,22 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       );
       final capacity = math.min(widget.remaining, limits.maxFrames);
       if (capacity < 1) throw StateError('No remaining capture capacity.');
-      if (capacity < (widget.stack ? 2 : 3)) mode = 'single';
+      if (capacity < 2 || (mode == 'default' && !widget.stack && capacity < 3)) mode = 'single';
       if (awbModes.isNotEmpty && !awbModes.contains(s.awbMode)) {
         s.awbMode = awbModes.contains(1) ? 1 : awbModes.first;
       }
       if (!supports('awbLock')) s.awbLock = false;
       if (!supports('torch')) s.torch = false;
       if (!supports('kelvin')) s.kelvin = null;
-      if (!apertures.contains(s.aperture)) s.aperture = null;
-      s.autoExposure = false;
-      s.evIndex = 0;
-      s.iso = s.iso.clamp(limits.minIso, limits.maxIso).toInt();
-      s.ns = s.ns.clamp(limits.minNs, limits.maxNs).toInt();
-      if (s.count > capacity || s.count < (widget.stack ? 2 : 3)) {
-        s.count = widget.stack ? 2 : 3;
+      if (!supports('apertureControl') || !apertures.contains(s.aperture)) s.aperture = null;
+      if (mode == 'focus' && !supports('focusBracket')) mode = 'single';
+      s.autoExposure = mode == 'single' && supports('autoExposure') && s.autoExposure;
+      s.evIndex = s.evIndex.clamp(evMin, evMax).toInt();
+      s.iso = closestStop(exposureStops(limits.minIso, limits.maxIso, iso:true), s.iso);
+      s.ns = closestStop(exposureStops(limits.minNs, limits.maxNs, iso:false), s.ns);
+      final minimum = widget.stack || mode == 'burst' ? 2 : 3;
+      if (s.count > capacity || s.count < minimum || (minimum == 3 && s.count.isEven)) {
+        s.count = minimum;
       }
       if (!limits.focus) s.focus = null;
       setState(() {
@@ -308,6 +365,22 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       s.quality = ((data['quality'] as num?)?.toInt() ?? 100).clamp(1, 100).toInt();
       s.grid = data['grid'] == true;
       s.ois = data['ois'] == true;
+      s.awbLock = data['awbLock'] == true;
+      s.autoExposure = data['autoExposure'] == true;
+      s.evIndex = data['evIndex'] as int? ?? 0;
+      s.zoom = (data['zoom'] as num?)?.toDouble() ?? 1;
+      showLevel = data['level'] != false;
+      gridMode = _GridOverlayMode.values[(data['gridMode'] as int? ?? 0).clamp(0,2).toInt()];
+      final seq = jsonDecode(prefs.getString(sequenceKey) ?? '{}') as Map;
+      if (const ['default','single','custom','iso','focus','burst'].contains(seq['mode'])) {
+        mode = seq['mode'] as String;
+      }
+      s.count = (seq['count'] as int? ?? 3).clamp(2,7).toInt();
+      s.stops = (seq['stops'] as int? ?? 1).clamp(1,3).toInt();
+      if (const [0,2,5].contains(seq['delay'])) s.delay = seq['delay'] as int;
+      custom = seq['custom'] as String? ?? custom;
+      isoCustom = seq['isoCustom'] as String? ?? isoCustom;
+      focusCustom = seq['focusCustom'] as String? ?? focusCustom;
       if (s.focus != null && (!s.focus!.isFinite || s.focus! < 0 || s.focus! > 1)) {
         s.focus = null;
       }
@@ -325,8 +398,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       final requested = {...settings, 'grid': s.grid};
       await channel!.invokeMethod<void>('adjust', requested);
       if (closed) return;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(preferenceKey, jsonEncode({...requested, 'ois': s.ois}));
+      saveSettings();
     } catch (e) {
       if (mounted && !closed) setState(() => status = e.toString());
     }
@@ -341,6 +413,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   Future<void> shoot(List<int> times, List<int> isos, List<double>? focuses) async {
     if (busy || closed) return;
     debounce?.cancel();
+    saveSettings();
     setState(() => busy = true);
     final activity = GlobalActivity.begin('Capturing photos');
     final clock = Stopwatch()..start();
@@ -443,26 +516,26 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     }
   }
 
-  Widget _dial(String label, int value, int low, int high, int reset, ValueChanged<int> change) {
-    final x = high == low ? 0.0 : math.log(value / low) / math.log(high / low);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-        ResettableSlider(
-          value: x.clamp(0.0, 1.0).toDouble(),
-          defaultValue: high == low
-              ? 0
-              : math.log(reset.clamp(low, high) / low) / math.log(high / low),
-          semanticFormatterCallback: (_) => label,
-          onChanged: busy || high == low
-              ? null
-              : (v) => update(() {
-                    change((low * math.pow(high / low, v)).round().clamp(low, high).toInt());
-                  }),
-        ),
-      ],
-    );
+  Widget _dial(String label, int value, int low, int high, int reset, ValueChanged<int> change, {bool iso = false}) {
+    final stops = exposureStops(low, high, iso: iso);
+    final index = stops.indexOf(closestStop(stops, value));
+    void select(int i) => update(() => change(stops[i]));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: Text(label)),
+        IconButton(tooltip: 'Previous stop', icon: const Icon(Icons.remove),
+          onPressed: busy || index == 0 ? null : () => select(index-1)),
+        IconButton(tooltip: 'Next stop', icon: const Icon(Icons.add),
+          onPressed: busy || index == stops.length-1 ? null : () => select(index+1)),
+      ]),
+      if (stops.length > 1) ResettableSlider(
+        value: index.toDouble(), max: (stops.length-1).toDouble(),
+        divisions: stops.length-1,
+        defaultValue: stops.indexOf(closestStop(stops,reset)).toDouble(),
+        semanticFormatterCallback: (_) => label,
+        onChanged: busy ? null : (v) => select(v.round()),
+      ),
+    ]);
   }
 
   Widget _choices(
@@ -482,7 +555,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             ChoiceChip(
               label: Text(title(i)),
               selected: current == i,
-              onSelected: busy ? null : (_) => setState(() => change(i)),
+              onSelected: busy ? null : (_) => update(() => change(i)),
             ),
         ],
       );
@@ -540,8 +613,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
 
   void _resetControls(SensorLimits limits) {
     update(() {
-      s.iso = 100.clamp(limits.minIso, limits.maxIso).toInt();
-      s.ns = 8333333.clamp(limits.minNs, limits.maxNs).toInt();
+      s.iso = closestStop(exposureStops(limits.minIso, limits.maxIso, iso:true),100);
+      s.ns = closestStop(exposureStops(limits.minNs, limits.maxNs, iso:false),8000000);
       s.focus = null;
       s.autoExposure = false;
       s.evIndex = 0;
@@ -647,6 +720,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            DropdownButton<String>(
+              isExpanded: true, value: s.cameraId,
+              items: [for (final lens in camerasAvailable)
+                DropdownMenuItem<String>(value: lens['id'] as String,
+                  child: Text(lens['label'].toString(), overflow: TextOverflow.ellipsis))],
+              onChanged: busy || camerasAvailable.length < 2 ? null :
+                (id) { if (id != null) unawaited(switchCamera(id)); },
+            ),
             if (supports('ois'))
               SwitchListTile.adaptive(
                 dense: true,
@@ -683,13 +764,13 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 ),
               Text('Exposure compensation ${(s.evIndex * evStep).toStringAsFixed(1)} EV'),
             ] else ...[
-              _dial('ISO ${s.iso}', s.iso, limits.minIso, limits.maxIso, 100, (v) => s.iso = v),
+              _dial('ISO ${s.iso}', s.iso, limits.minIso, limits.maxIso, 100, (v) => s.iso = v, iso: true),
               _dial(
                 'Shutter  ${shutterLabel(s.ns)}',
                 s.ns,
                 limits.minNs,
                 limits.maxNs,
-                8333333,
+                8000000,
                 (v) => s.ns = v,
               ),
             ],
@@ -707,16 +788,19 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 'RAW uses full sensor; digital zoom disabled.',
                 style: TextStyle(fontSize: 12, color: StudioColors.textSecondary),
               ),
-            if (apertures.length > 1)
-              DropdownButtonFormField<double>(
-                initialValue: s.aperture,
-                decoration: const InputDecoration(labelText: 'Aperture', isDense: true),
+            if (apertures.length > 1 && supports('apertureControl'))
+              DropdownButton<double>(
+                isExpanded: true, value: s.aperture ?? 0.0,
                 items: [
+                  const DropdownMenuItem(value: 0.0, child: Text('Aperture · Camera default')),
                   for (final f in apertures)
-                    DropdownMenuItem(value: f, child: Text('f/${f.toStringAsFixed(1)}')),
+                    DropdownMenuItem(value: f, child: Text('Aperture · f/${f.toStringAsFixed(2)}')),
                 ],
-                onChanged: busy ? null : (v) => update(() => s.aperture = v),
-              ),
+                onChanged: busy ? null : (v) => update(() => s.aperture = v == 0 ? null : v),
+              )
+            else
+              Text(apertures.length != 1 ? 'Aperture unavailable' :
+                'Fixed aperture · f/${apertures.first.toStringAsFixed(2)}'),
           ],
         );
 
@@ -795,7 +879,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                       _GridOverlayMode.crosshair => 'Center crosshair',
                     }),
                     selected: gridMode == g,
-                    onSelected: (_) => setState(() {
+                    onSelected: (_) => update(() {
                       gridMode = g;
                       s.grid = true;
                     }),
@@ -807,7 +891,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               contentPadding: EdgeInsets.zero,
               title: const Text('Horizon level indicator'),
               value: showLevel,
-              onChanged: (v) => setState(() => showLevel = v),
+              onChanged: (v) => update(() => showLevel = v),
             ),
           ],
         );
@@ -951,21 +1035,21 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 initialValue: custom,
                 enabled: !busy,
                 decoration: const InputDecoration(labelText: 'EV offsets (comma separated)'),
-                onChanged: (v) => setState(() => custom = v),
+                onChanged: (v) => update(() => custom = v),
               ),
             if (mode == 'iso')
               TextFormField(
                 initialValue: isoCustom,
                 enabled: !busy,
                 decoration: const InputDecoration(labelText: 'ISO values (comma separated)'),
-                onChanged: (v) => setState(() => isoCustom = v),
+                onChanged: (v) => update(() => isoCustom = v),
               ),
             if (mode == 'focus')
               TextFormField(
                 initialValue: focusCustom,
                 enabled: !busy,
                 decoration: const InputDecoration(labelText: 'Focus positions (0..1)'),
-                onChanged: (v) => setState(() => focusCustom = v),
+                onChanged: (v) => update(() => focusCustom = v),
               ),
           ],
         );
@@ -1118,8 +1202,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           fit: StackFit.expand,
           children: [
             Platform.isAndroid
-                ? AndroidView(viewType: view, onPlatformViewCreated: connect)
-                : UiKitView(viewType: view, onPlatformViewCreated: connect),
+                ? AndroidView(key: ValueKey(generation), viewType: view, onPlatformViewCreated: connect)
+                : UiKitView(key: ValueKey(generation), viewType: view, onPlatformViewCreated: connect),
             if (s.grid)
               IgnorePointer(
                 child: CustomPaint(painter: _CompositionGrid(mode: gridMode)),

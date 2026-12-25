@@ -2,6 +2,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/capture_plan.dart';
 
 void main() {
+  test('standard manual stops respect sensor limits and snap old preferences', () {
+    final iso = exposureStops(87, 1090, iso: true);
+    expect(iso.take(4), [100,125,160,200]);
+    expect(closestStop(iso,1060),1000);
+    final shutter = exposureStops(100000,1000000000,iso:false);
+    expect(shutter,containsAllInOrder([1000000,2000000,4000000,8000000,16666667,1000000000]));
+    expect(closestStop(shutter,8333333),8000000);
+    expect(shutterLabel(8000000),'1/125 s');
+    expect(exposureStops(101,110,iso:true),[101]);
+  });
+
   test('manual RAW bracketing works irrespective of optical stabilization support', () {
     for (final ois in [false, true]) {
       expect(rawBurstCapabilityIssue({'rawBurst': true, 'ois': ois, 'awbLock': true}, 1), isNull);

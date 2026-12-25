@@ -394,6 +394,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             require(!awbLock || info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true)
                             aperture = call.argument<Number>("aperture")?.toFloat()
                             aperture?.let { requested ->
+                                require(info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_APERTURE) == true) { "Aperture control unavailable." }
                                 require((info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: floatArrayOf()).any { candidate -> candidate == requested })
                             }
                             zoom = call.argument<Number>("zoom")?.toFloat() ?: 1f
@@ -621,7 +622,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                             "evStep" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: 0.0),
                                             "awbModes" to (info.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.filter { it != CaptureRequest.CONTROL_AWB_MODE_OFF } ?: emptyList<Int>()),
                                             "awbLock" to (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true),
-                                            "apertures" to (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList() ?: emptyList<Float>()),
+                                            "apertureControl" to (info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_APERTURE) == true),
+                                            "apertures" to (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.distinct()?.sorted() ?: emptyList<Float>()),
                                             "torch" to (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)))
                                         pending = null
                                     } catch (e: Exception) { fail("Manual ranges unavailable.") }
