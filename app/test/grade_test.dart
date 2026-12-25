@@ -10,6 +10,26 @@ import 'package:hdrer_studio/widgets/batch_presets.dart';
 import 'package:hdrer_studio/widgets/organize_modal.dart';
 
 void main() {
+  testWidgets('editor restores per-target drafts and Cancel discards them', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    Widget editor(String id) => MaterialApp(home: DevelopDialog(key: ValueKey(id),
+      title:'Edit', initial:const DevelopmentSettings(), prefs:prefs, draftKey:id));
+    await tester.pumpWidget(editor('one'));
+    await tester.drag(find.byType(Slider).first, const Offset(100,0));
+    await tester.pump(const Duration(milliseconds:500));
+    final value = tester.widget<Slider>(find.byType(Slider).first).value;
+    expect(value, greaterThan(0));
+    expect(prefs.getString('one'),isNotNull);
+    await tester.pumpWidget(editor('two'));
+    expect(tester.widget<Slider>(find.byType(Slider).first).value,0);
+    await tester.pumpWidget(editor('one'));
+    expect(tester.widget<Slider>(find.byType(Slider).first).value,value);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(prefs.containsKey('one'),isFalse);
+  });
+
   test('combined masks round trip, remap on deletion and preserve preset geometry', () {
     final radial=<double>[0,1,0,.5,.5,.3,.3,0,.5,1,1,0,0,0,0,0,1];
     final g=Grade.neutral.withLayers([radial,Grade.qualifier],links:[-1,2]);

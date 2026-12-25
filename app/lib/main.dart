@@ -1099,6 +1099,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final group = _angleGroups[index];
     final prior = angleSettings(group);
     final draft = await showDevelop(context, group.angleLabel, angleDevelopment(group),
+      scope: 'angle:${workspace?.folder.path}:${group.angleLabel}:${group.photoPaths.join("|")}',
       project: group.merged ? group.projectPath : null, radianceEv: prior.radianceEv);
     if (!mounted || draft == null) return;
     final changedGain = draft.radianceEv != prior.radianceEv;
@@ -1134,7 +1135,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> tunePanorama() async {
     if (busy) return;
     final path = stitchedOutputPath == null ? null : File(stitchedOutputPath!).parent.parent.path;
-    final draft = await showDevelop(context, 'Panorama', panoramaDevelopment, project: path);
+    final draft = await showDevelop(context, 'Panorama', panoramaDevelopment, project: path, scope: 'panorama:${workspace?.folder.path}:$path');
     if (!mounted || draft == null || (!draft.export &&
         draft.settings.nativeRecipe == panoramaDevelopment.nativeRecipe)) return;
     setState(() => panoramaDevelopment = draft.settings);

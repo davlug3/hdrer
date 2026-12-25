@@ -182,7 +182,10 @@ class DevelopmentSettings {
   );
 
   String get nativeRecipe {
-    final base = '$ev ${tone.index} $contrast $highlights $shadows $whites $blacks';
+    // Distinguish adaptive NR from cached legacy renders without changing
+    // the numeric recipe layout. Native readers tokenize on whitespace.
+    final separator = grade.values[10] > 0 || grade.values[11] > 0 ? '  ' : ' ';
+    final base = '$ev$separator${tone.index} $contrast $highlights $shadows $whites $blacks';
     if (grade.extended) return '${grade.combined ? 4 : 3} $base ${grade.encoded.join(" ")}\n';
     return grade.active ? '2 $base ${grade.values.join(" ")}\n' : '1 $base\n';
   }

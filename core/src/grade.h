@@ -102,6 +102,48 @@ struct Grade {
             for(auto& a:sum)a/=weight;
             return sum;
         };
+        if(v[10]>0 || v[11]>0){
+            // Independent joint bilateral estimates in luminance and opponent
+            // color. Scale tolerances with brightness to retain shadow detail.
+            const double lum=std::min(1.,v[10]), chroma=std::min(1.,v[11]);
+            const double scale=.012+.16*std::sqrt(std::abs(l))+.025*std::abs(l);
+            const double sy=scale*(.32+lum), sc=scale*(.65+2*chroma);
+            double sum=0, sq=0, wy=0, wc=0;
+            RGB residual{};
+            for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i){
+                const int a=x+i,b=y+j;
+                if(a<0||a>=w||b<0||b>=h)continue;
+                RGB n=c;
+                if((i||j)&&!read(size_t(b)*w+a,n))continue;
+                const double d=display::luma(n)-l, spatialWeight=1./(1+.22*(i*i+j*j));
+                const double z=d*d/(sy*sy);
+                const double k=spatialWeight/(1+z*z);
+                sum+=k*d;sq+=k*d*d;wy+=k;
+                if(chroma){
+                    RGB delta{};
+                    double distance=0;
+                    for(int p=0;p<3;p++){
+                        delta[p]=n[p]-c[p]-d;
+                        distance+=delta[p]*delta[p];
+                    }
+                    const double t=distance/(3*sc*sc);
+                    const double q=spatialWeight/((1+t*t)*(1+d*d/(4*scale*scale)));
+                    for(int p=0;p<3;p++)residual[p]+=q*delta[p];
+                    wc+=q;
+                }
+            }
+            const double mean=sum/wy;
+            const double var=std::max(0.,sq/wy-mean*mean);
+            const double noise=scale*scale*(.015+.12*lum);
+            const double structure=std::max(0.,1-noise/std::max(1e-18,var));
+            const double keep=1-lum*(1-structure);
+            double dl=(1-keep)*mean;
+            if(v[9])dl+=v[9]*1.6*keep*(l-display::luma(blur(1)));
+            if(v[8])dl+=v[8]*keep*(l-display::luma(blur(3)));
+            if(v[7])dl+=v[7]*(l+dl-display::luma(blur(std::max(5,std::min(w,h)/100))));
+            for(int p=0;p<3;p++)c[p]=std::max(0.,c[p]+dl+(chroma?chroma*residual[p]/wc:0));
+            return c;
+        }
         const auto fine=blur(1);
         const double f=display::luma(fine);
         double dl=(v[9]*1.6-v[10])*(l-f);

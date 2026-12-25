@@ -1,7 +1,7 @@
 name: hdrer_studio
 description: Offline HDRer shared mobile studio.
 publish_to: none
-version: 0.1.15+1
+version: 0.1.16+1
 environment:
   sdk: '>=3.8.0 <4.0.0'
 dependencies:

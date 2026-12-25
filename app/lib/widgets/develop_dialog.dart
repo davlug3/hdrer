@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -23,14 +25,22 @@ class DevelopResult {
 }
 
 Future<DevelopResult?> showDevelop(BuildContext context, String title,
-    DevelopmentSettings initial, {double? radianceEv, String? project, String? photo, PhotoAdjustments? base}) =>
-    Navigator.of(context).push<DevelopResult>(MaterialPageRoute(
-      builder: (_) => DevelopDialog(title: title, initial: initial,
-        radianceEv: radianceEv, project: project, photo: photo, base: base)));
+    DevelopmentSettings initial, {double? radianceEv, String? project, String? photo,
+    PhotoAdjustments? base, String? scope}) async {
+  final target = scope ?? photo ?? project;
+  final prefs = target == null ? null : await SharedPreferences.getInstance();
+  if (!context.mounted) return null;
+  return Navigator.of(context).push<DevelopResult>(MaterialPageRoute(
+    builder: (_) => DevelopDialog(title: title, initial: initial,
+      prefs: prefs, draftKey: 'editor.draft.v1.$target',
+      radianceEv: radianceEv, project: project, photo: photo, base: base)));
+}
 
 class DevelopDialog extends StatefulWidget {
   const DevelopDialog({super.key, required this.title, required this.initial,
-    this.radianceEv, this.project, this.photo, this.base});
+    this.radianceEv, this.project, this.photo, this.base, this.prefs, this.draftKey = ''});
+  final SharedPreferences? prefs;
+  final String draftKey;
   final PhotoAdjustments? base;
   final String title;
   final DevelopmentSettings initial;
@@ -53,7 +63,50 @@ class _DevelopDialogState extends State<DevelopDialog> {
   int panel = 0, channel = 0, curve = 0, band = 0;
   final scroll = ScrollController();
   final zoom = TransformationController();
-  Timer? timer;
+  Timer? timer, saveTimer;
+  bool dirty = false, finished = false;
+  String get original => jsonEncode([widget.initial.nativeRecipe, widget.radianceEv, widget.base?.values]);
+
+  void queueSave() {
+    dirty = true;
+    saveTimer?.cancel();
+    if (widget.prefs != null) saveTimer = Timer(const Duration(milliseconds: 250), saveDraft);
+  }
+
+  void saveDraft() {
+    final prefs = widget.prefs;
+    if (finished || !dirty || prefs == null) return;
+    unawaited(prefs.setString(widget.draftKey, jsonEncode({
+      'original': original, 'recipe': draft.nativeRecipe, 'base': base.values, 'gain': gain,
+    })));
+  }
+
+  void restoreDraft() {
+    final data = widget.prefs?.getString(widget.draftKey);
+    if (data == null) return;
+    try {
+      final saved = jsonDecode(data) as Map;
+      if (saved['original'] != original) return;
+      final recipe = DevelopmentSettings.parse(saved['recipe'] as String);
+      final restored = PhotoAdjustments.fromValues((saved['base'] as List).cast<num>());
+      final ev = (saved['gain'] as num?)?.toDouble();
+      if ((ev == null) != (widget.radianceEv == null) || (ev != null && ev.abs()>16)) return;
+      checkpoint();
+      draft = recipe;
+      base = restored;
+      gain = ev;
+      dirty = true;
+    } catch (_) {
+      // Invalid recovery data must never prevent opening the saved edit.
+    }
+  }
+
+  void cancelEdit() {
+    finished = true;
+    saveTimer?.cancel();
+    unawaited(widget.prefs?.remove(widget.draftKey));
+    Navigator.pop(context);
+  }
   Directory? temp;
   Uint8List? image;
   bool working = false, before = false, closed = false;
@@ -70,6 +123,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
   @override
   void initState() {
     super.initState();
+    restoreDraft();
     if (hasSource) schedule(now: true);
   }
 
@@ -127,6 +181,8 @@ class _DevelopDialogState extends State<DevelopDialog> {
 
   @override
   void dispose() {
+    saveTimer?.cancel();
+    saveDraft();
     closed = true;
     timer?.cancel();
     scroll.dispose();
@@ -137,6 +193,9 @@ class _DevelopDialogState extends State<DevelopDialog> {
 
   void finish(DevelopResult result) {
     timer?.cancel();
+    finished = true;
+    saveTimer?.cancel();
+    unawaited(widget.prefs?.remove(widget.draftKey));
     Navigator.pop(context, result);
   }
 
@@ -151,6 +210,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
       draft = value; before = false; picker=0;
       if (layer>=value.grade.layers.length) layer=math.max(0,value.grade.layers.length-1);
     });
+    queueSave();
     schedule();
   }
 
@@ -244,7 +304,7 @@ class _DevelopDialogState extends State<DevelopDialog> {
         if (gain != null) ...[
           const Divider(),
           const Text('Radiance gain changes the angle before stitching and requires a new merge. It is excluded from this preview.'),
-          slider('Radiance gain', gain!, (a) => setState(() => gain = a),
+          slider('Radiance gain', gain!, (a) { setState(() => gain = a); queueSave(); },
             min: -3, max: 3, floor: -16, ceiling: 16, factor: 1, unit: ' EV'),
         ],
       ];
@@ -383,6 +443,11 @@ class _DevelopDialogState extends State<DevelopDialog> {
         padding:const EdgeInsets.symmetric(horizontal:10,vertical:8),
         thumbShape:const RoundSliderThumbShape(enabledThumbRadius:6),
         overlayShape:const RoundSliderOverlayShape(overlayRadius:12))),
+    child: PopScope<DevelopResult>(
+    canPop: !dirty,
+    onPopInvokedWithResult: (didPop, result) {
+      if (!didPop && !finished) finish(current);
+    },
     child: Scaffold(
     appBar: AppBar(title: Text(widget.title, overflow: TextOverflow.ellipsis), actions: [
       IconButton(tooltip: 'Presets', icon: const Icon(Icons.bookmarks_outlined), onPressed: openPresets),
@@ -403,10 +468,10 @@ class _DevelopDialogState extends State<DevelopDialog> {
     })),
     bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: cancelEdit, child: const Text('Cancel')),
         if (hasSource) OutlinedButton(onPressed: working ? null : () =>
           finish(DevelopResult(draft, gain, export: true, base: base.copy())), child: const Text('Save & export')),
         FilledButton(onPressed: working ? null : () => finish(current), child: const Text('Apply')),
       ]))),
-  ));
+  )));
 }
