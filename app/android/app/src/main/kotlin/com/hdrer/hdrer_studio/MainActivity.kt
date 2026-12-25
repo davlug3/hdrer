@@ -240,13 +240,22 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         info.availableCaptureResultKeys?.contains(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) == true
     private fun supportsRawBurst(): Boolean {
         val caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
-        val video = info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()
         return captureFormat == ImageFormat.RAW_SENSOR &&
             CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps &&
-            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps &&
-            supportsOis() && CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF in video &&
-            info.availableCaptureRequestKeys?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE) == true &&
-            info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps
+    }
+
+    private fun canDisableVideoStabilization(): Boolean =
+        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF in
+            (info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()) &&
+        info.availableCaptureRequestKeys?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE) == true
+
+    private fun oisMatches(result: TotalCaptureResult): Boolean {
+        if (!supportsOis()) return true
+        val actual = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)
+        // Some devices omit mode metadata when stabilization is off.
+        return if (ois) actual == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON
+            else actual == null || actual == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_OFF
     }
 
     // Snap requested offsets to compensation indices, then use fixed ISO
@@ -422,12 +431,15 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                     requestedTimes.size > 1 && (offsets != null || requestedTimes.distinct().size > 1)
                                 bracketEv = emptyList()
                                 if (burst) {
-                                    require(supportsRawBurst()) { "RAW bracket needs OIS, video stabilization off and AWB lock." }
+                                    require(supportsRawBurst()) { "RAW bracket needs RAW and manual sensor support." }
+                                    require(awbMode != CaptureRequest.CONTROL_AWB_MODE_AUTO ||
+                                        info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) {
+                                        "Select a fixed white balance preset before capturing a bracket."
+                                    }
                                     require(!autoExposure && gains.all { it == iso }) { "Use one manual ISO for the bracket." }
                                     require(offsets == null || offsets.size == requestedTimes.size) { "EV count mismatch." }
                                     requestedTimes = planBurst(offsets ?: requestedTimes.map { kotlin.math.log2(it.toDouble()/shutter) })
-                                    ois = true
-                                    awbLock = true
+                                    awbLock = awbMode == CaptureRequest.CONTROL_AWB_MODE_AUTO
                                 }
                                 requestedTimes.zip(gains).forEach { (t, g) -> validateExposure(g, t) }
                                 sequenceFocus = points
@@ -646,12 +658,14 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             set(CaptureRequest.CONTROL_AWB_MODE,awbMode)
             if (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) set(CaptureRequest.CONTROL_AWB_LOCK,awbLock)
             aperture?.let { set(CaptureRequest.LENS_APERTURE,it) }
-            if (supportsOis()) {
-                if (CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF in
-                    (info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()))
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+            // EIS is separate from OIS. Disable EIS even on RAW lenses
+            // without optical stabilization, when the control is advertised.
+            if (canDisableVideoStabilization())
+                set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+            if (CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF in
+                (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()) &&
+                info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE) == true)
                 set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,if (ois) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
-            }
             if (captureFormat == ImageFormat.JPEG && zoom > 1f) {
                 val active = requireNotNull(info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
                 val w = (active.width()/zoom).toInt().coerceAtLeast(2)
@@ -745,9 +759,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 }
                 if (useAf && state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED) return
                 if (focus != null && supportsFocusBracket() && !focusMatches(data,focus!!)) return
-                if (data.get(CaptureResult.CONTROL_AWB_LOCK) == false) return
-                if (data.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) !=
-                    CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON) return
+                if (awbLock && data.get(CaptureResult.CONTROL_AWB_LOCK) == false) return
+                if (!oisMatches(data)) return
                 fired = true
                 try {
                     s.stopRepeating()
@@ -814,9 +827,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 val path = writeFrame(index, image, result)
                 if (closed) return@post
                 val verified = sequenceFocus?.let { focusMatches(result,(1f-it[index])*minFocus) } ?: true
-                val stabilized = !ois || result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) ==
-                    CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON
-                val lockLost = burst && (result.get(CaptureResult.CONTROL_AWB_LOCK) == false ||
+                val stabilized = oisMatches(result)
+                val lockLost = burst && ((awbLock && result.get(CaptureResult.CONTROL_AWB_LOCK) == false) ||
                     result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)?.let {
                         it != CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE_OFF
                     } == true)
@@ -825,7 +837,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         saved[index] = path
                         when {
                             !verified -> fail("Focus moved during capture. Original saved; bracket is incomplete.")
-                            !stabilized -> fail("OIS was not confirmed. Original saved; capture is incomplete.")
+                            !stabilized -> fail("Requested OIS state was not confirmed. Original saved; capture is incomplete.")
                             lockLost -> fail("Stabilization or white balance changed during capture.")
                             saved.size == sequence.size -> {
                                 val reply = pending

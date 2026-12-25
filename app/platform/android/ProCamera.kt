@@ -250,9 +250,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             (info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()) &&
         info.availableCaptureRequestKeys?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE) == true
 
-    private fun oisMatches(result: TotalCaptureResult): Boolean =
-        !supportsOis() || result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) ==
-            (if (ois) CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+    private fun oisMatches(result: TotalCaptureResult): Boolean {
+        if (!supportsOis()) return true
+        val actual = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)
+        // Some devices omit mode metadata when stabilization is off.
+        return if (ois) actual == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON
+            else actual == null || actual == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_OFF
+    }
 
     // Snap requested offsets to compensation indices, then use fixed ISO
     // and manual shutter times. AE cannot converge separately inside a burst.

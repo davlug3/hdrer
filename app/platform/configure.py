@@ -43,6 +43,8 @@ if platform == "android":
         activity.write_text(camera)
     elif "RenderBackground.attach" not in source:
         raise RuntimeError("MainActivity is missing the background-render bridge; merge the updated template before building.")
+    if activity.read_text() != camera:
+        raise RuntimeError("Android camera sources differ. Sync MainActivity.kt with platform/android/ProCamera.kt before building.")
     (activity.parent / "RenderForegroundService.kt").write_text((app / "platform/android/RenderForegroundService.kt").read_text())
     (activity.parent / "ProVideo.kt").write_text((app / "platform/android/ProVideo.kt").read_text())
     notices = android / "src/main/assets/LibRaw"
