@@ -204,7 +204,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private val paired = mutableSetOf<Int>()
     private val timestamps = mutableSetOf<Long>()
     private val images = ConcurrentHashMap<Long, Image>()
-    private val results = ConcurrentHashMap<Long, TotalCaptureResult>()
+    private val results = ConcurrentHashMap<Long, CaptureResult>()
     private var waiting = false
     private var shot = 0L
     private val deadline = Runnable {
@@ -258,7 +258,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             (info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()) &&
         info.availableCaptureRequestKeys?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE) == true
 
-    private fun oisMatches(result: TotalCaptureResult): Boolean {
+    private fun oisMatches(result: CaptureResult): Boolean {
         if (!supportsOis()) return true
         val actual = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)
         // Some devices omit mode metadata when stabilization is off.
@@ -897,7 +897,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         }.build()
     }
 
-    private fun resultForActiveCamera(result: TotalCaptureResult): TotalCaptureResult {
+    private fun resultForActiveCamera(result: TotalCaptureResult): CaptureResult {
         val physicalId = activePhysicalCameraId ?: return result
         require(Build.VERSION.SDK_INT >= 28)
         return result.physicalCameraResults[physicalId]
@@ -925,7 +925,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         } else captureStill()
     }
 
-    private fun focusMatches(data: TotalCaptureResult, target: Float): Boolean {
+    private fun focusMatches(data: CaptureResult, target: Float): Boolean {
         val actual = data.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: return false
         return data.get(CaptureResult.LENS_STATE) == CaptureResult.LENS_STATE_STATIONARY &&
             kotlin.math.abs(actual-target) <= maxOf(0.0001f,minFocus*0.005f)
@@ -1077,7 +1077,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     // The writer exclusively owns image, including when the view is disposed.
     // Release native resources before syncing metadata or starting another shot.
-    private fun writeFrame(index: Int, image: Image, result: TotalCaptureResult): String {
+    private fun writeFrame(index: Int, image: Image, result: CaptureResult): String {
         var temporary: File? = null
         try {
             val output: File
@@ -1094,7 +1094,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     val out = FileOutputStream(tmp)
                     stream = out
                     if (captureFormat == ImageFormat.RAW_SENSOR) {
-                        val dng = DngCreator(info, result)
+                        val dngResult = result as? TotalCaptureResult
+                            ?: throw IllegalStateException("RAW DNG requires logical-camera capture metadata.")
+                        val dng = DngCreator(info, dngResult)
                         creator = dng
                         dng.setOrientation(orientation)
                         dng.writeImage(out, image)
