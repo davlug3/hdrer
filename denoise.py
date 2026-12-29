@@ -109,6 +109,9 @@ def run(folder,output,report_path,preview,max_mp=24,quality="best",partial=False
         if len(aligned)<2 or (rejected and not partial):raise ValueError("Too few reliably aligned frames or rejected inputs")
         # Reject global brightness changes even when exposure metadata is unavailable.
         target=ims[ref]
+        # Match the bounded proxy sampling used by merge() when checking
+        # whether repeated frames have compatible global brightness.
+        step=max(4,int(np.ceil(max(target.shape[:2])/800)))
         compatible=[]
         for i,im,mask,info in aligned:
             if i==ref:compatible.append((i,im,mask,info));continue
