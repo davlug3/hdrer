@@ -7,11 +7,11 @@ require "rexml/formatters/default"
 
 APP = Pathname.new(__dir__).parent
 PLATFORM = ARGV.fetch(0) { abort "Usage: ruby configure.rb android|ios" }
-def read(path) = File.read(path)
-def write(path, value) = File.write(path, value)
+def read(path) = File.read(path.to_s)
+def write(path, value) = File.write(path.to_s, value)
 def copy(source, destination)
-  FileUtils.mkdir_p(File.dirname(destination))
-  FileUtils.cp(source, destination)
+  FileUtils.mkdir_p(File.dirname(destination.to_s))
+  FileUtils.cp(source.to_s, destination.to_s)
 end
 
 case PLATFORM
