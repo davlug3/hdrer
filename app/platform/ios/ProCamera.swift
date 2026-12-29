@@ -106,9 +106,16 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                         let dimensions = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
                         let rates = device.activeFormat.videoSupportedFrameRateRanges
                         let type = device.deviceType.rawValue
+                        let lensLabel: String
+                        switch device.deviceType {
+                        case .builtInUltraWideCamera: lensLabel = "Ultra-wide"
+                        case .builtInTelephotoCamera: lensLabel = "Telephoto"
+                        case .builtInWideAngleCamera: lensLabel = "Wide"
+                        default: lensLabel = device.localizedName
+                        }
                         return [
                             "id": device.uniqueID,
-                            "label": device.localizedName,
+                            "label": "\(lensLabel) · \(device.localizedName)",
                             "facing": "back",
                             "deviceType": type,
                             "constituentDevices": device.constituentDevices.map { $0.uniqueID },
