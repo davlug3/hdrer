@@ -898,7 +898,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         session!!.setRepeatingRequest(request(shutter.coerceAtMost(maxOf(minimum,100000000L)),false),
             object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
-                    lens = resultForActiveCamera(data).get(CaptureResult.LENS_FOCUS_DISTANCE)
+                    lens = runCatching { resultForActiveCamera(data).get(CaptureResult.LENS_FOCUS_DISTANCE) }.getOrNull()
                 }
             },worker)
     }
@@ -929,7 +929,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             session!!.capture(request(shutter.coerceAtMost(maxOf(minimum,100000000L)),false),
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
-                        if (focusMatches(resultForActiveCamera(data),target)) captureStill() else settleFocus(target,attempt+1)
+                        try {
+                            if (focusMatches(resultForActiveCamera(data),target)) captureStill() else settleFocus(target,attempt+1)
+                        } catch (e: Exception) { fail(e.message ?: "Physical lens focus metadata unavailable.") }
                     }
                     override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) {
                         fail("Focus settling request failed. Check saved captures.")
@@ -952,7 +954,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         val locks = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
                 if (closed || fired || pending == null) return
-                val actual = resultForActiveCamera(data)
+                val actual = try { resultForActiveCamera(data) } catch (e: Exception) {
+                    fired = true
+                    return fail(e.message ?: "Physical lens metadata unavailable.")
+                }
                 val state = actual.get(CaptureResult.CONTROL_AF_STATE)
                 if (useAf && state == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) {
                     fired = true
@@ -998,7 +1003,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 }
                 override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
                     if (!current()) return
-                    val cameraData = resultForActiveCamera(data)
+                    val cameraData = try { resultForActiveCamera(data) } catch (e: Exception) {
+                        return fail(e.message ?: "Physical lens capture metadata unavailable.")
+                    }
                     val timestamp = cameraData.get(CaptureResult.SENSOR_TIMESTAMP)
                         ?: return fail("Still result has no sensor timestamp.")
                     val index = r.tag as? Int ?: return fail("Missing bracket index.")
@@ -1099,6 +1106,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("schema", 1)
                 .put("file", output.name)
                 .put("cameraId", selectedId)
+                .put("physicalCameraId", activePhysicalCameraId ?: JSONObject.NULL)
                 .put("bracketIndex", index)
                 .put("bracketEv", bracketEv.getOrNull(index))
                 .put("requestedAwbLock", awbLock)
