@@ -1,5 +1,6 @@
 #pragma once
 #include <libraw/libraw.h>
+#include "hdrer/sensor_profile.h"
 #include <fstream>
 #include <cstdint>
 #include <cmath>
