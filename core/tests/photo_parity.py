@@ -142,23 +142,34 @@ def mesh_refinement_test(lib):
     h,w=900,1600
     base=cv.GaussianBlur(rng.integers(0,256,(h,w,3),np.uint8),(3,3),.6)
     source=cv.warpAffine(base,np.float32([[1,0,4],[0,1,-3]]),(w,h))
-    cols,rows=9,7
+    step=24.
+    scale=min(1.,1400./max(w,h))
+    proxy_w=int(round(w*scale));proxy_h=int(round(h*scale))
+    cols=int(np.ceil((proxy_w-1)/step))+1
+    rows=int(np.ceil((proxy_h-1)/step))+1
     nodes=np.zeros(cols*rows*2,np.float32)
-    field=MeshField(cols,rows,0.,24.,nodes.ctypes.data_as(C.POINTER(C.c_float)))
+    field=MeshField(cols,rows,0.,step,nodes.ctypes.data_as(C.POINTER(C.c_float)))
     info=Registration()
+    # An undersized grid must fail instead of silently leaving most of the
+    # frame uncorrected.
+    undersized=np.zeros(9*7*2,np.float32)
+    bad_field=MeshField(9,7,0.,step,undersized.ctypes.data_as(C.POINTER(C.c_float)))
+    assert lib.hdrer_mesh_compute(
+        ptr(source,U8),w,h,w*3,ptr(base,U8),w,h,w*3,
+        9,7,step,C.byref(bad_field),C.byref(info))!=0
     status=lib.hdrer_mesh_compute(
         ptr(source,U8),w,h,w*3,ptr(base,U8),w,h,w*3,
-        cols,rows,24.,C.byref(field),C.byref(info))
+        cols,rows,step,C.byref(field),C.byref(info))
     assert status==0, status
     assert field.nodes and field.cols==cols and field.rows==rows
-    assert abs(field.scale-min(1.,1400./max(w,h)))<1e-9, field.scale
+    assert abs(field.scale-scale)<1e-9, field.scale
     assert info.model==6 and info.inliers>0
     assert np.isfinite(nodes).all()
     assert np.max(np.abs(nodes))<100
 
-    # With zero local offsets, mesh strip warping must match the global
-    # transform regardless of strip origin; halo rows are not output rows.
-    nodes.fill(0)
+    # Zero local offsets must match the global transform for every strip.
+    # Then a constant non-zero field must move pixels across the entire frame,
+    # not only near the origin. Bilinear interpolation is exercised between nodes.
     lib.hdrer_mesh_warp_rows.argtypes=[
         U8,C.c_uint32,C.c_uint32,C.c_size_t,C.POINTER(MeshField),
         C.POINTER(C.c_double),C.c_uint32,C.c_uint32,C.c_uint32,C.c_uint32,U8,U8]
@@ -178,6 +189,18 @@ def mesh_refinement_test(lib):
             first,count,ptr(base_color[first:],U8),ptr(base_mask[first:],U8))==0
     np.testing.assert_allclose(mesh_color,base_color,atol=1)
     np.testing.assert_array_equal(mesh_mask,base_mask)
+
+    nodes[0::2]=3.0
+    nodes[1::2]=-2.0
+    for first in range(0,h,37):
+        count=min(37,h-first)
+        assert lib.hdrer_mesh_warp_rows(
+            ptr(source,U8),w,h,w*3,C.byref(field),None,
+            w,h,first,count,ptr(mesh_color[first:],U8),ptr(mesh_mask[first:],U8))==0
+    yy,xx=np.mgrid[:h,:w].astype(np.float32)
+    expected=cv.remap(source,xx+3.0/scale,yy-2.0/scale,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
+    np.testing.assert_allclose(mesh_color[40:-40,40:-40],expected[40:-40,40:-40],atol=1)
+    assert mesh_mask[100:-100,100:-100].mean()>.95
 
 
 def handheld_registration_test(lib):
