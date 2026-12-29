@@ -8,10 +8,9 @@ Merge exposure brackets into HDR images, stitch panoramas and combine repeated p
 python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png \
   --projection spherical --level --seam graphcut --local-refine --blend multiband \
   --checkpoint-dir ~/.cache/hdrer
-python webui.py --port 8765
 ```
 
-The strict renderer requires compatible EXIF exposures. It aligns photos, solves planar graph geometry or rotational geometry, calibrates a shared camera response, merges exposures while accounting for motion, and blends floating-point HDR data in tiles. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. The renderer writes a diagnostic JSON report alongside the master. The web launcher uses strict mode and prints its localhost address.
+The strict renderer requires compatible EXIF exposures. It aligns photos, solves planar graph geometry or rotational geometry, calibrates a shared camera response, merges exposures while accounting for motion, and blends floating-point HDR data in tiles. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. The renderer writes a diagnostic JSON report alongside the master. The Flutter application is the sole supported user interface.
 
 For missing or incompatible exposure metadata, explicitly opt into the separate approximate photometry prototype:
 
@@ -62,7 +61,7 @@ Import copies originals into an app-owned workspace. Open it from Projects after
 
 ## HDRer Studio
 
-Run `python webui.py` and open `http://127.0.0.1:8765/` for the web studio, or use the Flutter studio in `app/` organized into five windows (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) with an **Organize** modal, per-photo pre-process editing, and **Pro Camera** RAW capture. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
+Use the Flutter application in `app/` organized into five windows (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) with an **Organize** modal, per-photo pre-process editing, and **Pro Camera** RAW capture. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
 
 Choose a processing mode and quality preset. Automatic projection selects planar for ordinary stitching and spherical for HDR stitching. Single-angle jobs need no projection. You can choose projection and crop settings manually.
 
@@ -132,7 +131,7 @@ For a fresh checkout:
 pkg install git
 git clone https://github.com/davlug3/hdrer.git
 cd hdrer
-sh setup.sh --storage --start
+sh setup.sh --storage
 ```
 
 For an existing checkout or the missing `libdbus-1.so` error:
@@ -140,7 +139,7 @@ For an existing checkout or the missing `libdbus-1.so` error:
 ```sh
 cd ~/hdrer
 git pull --ff-only
-sh setup.sh --repair --start
+sh setup.sh --repair
 ```
 
 The bootstrap uses the official Termux apt packages and explicitly installs D-Bus (required by Qt6/OpenCV). It checks OpenCV imports, required registration functions, JPEG/PNG/HDR codecs and HDRer worker imports. If a normal install fails the runtime probe, it retries with a targeted package repair. It never installs desktop Python wheels or manually creates shared-library symlinks.
@@ -150,20 +149,12 @@ Optional switches: `--raw` installs LibRaw and compiles/checks the native decode
 To optionally use a project-local Python virtual environment:
 
 ```sh
-sh setup.sh --venv --start
+sh setup.sh --venv
 ```
 
-The environment is created with `--system-site-packages --without-pip` so it uses native Termux OpenCV and NumPy without installing desktop wheels. Subsequent setup checks and `start.sh` automatically use `.venv/bin/python` when a compatible `.venv` exists. Studio workers inherit the same interpreter. No activation is required. After a major Python package upgrade, recreate the environment if it no longer imports native dependencies; rename the old `.venv` before running `sh setup.sh --venv`.
+The environment is created with `--system-site-packages --without-pip` so it uses native Termux OpenCV and NumPy without installing desktop wheels. Subsequent setup checks automatically use `.venv/bin/python` when a compatible `.venv` exists. Python processing tools inherit the same interpreter. No activation is required. After a major Python package upgrade, recreate the environment if it no longer imports native dependencies; rename the old `.venv` before running `sh setup.sh --venv`.
 
-For subsequent launches:
-
-```sh
-sh start.sh
-# Or choose another port:
-sh start.sh --port 8766
-```
-
-Open `http://127.0.0.1:8765/` (or the configured port). The home page issues a per-server HttpOnly SameSite session cookie; API access requires that cookie. After a server restart, reload the home page. Studio is bound to loopback and rejects foreign Host/Origin and cross-site requests. It is intended for a trusted local device, not public hosting. Keep Termux running during rendering. The setup and launcher set the Termux library search path for their own process tree, and Studio explicitly passes it to processing workers. Restart any previously running server after upgrading. For manual troubleshooting, use `LD_LIBRARY_PATH="$PREFIX/lib" python webui.py`. Native Android installation is still awaiting device verification; desktop CI checks script logic, not Android package availability.
+The Flutter application is the only supported HDRer app. Python modules remain available for processing, diagnostics and regression tests; there is no Python web interface.
 
 ## Commands (initial baseline)
 
@@ -241,7 +232,7 @@ JPEG HDR uses coherent RGB exposure weights, a 0.4-stop disagreement threshold a
 
 ### Free project storage or start again
 
-Choose **Manage project storage** in Studio. **Clear cache and old renders** removes checkpoints, live snapshots, abandoned scratch directories and older render attempts; the current result and analysis remain. **Start over** removes all generated results, exports, analysis, reviewed groups and checkpoints, resets processing settings, and returns to Import with the existing imported photo copies, camera calibration and performance preference preserved. Download desired results first. Both actions require confirmation and are blocked while any project in the workspace is processing. A workspace lock prevents multiple updated Studio servers from accessing the same workspace concurrently; stop old servers before upgrading, or use a separate --workspace directory. The released-byte count is estimated from allocated project-file storage, not a guarantee of immediately available filesystem space.
+Choose **Manage project storage** in Studio. **Clear cache and old renders** removes checkpoints, live snapshots, abandoned scratch directories and older render attempts; the current result and analysis remain. **Start over** removes all generated results, exports, analysis, reviewed groups and checkpoints, resets processing settings, and returns to Import with the existing imported photo copies, camera calibration and performance preference preserved. Download desired results first. Both actions require confirmation and are blocked while any project in the workspace is processing. The Flutter application manages workspace access locally. The released-byte count is estimated from allocated project-file storage, not a guarantee of immediately available filesystem space.
 
 ### Import mixed camera folders
 

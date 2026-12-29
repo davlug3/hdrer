@@ -11,7 +11,7 @@ import frame_store
 import radiance
 import registration
 import stack_auto
-import webui
+import studio_config
 
 
 class ResourceTests(unittest.TestCase):
@@ -89,9 +89,9 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(result["render_groups"][0]["resources"]["storage"],"disk-backed-frames")
 
     def test_output_default_is_automatic(self):
-        self.assertEqual(webui.validate_settings({})["mp"],0)
-        self.assertEqual(webui.validate_settings({"mp":24})["mp"],24)
-        with self.assertRaises(ValueError):webui.validate_settings({"mp":201})
+        self.assertEqual(studio_config.validate_settings({})["mp"],0)
+        self.assertEqual(studio_config.validate_settings({"mp":24})["mp"],24)
+        with self.assertRaises(ValueError):studio_config.validate_settings({"mp":201})
 
     def test_prune_keeps_live_buffers(self):
         with tempfile.TemporaryDirectory() as tmp:

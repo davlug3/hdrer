@@ -10,7 +10,7 @@ import stack_merge
 import stack_auto
 import stitch_auto
 import localwarp
-import webui
+import studio_config
 
 
 def stack(images):
@@ -85,10 +85,10 @@ class StackMergeTests(unittest.TestCase):
         np.testing.assert_array_equal(out,payload)
 
     def test_legacy_and_new_settings(self):
-        self.assertEqual(webui.validate_settings({"workflow":"denoise"})["stack_purpose"],"noise_reduce")
-        self.assertEqual(webui.validate_settings({"workflow":"denoise"})["workflow"],"stack_merge")
-        self.assertEqual(webui.validate_settings({"workflow":"stack_merge","stack_purpose":"remove_people"})["stack_purpose"],"remove_people")
-        with self.assertRaises(ValueError):webui.validate_settings({"stack_purpose":"invalid"})
+        self.assertEqual(studio_config.validate_settings({"workflow":"denoise"})["stack_purpose"],"noise_reduce")
+        self.assertEqual(studio_config.validate_settings({"workflow":"denoise"})["workflow"],"stack_merge")
+        self.assertEqual(studio_config.validate_settings({"workflow":"stack_merge","stack_purpose":"remove_people"})["stack_purpose"],"remove_people")
+        with self.assertRaises(ValueError):studio_config.validate_settings({"stack_purpose":"invalid"})
 
 
 if __name__=="__main__":unittest.main()
