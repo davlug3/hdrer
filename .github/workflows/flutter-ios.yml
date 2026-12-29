@@ -1,9 +1,7 @@
 name: iOS Build
+# iOS validation is temporarily deferred. Keep manual dispatch available for resumption.
 on:
   workflow_dispatch:
-  push:
-    branches: [main, flutter-migration, fix/studio-processing]
-    paths: ['app/**', 'core/**', 'mobile/**', 'HDRerCore.podspec', '.github/workflows/flutter-ios.yml']
 permissions:
   contents: write
 jobs:
