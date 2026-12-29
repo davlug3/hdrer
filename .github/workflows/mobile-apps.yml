@@ -1,16 +1,7 @@
 name: Legacy native iOS build
+# iOS CI is temporarily deferred; keep manual dispatch for explicit validation.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-    paths:
-      - 'core/**'
-      - 'mobile/**'
-      - 'ios/**'
-      - '.github/workflows/mobile-apps.yml'
 permissions:
   contents: read
 concurrency:
