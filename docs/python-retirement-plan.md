@@ -49,12 +49,13 @@ Every existing supported processing capability must have a native implementation
 - Memory ceilings, cancellation, scratch cleanup and thermal behavior are tested on target devices.
 - No feature is removed as a shortcut. Do not tag a release until all gates pass.
 
-## Platform validation status
+## Platform development and validation status
 
+- iOS implementation continues. Swift/AVFoundation capture, iOS app integration, and shared C++ support remain in scope; do not remove or defer source-level iOS development.
+- All automated iOS CI triggers are temporarily deferred. The Flutter iOS and legacy native iOS workflows are manual-dispatch only, and the iOS ARM64 native cross-compile job is paused. Manual runs remain available when explicitly requested.
 - Android CI and Android ARM64 native cross-compilation remain active.
-- iOS CI is temporarily deferred: the Flutter iOS workflow is manual-dispatch only, and the iOS ARM64 native cross-compile job is paused. The workflow remains available for an explicit validation run when iOS work resumes.
 - macOS portable-core parity remains active; it is a host-platform C++ test, not iOS validation.
-- This is a scheduling deferral, not a reduction in supported platforms or a waiver of the iOS exit gate. iOS builds and device qualification remain required before Python retirement or release.
+- This is a CI scheduling deferral only, not a reduction in supported platforms or a waiver of the iOS exit gate. Resume iOS CI and device qualification before Python retirement or release.
 
 ## Current known gap
 
