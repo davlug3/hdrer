@@ -5,16 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  desktop:
+  native:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install numpy opencv-python-headless
-      - run: sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
-      - run: sh native/build.sh
-      - run: sh -n setup.sh
-      - run: python -m unittest discover -s tests -v
+      - run: cmake -S core -B build/regression -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/regression --parallel
+      - run: ctest --test-dir build/regression --output-on-failure --no-tests=error
+      - run: sh -n setup.sh mobile/fetch-libraw.sh
