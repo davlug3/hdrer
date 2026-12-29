@@ -76,18 +76,18 @@ when "android"
   marker = "// HDRer native integration"
   unless s.include?(marker)
     raise "Unexpected generated Android Gradle file" unless s.include?("android {") && s.include?("defaultConfig {")
-    s.sub!("android {", %q{android {
+    s.sub!("android {", %q!android {
     // HDRer native integration
     externalNativeBuild {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
-    }})
-    s.sub!("defaultConfig {", %Q{defaultConfig {
+    }!)
+    s.sub!("defaultConfig {", %Q!defaultConfig {
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DOpenCV_DIR=${rootProject.projectDir.parentFile.parentFile}/mobile/vendor/android/OpenCV-android-sdk/sdk/native/jni", "-DANDROID_STL=c++_shared")
             }
-        }})
+        }!)
     s.sub!("minSdk = flutter.minSdkVersion", "minSdk = 26")
     s.sub!("ndkVersion = flutter.ndkVersion", 'ndkVersion = "27.2.12479018"')
   end
