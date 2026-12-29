@@ -415,10 +415,8 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
     if(cols<2||rows<2||!std::isfinite(step)||step<=0)return HDRER_INVALID_ARGUMENT;
     if(sw!=tw||sh!=th)return HDRER_INVALID_ARGUMENT;
     try{
-        cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
-        cv::Mat ga,gb;
-        cv::cvtColor(a,ga,cv::COLOR_BGR2GRAY);
-        cv::cvtColor(b,gb,cv::COLOR_BGR2GRAY);
+        // proxy() already returns CLAHE-normalized single-channel grayscale.
+        cv::Mat sa,sb,ga=proxy(view(source,sw,sh,ss),sa),gb=proxy(view(target,tw,th,ts),sb);
         cv::Mat flow;
         cv::calcOpticalFlowFarneback(ga,gb,flow,0.5,3,21,4,7,1.5,0);
         // Flow goes from target (gb) coordinates to source (ga) sampling coords.
