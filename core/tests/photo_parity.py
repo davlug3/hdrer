@@ -156,6 +156,29 @@ def mesh_refinement_test(lib):
     assert np.isfinite(nodes).all()
     assert np.max(np.abs(nodes))<100
 
+    # With zero local offsets, mesh strip warping must match the global
+    # transform regardless of strip origin; halo rows are not output rows.
+    nodes.fill(0)
+    lib.hdrer_mesh_warp_rows.argtypes=[
+        U8,C.c_uint32,C.c_uint32,C.c_size_t,C.POINTER(MeshField),
+        C.POINTER(C.c_double),C.c_uint32,C.c_uint32,C.c_uint32,C.c_uint32,U8,U8]
+    lib.hdrer_warp_rows.argtypes=[
+        U8,C.c_uint32,C.c_uint32,C.c_size_t,C.c_uint32,C.c_uint32,
+        C.POINTER(C.c_double),C.c_uint32,C.c_uint32,U8,U8]
+    transform=np.array([[1.,0.,0.],[0.,1.,13.],[0.,0.,1.]],np.float64)
+    mesh_color=np.empty_like(source);mesh_mask=np.empty((h,w),np.uint8)
+    base_color=np.empty_like(source);base_mask=np.empty((h,w),np.uint8)
+    for first in range(0,h,37):
+        count=min(37,h-first)
+        assert lib.hdrer_mesh_warp_rows(
+            ptr(source,U8),w,h,w*3,C.byref(field),ptr(transform,C.POINTER(C.c_double)),
+            w,h,first,count,ptr(mesh_color[first:],U8),ptr(mesh_mask[first:],U8))==0
+        assert lib.hdrer_warp_rows(
+            ptr(source,U8),w,h,w*3,w,h,ptr(transform,C.POINTER(C.c_double)),
+            first,count,ptr(base_color[first:],U8),ptr(base_mask[first:],U8))==0
+    np.testing.assert_allclose(mesh_color,base_color,atol=1)
+    np.testing.assert_array_equal(mesh_mask,base_mask)
+
 
 def handheld_registration_test(lib):
     """Geometry baseline: imperfect brackets, not a tripod-only image pair."""
