@@ -24,6 +24,7 @@ class CameraSettings {
   int iso = 100, ns = 8000000, count = 3, stops = 1, delay = 2;
   double? focus;
   String? cameraId;
+  String? physicalCameraId;
   String format = 'dng';
   int quality = 100;
   int awbMode = 1;
@@ -76,6 +77,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   int generation = 0;
   List<Map> camerasAvailable = [];
   String? nextCamera;
+  String? nextPhysicalCamera;
   String get cameraKey => 'camera.last.${s.format}';
   String get sequenceKey => '$preferenceKey.${widget.stack ? "stack" : "hdr"}';
 
@@ -91,7 +93,9 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   }
 
   Future<void> switchCamera(String id) async {
-    if (busy || closed || id == s.cameraId) return;
+    if (busy || closed || (id == s.cameraId && s.physicalCameraId == null)) return;
+    s.physicalCameraId = null;
+    nextPhysicalCamera = null;
     saveSettings();
     debounce?.cancel();
     setState(() => busy = true);
@@ -108,6 +112,31 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         busy = false;
         focusReticle = null;
         status = 'Opening camera…';
+      });
+    } catch (e) { fail(e); }
+  }
+  Future<void> switchPhysicalCamera(String? id) async {
+    if (busy || closed || id == s.physicalCameraId) return;
+    saveSettings();
+    debounce?.cancel();
+    setState(() {
+      busy = true;
+      s.physicalCameraId = id;
+      nextCamera = s.cameraId;
+      nextPhysicalCamera = id;
+    });
+    channel?.setMethodCallHandler(null);
+    try {
+      await channel?.invokeMethod<void>('close');
+      if (!mounted || closed) return;
+      setState(() {
+        generation++;
+        channel = null;
+        sensor = null;
+        cameraCapabilities = null;
+        busy = false;
+        focusReticle = null;
+        status = 'Opening physical lens…';
       });
     } catch (e) { fail(e); }
   }
@@ -272,9 +301,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         return;
       }
       s.cameraId = selected;
+      final selectedPhysical = nextPhysicalCamera ?? s.physicalCameraId;
+      nextPhysicalCamera = null;
       final data = await GlobalActivity.track(
         'Opening camera',
-        () => bridge.invokeMapMethod<Object?, Object?>('start', {'cameraId': selected}),
+        () => bridge.invokeMapMethod<Object?, Object?>('start', {
+          'cameraId': selected,
+          if (selectedPhysical != null) 'physicalCameraId': selectedPhysical,
+        }),
       );
       if (closed || !mounted) return;
       if (data == null) throw StateError('Camera did not report capabilities.');
@@ -823,6 +857,34 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               onChanged: busy || camerasAvailable.length < 2 ? null :
                 (id) { if (id != null) unawaited(switchCamera(id)); },
             ),
+            if ((camerasAvailable.cast<Map>().firstWhere(
+              (lens) => lens['id'] == s.cameraId,
+              orElse: () => <Object?, Object?>{},
+            )['physicalCameras'] as List? ?? const []).isNotEmpty)
+              Builder(builder: (context) {
+                final modules = (camerasAvailable.cast<Map>().firstWhere(
+                  (lens) => lens['id'] == s.cameraId,
+                  orElse: () => <Object?, Object?>{},
+                )['physicalCameras'] as List).whereType<Map>().toList();
+                return DropdownButton<String?>(
+                  isExpanded: true,
+                  value: s.physicalCameraId,
+                  hint: const Text('Logical camera (automatic lens)'),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Automatic / logical camera'),
+                    ),
+                    for (final module in modules)
+                      DropdownMenuItem<String?>(
+                        value: module['id'] as String,
+                        child: Text(module['label'].toString(),
+                          overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: busy ? null : switchPhysicalCamera,
+                );
+              }),
             if (_selectedLensDetails() case final details?)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
