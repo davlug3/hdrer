@@ -1,5 +1,7 @@
 # HDRer
 
+> **Architecture status:** The Flutter Studio is the supported application UI and uses the native C++ engine. The root-level Python engine and CLI are legacy migration references only; they are not part of the Flutter app runtime. Python retirement is tracked in [the migration plan](docs/python-retirement-plan.md) and [issue #3](https://github.com/davlug3/hdrer/issues/3). Existing Python algorithms will remain until native C++ parity and regression coverage are complete; no processing capabilities are being intentionally dropped.
+
 Merge exposure brackets into HDR images, stitch panoramas and combine repeated photos on Android/Termux. All processing runs locally.
 
 ## Automatic handheld rendering (experimental)
