@@ -1,6 +1,6 @@
 # HDRer portable core
 
-First incremental port, not an Android or iOS application yet. Existing Python and Termux workflows remain the reference and are not replaced by this library.
+Native C++ processing engine used by the Flutter Android/iOS application. Python is retired as a production engine; remaining Python code is historical migration reference only and is not part of supported builds or CI.
 
 ## Implemented
 
@@ -10,7 +10,7 @@ First incremental port, not an Android or iOS application yet. Existing Python a
 - Shared-key 16-bit sRGB display encoding; the linear HDR input is not modified.
 - Callback-based Radiance RGBE scanline codec, standard -Y +X orientation, bounded-width reader/writer and explicit incomplete-write checks.
 - Response validation/monotonization, inverse-sRGB LUT and sampled shared exposure key.
-- C caller smoke test and numerical parity checks against the Python engine.
+- C/C++ regression tests for merge, motion, display, stack, geometry, and the versioned RAW sensor-profile contract.
 - Desktop CMake build plus Android/iOS ARM64 cross-compilation workflow. These are libraries, not APKs or IPAs.
 
 ## Build and verify
@@ -19,10 +19,9 @@ First incremental port, not an Android or iOS application yet. Existing Python a
 cmake -S core -B build/core -DHDRER_SHARED=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/core --parallel
 ctest --test-dir build/core --output-on-failure
-python core/tests/parity.py build/core/libhdrer_core.so
 ```
 
-Use libhdrer_core.dylib on macOS. Python parity requires NumPy and OpenCV; the C++ library itself does not. API declarations and buffer contracts are in include/hdrer/core.h. Input arrays must not alias output arrays. Frames must already be aligned, BGR interleaved, and consistent in exposure metadata. Mask values are bytes (zero invalid). The response LUT and shared tone mapping key must be calculated by the caller. On any nonzero status, discard outputs for that call. Call in sequential strips and check cancellation between calls.
+Use libhdrer_core.dylib on macOS. The portable C++ core has no Python or pip dependency. API declarations and buffer contracts are in include/hdrer/core.h. Input arrays must not alias output arrays. Frames must already be aligned, BGR interleaved, and consistent in exposure metadata. Mask values are bytes (zero invalid). The response LUT and shared tone mapping key must be calculated by the caller. On any nonzero status, discard outputs for that call. Call in sequential strips and check cancellation between calls.
 
 ## Porting milestones
 
@@ -32,7 +31,7 @@ Use libhdrer_core.dylib on macOS. Python parity requires NumPy and OpenCV; the C
 4. Android Kotlin/Compose app and JNI bridge, iOS SwiftUI app and Objective-C++ bridge. Photo/file pickers, stage controls, progress/cancellation, diagnostic viewer, storage cleanup and exports. Maintain a common stage contract.
 5. Signed APK for personal installation. Unsigned iOS build package for compatible user-managed provisioning/SideStore; actual installation needs signing and periodic renewal. No store publication or cloud rendering is required.
 
-The optional OpenCV module now includes disk-backed single-angle and planar multi-angle project workflows used by Android and iOS. It is not feature-equivalent to Python: spherical/cylindrical projection, graph-cut/multiband composition, RAW decoding, complete diagnostics and release signing are outstanding. CI compilation does not establish performance, iPhone compatibility or actual visual improvement. Verify on physical devices before declaring a release.
+The optional OpenCV module now includes disk-backed single-angle and planar multi-angle project workflows used by Android and iOS. The native engine is not yet feature-complete against all historical workflows: spherical/cylindrical projection, graph-cut/multiband composition, calibrated sensor-noise integration and complete diagnostics remain outstanding. CI compilation does not establish performance, iPhone compatibility or actual visual improvement. Verify on physical devices before declaring a release.
 
 ## RGBE streaming
 
@@ -40,7 +39,7 @@ See include/hdrer/codec.h. Native callers supply read/write callbacks on a buffe
 
 ## Optional native photo module
 
-Build with `-DHDRER_WITH_OPENCV=ON` and an OpenCV 4 development SDK (core, imgcodecs, imgproc, features2d, calib3d, photo). The standalone metadata parser is part of all builds. See include/hdrer/photo.h. JPEG and grayscale/RGB 8-bit PNG are supported; unsupported depth, transparency, malformed recognized metadata and missing required bracket exposure data are rejected. Metadata parsing is bounded and does not claim to validate every aspect of a file; pixel decoding is separate. No EXIF subprocess is needed. Preserve encoded orientation, and normalize it explicitly at import. Registration uses the Python feature-model thresholds on CLAHE proxies, with SIFT/RootSIFT, mutual matches, similarity/affine/homography selection and overlap checks. A verified phase-correlation translation fallback and up to three ranked references are now available in the staged workflow. ECC refinement and optical-flow mesh refinement are exposed in the native API; mesh output preserves the caller buffer, uses the actual proxy scale, requires a step-spaced grid covering the full proxy, and bilinearly interpolates displacement between nodes. Regression coverage checks undersized-grid rejection, full-frame strip consistency and a spatially varying displacement field. Held-out mesh validation, fold-over/strain rejection, AKAZE fallback and intermediary rescue remain pending. Strip warping uses explicit validity masks; callers must check overall coverage before merging. Debevec calibration selects a deterministic 16x16 grid of common valid samples, so curve equality with Python's randomized sampling is not expected. The dedicated Linux OpenCV CI job checks synthetic import/alignment/warp/calibration. The dependency-free core still has its own cross-builds. The separate mobile application workflow now attempts to compile the full OpenCV module for Android and iOS. Physical-device verification remains outstanding.
+Build with `-DHDRER_WITH_OPENCV=ON` and the pinned OpenCV 5.1 development SDK (core, imgcodecs, imgproc, features2d, calib3d, photo). The standalone metadata parser is part of all builds. See include/hdrer/photo.h. JPEG and grayscale/RGB 8-bit PNG are supported; unsupported depth, transparency, malformed recognized metadata and missing required bracket exposure data are rejected. Metadata parsing is bounded and does not claim to validate every aspect of a file; pixel decoding is separate. No EXIF subprocess is needed. Preserve encoded orientation, and normalize it explicitly at import. Registration uses established feature-model thresholds on CLAHE proxies, with SIFT/RootSIFT, mutual matches, similarity/affine/homography selection and overlap checks. A verified phase-correlation translation fallback and up to three ranked references are now available in the staged workflow. ECC refinement and optical-flow mesh refinement are exposed in the native API; mesh output preserves the caller buffer, uses the actual proxy scale, requires a step-spaced grid covering the full proxy, and bilinearly interpolates displacement between nodes. Regression coverage checks undersized-grid rejection, full-frame strip consistency and a spatially varying displacement field. Held-out mesh validation, fold-over/strain rejection, AKAZE fallback and intermediary rescue remain pending. Strip warping uses explicit validity masks; callers must check overall coverage before merging. Debevec calibration selects a deterministic 16x16 grid of common valid samples, so exact equality with historical randomized reference sampling is not expected. The dedicated Linux OpenCV CI job checks synthetic import/alignment/warp/calibration. The dependency-free core still has its own cross-builds. The separate mobile application workflow now attempts to compile the full OpenCV module for Android and iOS. Physical-device verification remains outstanding.
 
 ## Staged single-angle projects
 
@@ -50,7 +49,7 @@ Stages 0–4: register, calibrate, merge, master, preview. Each publishes a comp
 
 ## Native planar panorama primitives
 
-The optional OpenCV module now provides include/hdrer/panorama.h. Supply two to sixteen unordered full-resolution BGR8 reference images, then solve the verified RootSIFT overlap graph. The solver rejects disconnected graphs, insufficient inlier coverage, flips, perspective horizons, excessive local distortion, inconsistent loops and canvas limits. It chooses a stable actual reference and translates into positive canvas coordinates without rescaling. The initial native compositor blends float32 scene-linear views in caller-sized strips (up to 128 rows), using inverse bilinear sampling, explicit masks and bounded view-edge feather weights. Masked samples cannot darken valid neighbors. Inputs must share one camera response and exposure scale. There is no per-view exposure correction or tone mapping. This is the first planar feather implementation, not the Python spherical/cylindrical, graph-cut or multiband engine. Synthetic geometry, loop consistency, invalid input, canvas limit and strip/coverage tests run in OpenCV CI. Native grouped project orchestration and mobile angle selection now use the shared response as described below; do not independently calibrate each angle and stitch the results as though they share a response.
+The optional OpenCV module now provides include/hdrer/panorama.h. Supply two to sixteen unordered full-resolution BGR8 reference images, then solve the verified RootSIFT overlap graph. The solver rejects disconnected graphs, insufficient inlier coverage, flips, perspective horizons, excessive local distortion, inconsistent loops and canvas limits. It chooses a stable actual reference and translates into positive canvas coordinates without rescaling. The initial native compositor blends float32 scene-linear views in caller-sized strips (up to 128 rows), using inverse bilinear sampling, explicit masks and bounded view-edge feather weights. Masked samples cannot darken valid neighbors. Inputs must share one camera response and exposure scale. There is no per-view exposure correction or tone mapping. This is the first planar feather implementation; spherical/cylindrical projection, graph-cut seams and multiband blending remain separate native parity work. Synthetic geometry, loop consistency, invalid input, canvas limit and strip/coverage tests run in OpenCV CI. Native grouped project orchestration and mobile angle selection now use the shared response as described below; do not independently calibrate each angle and stitch the results as though they share a response.
 
 ## Grouped panorama projects
 
