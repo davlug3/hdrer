@@ -319,6 +319,20 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         val focusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         val focalLengths = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList() ?: emptyList()
         val physicalIds = if (Build.VERSION.SDK_INT >= 28) c.physicalCameraIds.sorted() else emptyList()
+        val physicalModules = physicalIds.map { physicalId ->
+            val physical = manager.getCameraCharacteristics(physicalId)
+            val focalLengths = physical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList() ?: emptyList()
+            val apertures = physical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList() ?: emptyList()
+            val pixels = physical.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+            mapOf(
+                "id" to physicalId,
+                "label" to "Physical lens · ${focalLengths.joinToString("/")} mm · ${physicalId}",
+                "focalLengthsMm" to focalLengths,
+                "apertures" to apertures,
+                "pixelWidth" to (pixels?.width ?: 0),
+                "pixelHeight" to (pixels?.height ?: 0)
+            )
+        }
         mapOf(
             "id" to id,
             "label" to "$facing · $focal mm · camera $id",
@@ -330,7 +344,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             "pixelWidth" to (pixels?.width ?: 0),
             "pixelHeight" to (pixels?.height ?: 0),
             "minimumFocusDiopters" to focusDistance,
-            "physicalCameraIds" to physicalIds
+            "physicalCameraIds" to physicalIds,
+            "physicalCameras" to physicalModules
         )
     }
     private fun validateExposure(gain: Int, time: Long) {
