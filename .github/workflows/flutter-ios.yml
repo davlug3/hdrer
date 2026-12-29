@@ -1,0 +1,53 @@
+name: iOS Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, flutter-migration, fix/studio-processing]
+    paths: ['app/**', 'core/**', 'mobile/**', 'HDRerCore.podspec', '.github/workflows/flutter-ios.yml']
+permissions:
+  contents: write
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: sh mobile/fetch-libraw.sh
+      - run: sh mobile/fetch-opencv.sh ios
+      - working-directory: app
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter create --empty --platforms=ios --org com.hdrer --project-name hdrer_studio --no-pub .
+          flutter pub get
+          if [ ! -f ios/Podfile ]; then
+            flutter build ios --config-only --no-codesign
+          fi
+          python platform/configure.py ios
+          flutter build ios --release --no-codesign --build-number "$GITHUB_RUN_NUMBER" --dart-define=HDRER_BUILD_SHA="$GITHUB_SHA"
+          for symbol in hdrer_core_abi_version hdrer_project_create_error_v1 hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_create_shared_v1 hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_project_compact_v1 hdrer_storage_clone_v1 hdrer_storage_usage_v1 hdrer_analysis_error_v1 hdrer_analyze_paths hdrer_raw_version_v1 hdrer_raw_preview_v1 hdrer_project_export_v1 hdrer_project_export_v2 hdrer_project_view_v1 hdrer_project_view_v2 hdrer_project_view_v3 hdrer_project_gpu_proof_v1 hdrer_project_inspect_v1 hdrer_project_source_info_v1; do
+            nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_${symbol}$"
+          done
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry HDRer-Flutter-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HDRer-Flutter-iOS
+          path: app/HDRer-Flutter-unsigned.ipa
+          if-no-files-found: error
+      - name: Publish ios prerelease
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="ci-ios-${GITHUB_RUN_NUMBER}"
+          assets=(app/HDRer-Flutter-unsigned.ipa)
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "HDRer ios build $GITHUB_RUN_NUMBER" --notes "CI build of $GITHUB_SHA. Unsigned IPA; personal signing required." --prerelease
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber

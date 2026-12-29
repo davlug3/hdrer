@@ -3,6 +3,7 @@ import 'package:hdrer_studio/studio_workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/studio_workflow_models.dart';
 import 'package:hdrer_studio/studio_render.dart';
+import 'package:hdrer_studio/stage_manager.dart';
 
 ImportedPhotoItem photo(String path, [String label = unassigned]) =>
     ImportedPhotoItem(
@@ -12,6 +13,32 @@ ImportedPhotoItem photo(String path, [String label = unassigned]) =>
     );
 
 void main() {
+  test('storage estimate accounts for RAW buffers and only unfinished checkpoints', () {
+    final fresh = estimateRenderBytes([12000000, 12000000], [5, 5],
+      raw: true, completed: 0, through: 4);
+    final seeded = estimateRenderBytes([12000000, 12000000], [5, 5],
+      raw: true, completed: 2, through: 4);
+    final jpeg = estimateRenderBytes([12000000, 12000000], [5, 5],
+      raw: false, completed: 0, through: 4);
+    expect(fresh, greaterThan(seeded));
+    expect(fresh, greaterThan(jpeg));
+    expect(estimateRenderBytes([12000000], [5], raw: true, completed: 5, through: 4), 0);
+  });
+
+  test('merge rerun rebuilds compacted earlier registration checkpoints', () async {
+    final temp = await Directory.systemTemp.createTemp();
+    addTearDown(() => temp.delete(recursive: true));
+    var done = 5;
+    final stages = <int>[];
+    final pipeline = StagePipeline(temp.path, isRaw: true);
+    pipeline.invalidateCheckpoint(2);
+    await pipeline.runCheckpoint(2, (_) {},
+      completed: (_) async => done,
+      reset: (_, stage) async { expect(stage, 2); done = 0; },
+      run: (_, stage, progress) async { stages.add(stage); done++; });
+    expect(stages, [0, 1, 2]);
+    expect(done, 3);
+  });
   test('cache rejects truncated RAW registration and accepts a valid reference', () async {
     final dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.delete(recursive: true));
@@ -33,11 +60,18 @@ void main() {
     await source.delete();
     final p = ImportedPhotoItem(path: paths.single, angleLabel: 'Angle 2',
       exposureLabel: '-1 EV', adjustments: PhotoAdjustments(warmth: 0.2));
-    await Future.wait([w.save({'photo': null}), w.save({'photo': w.photo(p)})]);
+    final edited = p.withAdjustments(PhotoAdjustments(warmth: .2,
+        rgbCurveB: .3, levelsGamma: 2.2, cropEnabled: true, cropWidth: .7));
+    await Future.wait([w.save({'photo': null}), w.save({'photo': w.photo(edited)})]);
     final moved = StudioWorkspace(await w.folder.rename('${parent.path}/new'));
     final restored = moved.decodePhoto((await moved.read())['photo']);
     expect(restored.angleLabel, 'Angle 2');
     expect(restored.adjustments.warmth, 0.2);
+    expect(restored.adjustments.rgbCurveB, .3);
+    expect(restored.adjustments.levelsGamma, 2.2);
+    expect(restored.adjustments.cropEnabled, true);
+    expect(restored.adjustments.cropWidth, .7);
+    expect(restored.adjustmentHistory.single.values, p.adjustments.values);
     expect(await File(restored.path).readAsString(), 'sensor');
     expect(() => moved.resolve('../other'), throwsFormatException);
   });
@@ -117,8 +151,18 @@ void main() {
     final plan = RenderPlan(groups, inputs, method: 2);
     expect(plan.stack, -1);
     expect(plan.projection, -1);
-    expect(plan.edits!.split('\n')[2], '1.0 0.0 0.0 0.0 0.0 0.0');
-    expect(plan.edits!.split('\n')[3], '0.0 0.0 0.0 0.0 0.5 0.0');
+    final rows = plan.edits!.trim().split('\n').skip(1)
+        .map((row) => row.split(' ').map(double.parse).toList()).toList();
+    final identity = List<double>.filled(34, 0);
+    for (final index in [26, 27, 31, 32]) {
+      identity[index] = 1;
+    }
+    expect(rows, [
+      identity,
+      [...identity]..[0] = 1,
+      [...identity]..[18] = .5,
+      identity,
+    ]);
     expect(
       () => RenderPlan(groups, inputs, method: 1, stack: 0),
       throwsFormatException,
@@ -141,6 +185,7 @@ void main() {
           calls.add(stage);
           done++;
         },
+        pipeline: StagePipeline(temp.path),
       );
       await expectLater(run(), throwsStateError);
       expect(calls, [1, 2, 3, 4]);
@@ -152,7 +197,7 @@ void main() {
       await expectLater(run(), throwsStateError);
       await master.writeAsBytes([1]);
       expect(await run(), preview.path);
-      expect(calls.length, 4);
+      calls.clear();
       done = 2;
       await expectLater(
         finishRender(
@@ -160,13 +205,16 @@ void main() {
           (_) {},
           hdr: true,
           completed: (_) async => done,
-          run: (_, stage, report) async {},
+          run: (_, stage, report) async {
+            calls.add(stage);
+          },
+          pipeline: StagePipeline(temp.path),
         ),
         throwsStateError,
       );
+      expect(calls, [2]);
       await File('${temp.path}/.flutter-cancel').create();
       await expectLater(run(), throwsStateError);
-      expect(calls.length, 4);
     },
   );
 }

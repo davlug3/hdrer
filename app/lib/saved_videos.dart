@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'widgets/global_status.dart';
 import 'pro_video.dart';
 import 'video_review.dart';
 
@@ -51,7 +52,7 @@ class _SavedVideosState extends State<SavedVideos> {
   Future<void> action(Future<void> Function() run) async {
     if (working) return;
     setState(() => working = true);
-    try { await run(); }
+    try { await GlobalActivity.track('Managing saved video', run); }
     catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()))); }
     finally { if (mounted) { setState(() => working = false); refresh(); } }
   }

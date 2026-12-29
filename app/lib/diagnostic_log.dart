@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Private, bounded app diagnostic history. No photo contents or system logcat.
@@ -15,9 +16,31 @@ class DiagnosticLog {
       final dir = Directory('${(await getApplicationSupportDirectory()).path}/diagnostics');
       await dir.create(recursive: true);
       current = DiagnosticLog(dir);
+      await _recordPreviousExit();
       event('app', 'Session started • ${Platform.operatingSystem} ${Platform.operatingSystemVersion} • ${Platform.numberOfProcessors} logical CPUs');
     } catch (_) {
       // A diagnostics storage failure must never prevent using the app.
+    }
+  }
+
+  static Future<void> _recordPreviousExit() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final exit = await const MethodChannel('hdrer/diagnostics')
+          .invokeMapMethod<String, dynamic>('previousExit');
+      if (exit == null) return;
+      final stamp = exit['timestamp'] as int;
+      final marker = File('${current!.directory.path}/last-exit.txt');
+      if (marker.existsSync() && marker.readAsStringSync() == '$stamp') return;
+      const reasons = {1: 'self exit', 2: 'signal', 3: 'low memory',
+        4: 'Java crash', 5: 'native crash', 6: 'ANR', 7: 'initialization failure',
+        8: 'permission change', 9: 'excessive resource usage',
+        10: 'user requested', 11: 'user stopped'};
+      final reason = reasons[exit['reason']] ?? 'unknown';
+      event('previous-exit', 'time=${DateTime.fromMillisecondsSinceEpoch(stamp, isUtc: true)}; reason=$reason (${exit['reason']}); status=${exit['status']}; RSS=${exit['rssKiB']} KiB; PSS=${exit['pssKiB']} KiB; importance=${exit['importance']}');
+      marker.writeAsStringSync('$stamp', flush: true);
+    } catch (e) {
+      event('diagnostics', 'Previous exit unavailable: $e');
     }
   }
 

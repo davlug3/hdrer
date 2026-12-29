@@ -1,18 +1,12 @@
-# HDRer mobile development
+# Legacy native mobile reference
+
+Android has been retired; the following workflow descriptions are historical and do not describe Flutter feature support. For current mobile builds see [the root README](../README.md).
 
 Android and iOS share the C++ engine in core/. These are experimental single-angle HDR and planar multi-angle panorama applications, not yet feature-equivalent to the Python application.
 
 ## Build
 
-The [Personal mobile builds workflow](../.github/workflows/mobile-apps.yml) downloads pinned OpenCV 5.1.0 SDK archives from the official release and checks their published SHA256 hashes, then builds an ARM64 Android debug APK and an unsigned iPhone/iPad IPA. GitHub Actions artifacts require repository access and may expire. Download and retain builds that you want to keep.
-
-Android (JDK 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1):
-
-```sh
-sh mobile/fetch-opencv.sh android
-cd android
-gradle :app:assembleDebug
-```
+The [legacy native iOS workflow](../.github/workflows/mobile-apps.yml) downloads pinned OpenCV 5.1.0 SDK archives from the official release and checks their published SHA256 hashes, then builds an unsigned iPhone/iPad IPA. GitHub Actions artifacts require repository access and may expire. Download and retain builds that you want to keep.
 
 iOS (macOS, Xcode, XcodeGen):
 
@@ -40,10 +34,12 @@ Choose Average / noise reduction, Majority consensus, or Clean plate before impo
 
 Automatic import now suggests groups for up to 24 unordered photos. Exact byte duplicates are excluded from the draft; originals remain. Review and move photos between groups before creating a project. Singletons must be moved or removed. Android shows sampled thumbnails; iOS currently lists photo indices. Multi-angle geometry still requires review. Device validation pending.
 
-Both mobile apps now show review thumbnails and display the analyzer's explicit HDR, panorama, stack or manual-review recommendation. The panorama suggestion requires verified connected proxy geometry; final full-resolution processing still independently verifies geometry. Successful main mobile builds publish a commit-specific alpha pre-release with APK, unsigned IPA and SHA256SUMS. Existing releases are preserved.
+Both mobile apps now show review thumbnails and display the analyzer's explicit HDR, panorama, stack or manual-review recommendation. The panorama suggestion requires verified connected proxy geometry; final full-resolution processing still independently verifies geometry. The legacy iOS workflow publishes an unsigned IPA and SHA256SUMS; Flutter Android releases are independent. Existing releases are preserved.
 
 Partial spherical/cylindrical HDR: select the projection in a new HDR project, enter calibrated focal pixels / encoded width, and add at least two bracket groups. No automatic focal estimation or planar fallback. HDR output and stage controls are unchanged. Physical-device and real-photo validation pending.
 
 Leave the rotational focal ratio blank to request experimental automatic focal calibration. Unobservable or inconsistent geometry fails explicitly; manual calibration remains available. Same lens/framing and near-pure rotation required.
 
 Experimental rotational projects can now produce a periodic 360-degree horizontal canvas when the estimated camera footprints pass continuous-ring coverage checks. Missing pixels remain masked. Pole-to-pole coverage is not supported; real 360 capture testing remains pending.
+
+The standalone Android app is retired. Use the [Flutter Android workflow](../.github/workflows/flutter-mobile.yml) and root README for Android builds.

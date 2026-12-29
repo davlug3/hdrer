@@ -19,6 +19,18 @@ if platform == "android":
     <application""", 1)
     if 'android.permission.RECORD_AUDIO' not in xml:
         xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n    <application', 1)
+    # The service starts only from an explicit render action, and stops when
+    # the checkpoint pipeline returns. API 35+ uses mediaProcessing.
+    for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",
+                       "FOREGROUND_SERVICE_MEDIA_PROCESSING", "WAKE_LOCK",
+                       "POST_NOTIFICATIONS"):
+        if f'android.permission.{permission}"' not in xml:
+            xml = xml.replace('<application', f'<uses-permission android:name="android.permission.{permission}" />\n    <application', 1)
+    if 'android:name=".RenderForegroundService"' not in xml:
+        xml = xml.replace('</application>', """    <service android:name=".RenderForegroundService"
+            android:exported="false" android:stopWithTask="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
+    </application>""", 1)
     if os.environ.get('HDRER_ANDROID_RELEASE') == '1':
         xml = xml.replace('android:label="hdrer_studio"', 'android:label="HDRer"')
     manifest.write_text(xml)
@@ -29,6 +41,11 @@ if platform == "android":
         assert re.search(r"class MainActivity\s*:\s*FlutterActivity\(\)\s*(?:\{\s*\})?\s*$", source), "Expected a generated Flutter activity"
         assert source.splitlines()[0].strip() == camera.splitlines()[0].strip()
         activity.write_text(camera)
+    elif "RenderBackground.attach" not in source:
+        raise RuntimeError("MainActivity is missing the background-render bridge; merge the updated template before building.")
+    if activity.read_text() != camera:
+        raise RuntimeError("Android camera sources differ. Sync MainActivity.kt with platform/android/ProCamera.kt before building.")
+    (activity.parent / "RenderForegroundService.kt").write_text((app / "platform/android/RenderForegroundService.kt").read_text())
     (activity.parent / "ProVideo.kt").write_text((app / "platform/android/ProVideo.kt").read_text())
     notices = android / "src/main/assets/LibRaw"
     notices.mkdir(parents=True, exist_ok=True)
@@ -100,9 +117,34 @@ elif platform == "ios":
     podfile.write_text(s)
     # Flutter's Runner must link and export these C ABI functions even when
     # no Swift/Objective-C source references them.
-    symbols = ["create_grouped", "create_rotational", "create_calibrated",
-               "create_stack", "completed", "run", "reset"]
-    symbols = ["hdrer_project_" + x for x in symbols] + ["hdrer_analyze_paths", "hdrer_raw_version_v1", "hdrer_raw_preview_v1", "hdrer_project_export_v1", "hdrer_project_view_v1"]
+    symbols = [
+        "hdrer_core_abi_version",
+        "hdrer_project_create_error_v1",
+        "hdrer_project_create_grouped",
+        "hdrer_project_create_rotational",
+        "hdrer_project_create_calibrated",
+        "hdrer_project_create_stack",
+        "hdrer_project_create_shared_v1",
+        "hdrer_project_completed",
+        "hdrer_project_run",
+        "hdrer_project_reset",
+        "hdrer_project_compact_v1",
+        "hdrer_storage_clone_v1",
+        "hdrer_storage_usage_v1",
+        "hdrer_analysis_error_v1",
+        "hdrer_analyze_paths",
+        "hdrer_raw_version_v1",
+        "hdrer_raw_preview_v1",
+        "hdrer_editor_v1",
+        "hdrer_project_export_v1",
+        "hdrer_project_export_v2",
+        "hdrer_project_view_v1",
+        "hdrer_project_view_v2",
+        "hdrer_project_view_v3",
+        "hdrer_project_gpu_proof_v1",
+        "hdrer_project_inspect_v1",
+        "hdrer_project_source_info_v1",
+    ]
     flags = " ".join("-Wl,-u,_" + x + " -Wl,-exported_symbol,_" + x for x in symbols)
     for xcconfig in (runner / "Flutter").glob("*.xcconfig"):
         if xcconfig.name == "Generated.xcconfig":

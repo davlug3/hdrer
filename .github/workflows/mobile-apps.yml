@@ -1,4 +1,4 @@
-name: Personal mobile builds
+name: Legacy native iOS build
 on:
   workflow_dispatch:
   push:
@@ -9,7 +9,6 @@ on:
     paths:
       - 'core/**'
       - 'mobile/**'
-      - 'android/**'
       - 'ios/**'
       - '.github/workflows/mobile-apps.yml'
 permissions:
@@ -18,41 +17,6 @@ concurrency:
   group: mobile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-      - name: Install Android SDK components
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
-      - run: sh mobile/fetch-opencv.sh android
-      - name: Build ARM64 debug APK
-        working-directory: android
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Verify APK contents
-        run: |
-          set -eu
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          unzip -l "$apk" | grep 'lib/arm64-v8a/libhdrer_jni.so'
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
-          mkdir -p artifacts
-          cp "$apk" artifacts/HDRer-arm64-debug.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HDRer-Android-ARM64-debug
-          path: artifacts/HDRer-arm64-debug.apk
-          if-no-files-found: error
   ios:
     runs-on: macos-latest
     timeout-minutes: 30
@@ -83,15 +47,11 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
-    needs: [android, ios]
+    needs: [ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: HDRer-Android-ARM64-debug
-          path: release
       - uses: actions/download-artifact@v4
         with:
           name: HDRer-iOS-ARM64-unsigned
@@ -105,7 +65,7 @@ jobs:
         run: |
           set -eu
           cd release
-          sha256sum HDRer-arm64-debug.apk HDRer-arm64-unsigned.ipa > SHA256SUMS.txt
+          sha256sum HDRer-arm64-unsigned.ipa > SHA256SUMS.txt
           if [ "$TAG" = main ]; then
             TAG="v0.1.0-alpha.build.$BUILD_SHA"
           fi
@@ -113,4 +73,4 @@ jobs:
             echo "Release already exists; preserving existing assets."
             exit 0
           fi
-          gh release create "$TAG" HDRer-arm64-debug.apk HDRer-arm64-unsigned.ipa SHA256SUMS.txt --target "$BUILD_SHA" --prerelease --title "HDRer $TAG" --notes "Experimental ARM64 builds. Android debug APK; iOS unsigned IPA requires personal signing. Device validation pending."
+          gh release create "$TAG" HDRer-arm64-unsigned.ipa SHA256SUMS.txt --target "$BUILD_SHA" --prerelease --title "HDRer $TAG" --notes "Experimental ARM64 builds. Legacy iOS unsigned IPA requires personal signing. Device validation pending."

@@ -24,12 +24,19 @@ public:
         for(int b=0;b<4;++b){sums[b]=cv::Mat::zeros(s,CV_64FC3);weights[b]=cv::Mat::zeros(s,CV_64F);}
     }
     void add(const cv::Mat& image,const cv::Mat& valid,const cv::Mat& select){
-        cv::Mat signal,mask,selection;image.convertTo(signal,CV_64FC3);valid.convertTo(mask,CV_64F);select.convertTo(selection,CV_64F);
-        if(guard)for(int y=0;y<size.height;++y)for(int x=0;x<size.width;++x)if(valid.at<uint8_t>(y,x)){
-            const auto v=image.at<cv::Vec3f>(y,x);
-            auto& a=low.at<cv::Vec3f>(y,x);auto& b=high.at<cv::Vec3f>(y,x);
-            for(int k=0;k<3;++k){a[k]=std::min(a[k],v[k]);b[k]=std::max(b[k],v[k]);}
+        // Count all valid observations (even unselected ones). A view
+        // with zero selected weight contributes no bands, but its valid
+        // pixels must still participate in the coverage/conflict guard.
+        for(int y=0;y<size.height;++y)for(int x=0;x<size.width;++x)if(valid.at<uint8_t>(y,x)){
+            ++count.at<uint8_t>(y,x);
+            if(guard){
+                const auto v=image.at<cv::Vec3f>(y,x);
+                auto& a=low.at<cv::Vec3f>(y,x);auto& b=high.at<cv::Vec3f>(y,x);
+                for(int k=0;k<3;++k){a[k]=std::min(a[k],v[k]);b[k]=std::max(b[k],v[k]);}
+            }
         }
+        if(cv::countNonZero(select)==0)return;
+        cv::Mat signal,mask,selection;image.convertTo(signal,CV_64FC3);valid.convertTo(mask,CV_64F);select.convertTo(selection,CV_64F);
         cv::Mat prev=signal;
         const int kernels[4]={1,5,13,33};
         for(int b=0;b<4;++b){
@@ -41,7 +48,7 @@ public:
             cv::Mat weight=smooth(selection,kernels[b]);
             for(int y=0;y<size.height;++y)for(int x=0;x<size.width;++x){
                 if(!valid.at<uint8_t>(y,x))continue;
-                double w=weight.at<double>(y,x);if(b==0)++count.at<uint8_t>(y,x);
+                double w=weight.at<double>(y,x);
                 if(w<=1e-12)continue;
                 cv::Vec3d v=prev.at<cv::Vec3d>(y,x);if(b<3)v-=next.at<cv::Vec3d>(y,x);
                 sums[b].at<cv::Vec3d>(y,x)+=v*w;weights[b].at<double>(y,x)+=w;

@@ -4,7 +4,19 @@ from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
 import sys
+import os
 import numpy as np
+
+
+class PhotoInfo(C.Structure):
+    _fields_ = [
+        ('width', C.c_uint32), ('height', C.c_uint32), ('orientation', C.c_uint32),
+        ('seconds', C.c_double), ('f_number', C.c_double), ('iso', C.c_double),
+        ('present', C.c_uint32), ('make', C.c_char * 128),
+        ('model', C.c_char * 128), ('lens', C.c_char * 128),
+        ('focal_mm', C.c_double), ('white_balance', C.c_uint32),
+        ('color_space', C.c_uint32),
+    ]
 
 
 def dng(path, ev, iso=100, flip=1, shift=0):
@@ -81,12 +93,62 @@ def test(lib, root):
     assert preview.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
     import struct
     assert struct.unpack(">II",preview.read_bytes()[16:24])==(640,480)
+    # Explicit thumbnail output is bounded, even with no embedded JPEG.
+    import cv2
+    original_bytes = files[0].read_bytes()
+    thumbnail = root/'raw-preview.hdrer-thumb.jpg'
+    assert lib.hdrer_raw_preview_v1(bytes(files[0]),bytes(thumbnail))==0
+    small = cv2.imread(str(thumbnail))
+    assert small is not None and small.shape[:2] == (240, 320), getattr(small, 'shape', None)
+    assert files[0].read_bytes() == original_bytes, 'thumbnail altered source'
+    assert lib.hdrer_raw_preview_v1(bytes(files[0]),bytes(thumbnail))!=0, 'thumbnail overwritten'
+
+    lib.hdrer_editor_v1.argtypes = [C.c_char_p]*3 + [C.c_int]*3
+    raw_edit = root/'raw-edit.png'
+    assert lib.hdrer_editor_v1(bytes(files[0]),bytes(raw_edit),b'1 0 0 0 0 0 0 0',2,0,0)==0
+    result = cv2.imread(str(raw_edit),cv2.IMREAD_UNCHANGED)
+    assert result.shape == (480,640,3) and result.dtype == np.uint16
+    assert files[0].read_bytes()==original_bytes
+    dark = root/'dark-input.png'
+    assert lib.hdrer_editor_v1(bytes(files[0]),bytes(dark),b'input 0 0 0 0 0 0 | 1 -1 0 0 0 0 0 0',2,0,0)==0
+    assert 0 < cv2.imread(str(dark),cv2.IMREAD_UNCHANGED).mean() < result.mean()
+    assert files[0].read_bytes()==original_bytes
     project = root/'hdr'
     def run(p, stage):
         result = lib.hdrer_project_run(bytes(p), stage, None, None)
         assert result == 0, (p, stage, result)
 
     assert lib.hdrer_project_create(bytes(project), paths, 3, 2) == 0, 'DNG import'
+    # Existing ABI still owns independent snapshots. New app opt-in only
+    # shares its own frozen source batch, not arbitrary external input files.
+    assert not os.path.samefile(files[0], project/'input/0')
+    workspace = root/'workspace'
+    staging = workspace/'.creating-test'
+    staging.mkdir(parents=True)
+    sources = []
+    for i, f in enumerate(files):
+        source = workspace/'sources-test'/str(i)/f.name
+        source.parent.mkdir(parents=True)
+        source.write_bytes(f.read_bytes())
+        sources.append(source)
+    shared_paths = (C.c_char_p*3)(*(bytes(f) for f in sources))
+    lib.hdrer_project_create_shared_v1.argtypes = [
+        C.c_char_p, C.POINTER(C.c_char_p), C.c_size_t, C.POINTER(C.c_uint32),
+        C.c_size_t, C.c_int, C.c_int, C.c_double, C.c_int, C.c_void_p, C.c_void_p]
+    group = (C.c_uint32*1)(3)
+    bad_shared = staging/'external'
+    assert lib.hdrer_project_create_shared_v1(bytes(bad_shared),paths,3,group,1,2,-1,0,-1,None,None)!=0
+    assert not bad_shared.exists()
+    shared = staging/'shared'
+    assert lib.hdrer_project_create_shared_v1(bytes(shared),shared_paths,3,group,1,2,-1,0,-1,None,None)==0
+    shared = shared.rename(workspace/'project-shared')
+    for i, source in enumerate(sources):
+        assert os.path.samefile(source, shared/'input'/str(i))
+    lib.hdrer_storage_usage_v1.argtypes = [C.c_char_p, C.POINTER(C.c_uint64)]
+    usage = (C.c_uint64*5)()
+    assert lib.hdrer_storage_usage_v1(bytes(workspace),usage)==0
+    assert usage[1] == sum(f.stat().st_blocks*512 for f in sources)
+    assert usage[2] == 0, 'shared input blocks counted twice'
     callback = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_uint32)
     cancel = callback(lambda ctx, done, total: int(done > 0))
     assert lib.hdrer_project_run(bytes(project), 0, cancel, None) != 0
@@ -96,20 +158,85 @@ def test(lib, root):
     completed = C.c_uint32()
     assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) == 0
     assert completed.value == 5
+    # Simulate an existing v1 RAW project with a completed render. Its legacy
+    # profile contains four WB coefficients between the format and matrix.
+    profile_file = project/'raw-profile.txt'
+    wb_file = project/'raw-wb.txt'
+    key_v2 = profile_file.read_text()
+    wb_v2 = wb_file.read_text()
+    prefix, *matrix = key_v2.rsplit(' ', 12)
+    legacy = prefix.replace('BAYER2 ', 'BAYER1 ', 1)+' 2 1 1.5 1 '+' '.join(matrix)
+    profile_file.write_text(legacy)
+    wb_file.unlink()
+    info = PhotoInfo()
+    lib.hdrer_project_source_info_v1.argtypes = [C.c_char_p, C.c_uint32, C.POINTER(PhotoInfo)]
+    assert lib.hdrer_project_source_info_v1(bytes(project), 0, C.byref(info)) == 0
+    assert profile_file.read_text() == legacy and not wb_file.exists()
+    project_config = (project/'project.txt').read_bytes()
+    old_render = (project/'master/panorama.hdr').read_bytes()
     frozen = project/'input/0'
     original = frozen.read_bytes()
     frozen.write_bytes(original[:-1]+bytes([original[-1]^1]))
     assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) != 0
+    assert profile_file.read_text() == legacy and not wb_file.exists()
     frozen.write_bytes(original)
+    # Reject corruption to the profile's matrix, even when CRCs match.
+    profile_file.write_text(legacy.rsplit(' ', 1)[0]+' 100')
+    assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) != 0
+    assert not wb_file.exists()
+    profile_file.write_text(legacy)
     assert lib.hdrer_project_completed(bytes(project), C.byref(completed)) == 0
+    assert completed.value == 5
+    assert profile_file.read_text() == key_v2
+    assert wb_file.read_text() == wb_v2
+    assert (project/'project.txt').read_bytes() == project_config
+    assert (project/'master/panorama.hdr').read_bytes() == old_render
+    assert frozen.read_bytes() == original
+    # Read-only original info must not silently repair/rewrite checksum or WB.
+    crc_file = project/'raw-crc-0'
+    crc = crc_file.read_text()
+    assert lib.hdrer_project_source_info_v1(bytes(project), 0, C.byref(info)) == 0
+    assert profile_file.read_text() == key_v2 and wb_file.read_text() == wb_v2
+    frozen.write_bytes(original[:-1]+bytes([original[-1]^1]))
+    assert lib.hdrer_project_source_info_v1(bytes(project), 0, C.byref(info)) != 0
+    assert crc_file.read_text() == crc
+    frozen.write_bytes(original)
     assert (project/'master/panorama.hdr').stat().st_size > 100
     data = np.fromfile(project/'merge/hdr.f32', np.float32).reshape(480,640,3)
     valid = np.fromfile(project/'merge/mask.u8', np.uint8).reshape(480,640)
     clipped = np.fromfile(project/'merge/clipped.u8', np.uint8).reshape(480,640)
-    assert valid[110,110] and not valid[210,110] and clipped[210,110]
+    assert valid[110,110] and valid[210,110] and clipped[210,110]
+    assert data[210,110].max() > 0, 'Clipped highlights must retain measured brightness'
     assert np.isfinite(data).all() and data[110,110].min()>1
     np.testing.assert_allclose(data[110,110]/data[280,110],1200/501,rtol=.001)
     assert np.all(data[370,110]>data[280,110])
+    # Shared completed cache data survives unlinking the original project.
+    cache_file = project/'register/0/linear.f32'
+    cache_link = shared/'register/0/linear.f32'
+    cache_link.parent.mkdir(parents=True)
+    assert lib.hdrer_storage_clone_v1(bytes(cache_file),bytes(cache_link))==0
+    assert os.path.samefile(cache_file, cache_link)
+    cache_size = cache_file.stat().st_size
+    master_before = (project/'master/panorama.hdr').read_bytes()
+    preview_before = (project/'preview/preview.png').read_bytes()
+    assert lib.hdrer_storage_usage_v1(bytes(project),usage)==0
+    cache_before = usage[3]
+    assert lib.hdrer_project_compact_v1(bytes(project))==0
+    assert lib.hdrer_project_completed(bytes(project),C.byref(completed))==0 and completed.value==5
+    assert not cache_file.exists() and cache_link.stat().st_size==cache_size
+    assert (project/'master/panorama.hdr').read_bytes()==master_before
+    assert (project/'preview/preview.png').read_bytes()==preview_before
+    assert frozen.read_bytes()==original
+    assert lib.hdrer_storage_usage_v1(bytes(project),usage)==0 and usage[3]<cache_before
+    # Preview regeneration needs only radiance + geometry. Rerunning merge
+    # after cache compaction must regenerate alignment instead of failing.
+    assert lib.hdrer_project_reset(bytes(project),4)==0
+    run(project,4)
+    assert lib.hdrer_project_reset(bytes(project),2)==0
+    assert lib.hdrer_project_completed(bytes(project),C.byref(completed))==0 and completed.value==0
+    for stage in range(5):
+        run(project,stage)
+    np.testing.assert_allclose(np.fromfile(project/'merge/hdr.f32',np.float32).reshape(data.shape),data,rtol=1e-5)
     original = (project/'master/panorama.hdr').read_bytes()
     assert lib.hdrer_project_reset(bytes(project),2)==0
     (project/'edits.v1').write_text('3\n' + '1 0 0 0 0 0\n'*3)

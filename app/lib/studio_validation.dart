@@ -20,7 +20,7 @@ String? validatePickedGroup({
     return 'Some originals could not be read.';
   }
   if (isRaw && fileNames.any((name) => !supportedRawName(name))) {
-    return 'Choose DNG, NEF, ARW, CR2, CR3 or RAF originals.';
+    return 'Choose supported camera RAW originals.';
   }
   if (paths.length < minPhotosPerGroup ||
       paths.length > maxPhotosPerGroup ||

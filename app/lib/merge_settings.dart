@@ -20,7 +20,7 @@ enum MergeAlgorithm {
 }
 
 class MergeSettings {
-  final double localStrength, motionTolerance, outputEv;
+  final double localStrength, motionTolerance, outputEv, radianceEv;
   final bool feather;
   final MergeAlgorithm algorithm;
 
@@ -30,22 +30,25 @@ class MergeSettings {
     this.feather = true,
     this.algorithm = MergeAlgorithm.reference,
     this.outputEv = 0,
-  }) : assert(localStrength >= 0 && localStrength <= 1),
-       assert(motionTolerance >= .5 && motionTolerance <= 2),
-       assert(outputEv >= -3 && outputEv <= 3);
+    this.radianceEv = 0,
+  }) : assert(localStrength >= 0 && localStrength <= 2),
+       assert(motionTolerance >= .01 && motionTolerance <= 5),
+       assert(outputEv >= -3 && outputEv <= 3),
+       assert(radianceEv >= -16 && radianceEv <= 16);
 
   MergeSettings copyWith({double? localStrength, double? motionTolerance,
-    bool? feather, double? outputEv, MergeAlgorithm? algorithm}) => MergeSettings(
+    bool? feather, double? outputEv, double? radianceEv, MergeAlgorithm? algorithm}) => MergeSettings(
       localStrength: localStrength ?? this.localStrength,
       motionTolerance: motionTolerance ?? this.motionTolerance,
       feather: feather ?? this.feather,
       algorithm: algorithm ?? this.algorithm,
       outputEv: outputEv ?? this.outputEv,
+      radianceEv: radianceEv ?? this.radianceEv,
     );
 
   Map<String, Object> toJson() => {
     'localStrength': localStrength, 'motionTolerance': motionTolerance,
-    'feather': feather, 'outputEv': outputEv, 'algorithm': algorithm.name,
+    'feather': feather, 'outputEv': outputEv, 'radianceEv': radianceEv, 'algorithm': algorithm.name,
   };
 
   factory MergeSettings.fromJson(Object? value) {
@@ -56,11 +59,12 @@ class MergeSettings {
           ? v.toDouble() : fallback;
     }
     return MergeSettings(
-      localStrength: read('localStrength', 1, 0, 1),
-      motionTolerance: read('motionTolerance', 1, .5, 2),
+      localStrength: read('localStrength', 1, 0, 2),
+      motionTolerance: read('motionTolerance', 1, .01, 5),
       feather: value['feather'] != false,
       algorithm: MergeAlgorithm.values.firstWhere((a) => a.name == value['algorithm'], orElse: () => MergeAlgorithm.reference),
       outputEv: read('outputEv', 0, -3, 3),
+      radianceEv: read('radianceEv', 0, -16, 16),
     );
   }
 
@@ -70,7 +74,7 @@ class MergeSettings {
   // can reuse verified registration and calibration, but not the old merge.
   Object get registrationKey => localStrength;
   String get bracketRow => '$localStrength $motionTolerance ${feather ? 1 : 0} ${algorithm.index}';
-  String get renderKey => '$bracketRow $outputEv';
+  String get renderKey => '$bracketRow $radianceEv';
 }
 
 // Per-angle display EV never enters the grouped radiance render.

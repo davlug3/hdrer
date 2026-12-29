@@ -2,7 +2,7 @@
 
 Shared Flutter UI and Dart FFI client for the existing HDRer C ABI. This branch is experimental: no replacement of the existing native apps yet.
 
-The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with reviewed angle assignments and **Use groups**), a Lightroom-style pre-process edit view (`PhotoEditView`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
+The Flutter studio uses a 5-window workspace architecture (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) paired with an **Organize** modal (with reviewed angle assignments and **Use groups**), a unified input and output editor (`DevelopDialog`), a photo viewer (`PhotoViewScreen`), and full-screen **Pro Camera** with a collapsible HUD and focus quick-options. Multi-select photo import uses `FileType.custom` with image extensions (`jpg`, `jpeg`, `png`) for standard workflows and RAW extensions (`dng`, `nef`, `arw`, `cr2`, `cr3`, `raf`) for RAW workflows. It supports explicit/organized angle imports, grouped HDR / rotational projects, SDR stacks, RAW Pro Camera capture (Camera2 on Android, AVFoundation on iOS), Saved captures management, calibrated lens profile presets, project reopening, stage progress, cancellation, and confirmed generated-stage resets.
 
 Remaining: physical Android/iOS device validation (including real-camera RAW brackets, moving subjects, memory limits, and timing), iOS CI runner symbol verification, automatic photo grouping polish, additional tests, and signed release installation validation. Native project operations run in worker isolates. The cancellation marker belongs to the project and is cleared before/after a stage. The native engine retains ownership of transactional stage publication.
 
@@ -86,3 +86,165 @@ For desktop testing use CMake options `-DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON 
 For the additional camera checks, substitute the matching original from [raw.pixls.us](https://raw.pixls.us/) using the sample ID above. Sony ILCE-7S sample 1582 lacks aperture data and tests rejection. The test verifies the file SHA-256 before decoding. It checks dimensions, decoder selection and the 95th percentile of absolute channel error on sampled midtones after daylight gain normalization. The threshold is 0.002 on a 0–1 scale. Samples remain outside the repository.
 
 Real-camera DNG brackets, moving subjects, memory limits, iOS CI runner symbol checks and iPhone validation remain pending.
+
+## Project storage
+
+Imported originals are copied once into the private workspace. New render
+projects and reusable committed registration buffers share immutable file
+data through hard links when the filesystem supports them; otherwise HDRer
+uses independent copies. Older project copies remain readable.
+
+**Projects → Storage & cache** reports allocated file blocks, counting shared
+inodes only once within the selected workspace. Clear render cache keeps
+inputs, settings, merged radiance, masters and previews; it removes only the
+reproducible full-resolution registration pixels of completed renders. The
+optional low-storage mode does this after each successful render. Changing
+merge or alignment settings may then require realignment; export and preview
+development still work without the registration pixels.
+
+Storage preflight estimates additional space per remaining checkpoint.
+Actual panorama dimensions and encoded output sizes are unknown before
+alignment, so the estimate is advisory. Native allocation checks still apply.
+No image resolution or radiance precision is reduced.
+
+## Android background processing
+
+Start Analyze, Merge, Stitch, Resume, or Develop while HDRer is visible.
+An ongoing foreground-service notification shows progress and opens HDRer
+when tapped. You can press Home, switch to another app or lock the screen;
+the same Flutter engine is retained if Android recreates the Activity.
+A partial CPU wake lock is held only while the user-started job is running,
+with a six-hour safety bound; the service and lock are released on completion,
+failure or cancellation. Allow Android notification permission to see progress
+in the notification drawer (render protection does not require permission).
+
+Do not force-stop HDRer or explicitly stop its foreground service. Android
+may still terminate the process under severe memory pressure, thermal/OEM
+restrictions or service time limits. Android 15+ media-processing services
+have a system time budget (normally six hours in 24 hours). If interrupted,
+HDRer preserves completed checkpoints and restores the saved workspace on
+relaunch; resume to continue. Background rendering is not yet supported on iOS.
+
+Device verification: start a long RAW render, switch apps and lock/unlock the
+screen, then return via the notification. Verify checkpoint progress continues,
+the final result opens, and the ongoing notification disappears on completion,
+failure and cancellation. Repeat with notifications denied and with Activity
+recreation. Compare completed output to a foreground render.
+
+## Angle thumbnails and batch merge
+
+The Merge screen shows every source frame in each angle. Tap a thumbnail to
+inspect the original; RAW thumbnails are approximate, at most 320 pixels on
+the long edge, decoded one at a time, and held in a bounded memory cache.
+A raw thumbnail never replaces the full-resolution rendering input. Thumbnail
+work pauses during render jobs and temporary files are removed after decoding.
+
+**Merge all** completes pending angles sequentially with one Android background
+processing lease. Already merged angles are skipped, each completed angle is
+saved before the next starts, and the batch stops on cancellation or error.
+Resolve the error and tap Merge all again to resume pending angles. Turn off
+one-checkpoint-at-a-time processing before starting a batch.
+
+## Non-destructive editor (0.1.6)
+
+Use Import → Edit to develop one image, then Apply to save the recipe in the
+workspace or Save & export to write a new full-size 16-bit sRGB PNG. Original
+shows the source. The same input adjustments apply to each photo before blending.
+Re-merge the affected angle after editing. Older input corrections are retained
+as a base until Reset all. Previously standalone edits now affect future merges.
+Registration and motion classification still use ungraded observations.
+The crop mask excludes samples and appears black in individual PNGs.
+Use Develop on an angle or panorama, or Export → Edit output, for the saved
+PNG and color-managed TIFF. Output adjustments leave linear EXR and masters
+unchanged. Angle radiance gain is a separate pre-stitch control.
+
+The editor offers levels, free RGB and master curve points, channel
+gain and isolated grayscale inspection, six interpolated HSL ranges, tone
+mapping, white balance, vibrance, detail, denoising, dehaze and vignette.
+The compare button toggles the last saved look. Double-tap sliders to reset.
+A proxy up to 1024 pixels is used for inspection. Spatial detail, RAW demosaic
+and local tone mapping may differ at full resolution. SDR tone mix does not
+recover clipped highlights. Standalone JPEG/PNG assumes sRGB, outputs RGB
+without alpha or metadata, and supports up to 64 MP. Full-size export needs
+scratch space for the float working image plus PNG output. Editor device
+performance, memory ceilings and visual parity still need hardware validation.
+
+## Presets and numeric entry (0.1.7)
+
+Tap a value beside an adjustment and enter a number in the displayed units.
+A typed value can expand the normal drag range. Exposure allows ±24 EV,
+angle gain ±16 EV and gamma 0.001–100. The renderer still rejects invalid
+numbers, reversed levels and crop masks outside the canvas. Extreme settings
+can clip colors, amplify noise or distort alignment. Double-tap a slider
+to restore its default.
+
+Open the bookmark in Edit or Develop to save, recall, replace or delete named
+presets on this device. Presets include all development controls. Geometry
+and legacy base corrections transfer between input photos, and radiance gain
+transfers between angles. Applying a preset can be undone before Apply.
+Merge presets separately store the algorithm, alignment, motion tolerance
+and feathering. Preview-only settings do not affect the saved recipe.
+
+## Android still capture
+
+For RAW exposure brackets, select a rear camera with manual sensor and RAW
+support. The app submits 2–7 tagged still requests as one Camera2 burst.
+The Exposure tab has an optional OIS toggle on lenses with both modes
+and result reporting; the choice applies to preview and capture. Lenses
+without OIS can bracket too. Video stabilization is explicitly disabled
+when the control is supported. Autofocus locks before the burst unless
+the lens has fixed focus or a manual distance was selected. All requests
+use fixed ISO and manual shutter times, plus AWB lock or a fixed white
+balance preset. Cameras without AWB lock require a fixed preset.
+Slider drags stay in the control; scroll from outside slider tracks.
+
+The app rounds EV offsets to the camera compensation step and clamps them
+to its index range when supported, then clamps times to sensor and frame
+duration limits. The UI shows the planned shutter times. Duplicate exposures
+are rejected. With no AE compensation range, only manual sensor limits apply.
+Focus stacks still wait for lens movement between shots.
+
+The RAW ImageReader allows nine acquired images (seven plus two spare).
+The camera handler matches sensor timestamps. One background writer saves
+DNGs and JSON, then Flutter receives paths in bracket order. Unmatched buffers
+expire after the exposure budget plus 15 seconds. Closing drains queued writes
+before releasing the reader. Buffers can require substantial camera memory.
+Actual OIS, focus, burst timing and peak memory need physical device testing.
+
+## Local editing and batch presets (0.1.9)
+
+Tap a numeric value to type or reset it. Each control has its own full-width track.
+Curves support up to 16 knots per channel. Tap to add or select, drag to adjust,
+or enter exact input and output coordinates. Existing five-point curves keep
+their original linear interpolation until edited.
+
+Masks offers 12 layers per recipe. Position radial and linear gradients on
+the photo, restrict a selection by luminance or hue, or paint and erase with
+a feathered brush. Turn off Position or Paint to pan. Red coverage is only
+shown in the editor. Brushes store up to 2,048 normalized dabs per layer,
+rasterized to a 512-square coverage map. Masks use relative frame coordinates,
+not subject tracking. For HDR inputs, adjustments are evaluated on registered
+observations. The reduced preview can differ from the final merge.
+
+Import → Batch presets copies from a preset or edited shot to selected photos
+or angles. Selected sections replace existing values. Strength is relative to
+neutral, with geometry and legacy input settings copied exactly if selected.
+Masks and geometry are excluded by default. Use Undo immediately after applying.
+Only affected angles need to be merged again. Older apps cannot read recipes
+with new curve points or masks.
+
+## HSL qualifier (0.1.10)
+
+Open Masks → Add mask → HSL qualifier. Choose Pick color, then tap the
+photo. Add sample widens the existing ranges along the shortest hue arc.
+Sampling reads the clean, reduced sRGB preview after global settings and
+before any local corrections. Neutral samples open the whole hue range.
+Refine hue, saturation and HSL lightness using their independent softness
+controls. Matte displays white for selected pixels, gray for partial coverage
+and black elsewhere. Clean black and Clean white tighten the key. Matte
+gamma adjusts intermediate weights. Use Limit to window to intersect the key
+with a rotated, feathered ellipse or rectangle. Inversion stays inside that
+window. Result hides the preview overlay. Local hue shift and the other
+local controls affect just the selected pixels. The picker and matte never
+appear in exports. The window uses fixed image coordinates without tracking.
+Older builds cannot read recipes containing an HSL qualifier.

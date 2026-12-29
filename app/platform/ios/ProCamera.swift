@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import UIKit
 import ImageIO
 
@@ -9,6 +10,23 @@ final class ProCameraFactory: NSObject, FlutterPlatformViewFactory {
     init(_ messenger: FlutterBinaryMessenger) { self.messenger = messenger; super.init() }
     static func install(_ registry: FlutterPluginRegistry) {
         guard let registrar = registry.registrar(forPlugin: "HDRerProCamera") else { return }
+        let resources = FlutterMethodChannel(name: "hdrer/resources", binaryMessenger: registrar.messenger())
+        resources.setMethodCallHandler { call, reply in
+            guard call.method == "sample" else { reply(FlutterMethodNotImplemented); return }
+            var sample: [String: Any] = ["totalRam": ProcessInfo.processInfo.physicalMemory]
+            var usage = rusage()
+            if getrusage(RUSAGE_SELF, &usage) == 0 {
+                let userMs = Int64(usage.ru_utime.tv_sec)*1000 + Int64(usage.ru_utime.tv_usec)/1000
+                let systemMs = Int64(usage.ru_stime.tv_sec)*1000 + Int64(usage.ru_stime.tv_usec)/1000
+                sample["cpuMs"] = userMs + systemMs
+            }
+            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+               let values = try? docs.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeTotalCapacityKey]) {
+                if let free = values.volumeAvailableCapacity { sample["freeBytes"] = free }
+                if let total = values.volumeTotalCapacity { sample["totalBytes"] = total }
+            }
+            reply(sample)
+        }
         registrar.register(ProCameraFactory(registrar.messenger()), withId: proCameraID)
         registrar.register(ProVideoFactory(registrar.messenger()), withId: "hdrer/pro-video")
         registrar.register(VideoReviewFactory(registrar.messenger()), withId: "hdrer/video-review")
@@ -53,6 +71,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     private var expected = 0
     private var captureFormat = "dng"
     private var automaticExposure = false
+    private var requestedZoom: CGFloat = 1
+    private func maxZoom(_ device: AVCaptureDevice) -> CGFloat {
+        guard captureFormat == "jpg", device.minAvailableVideoZoomFactor <= 1 else { return 1 }
+        return max(1, min(device.maxAvailableVideoZoomFactor, device.activeFormat.videoMaxZoomFactor))
+    }
     private func cameras() -> [AVCaptureDevice] {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
             mediaType: .video, position: .back).devices
@@ -71,6 +94,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             }
             let rotation = self.finder.rotation
             switch call.method {
+            case "monitor": result(previewMonitorTelemetry())
             case "cameras":
                 let format = (call.arguments as? [String: Any])?["format"] as? String ?? "dng"
                 self.queue.async {
@@ -148,6 +172,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             "maxNs": Int64(floor(format.maxExposureDuration.seconds * 1e9)),
             "maxFrames": min(7, output.maxBracketedCapturePhotoCount),
             "focus": device.isLockingFocusWithCustomLensPositionSupported,
+            "focusBracket": false, "ois": false, "maxZoom": Double(maxZoom(device)),
             "camera": device.localizedName,
             "autoExposure": device.isExposureModeSupported(.continuousAutoExposure),
             "evMin": Int(ceil(device.minExposureTargetBias * 10)),
@@ -186,6 +211,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         let tint = (args["tint"] as? NSNumber)?.floatValue ?? 0
         let wbLock = args["awbLock"] as? Bool ?? false
         let torch = args["torch"] as? Bool ?? false
+        let zoom = CGFloat((args["zoom"] as? NSNumber)?.doubleValue ?? 1)
+        guard zoom.isFinite, zoom >= 1, zoom <= maxZoom(device),
+              args["focusPositions"] == nil, args["ois"] as? Bool != true else {
+            error(reply, "Requested zoom, focus bracket or OIS setting is unsupported."); return
+        }
         guard !torch || (device.hasTorch && device.isTorchAvailable && device.isTorchModeSupported(.on)),
               !wbLock || device.isWhiteBalanceModeSupported(.locked) else {
             error(reply, "Requested lock or torch is unavailable."); return
@@ -205,6 +235,10 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
+            guard zoom >= device.minAvailableVideoZoomFactor, zoom <= device.maxAvailableVideoZoomFactor else {
+                error(reply, "Zoom is outside the active camera configuration."); return
+            }
+            device.videoZoomFactor = zoom
             if automatic {
                 device.exposureMode = .continuousAutoExposure
                 device.setExposureTargetBias(bias, completionHandler: nil)
@@ -269,6 +303,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         completion = reply
         expected = times.count
         automaticExposure = automatic
+        requestedZoom = zoom
         files.removeAll()
         folder = target
         output.capturePhoto(with: settings, delegate: self)
@@ -288,9 +323,13 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                 try data.write(to: url, options: .withoutOverwriting)
                 var record: [String: Any] = [
                     "schema": 1, "file": url.lastPathComponent,
-                    "automaticExposure": self.automaticExposure
+                    "automaticExposure": self.automaticExposure,
+                    "requestedZoom": Double(self.requestedZoom)
                 ]
-                if let id = self.camera?.uniqueID { record["cameraId"] = id }
+                if let device = self.camera {
+                    record["cameraId"] = device.uniqueID
+                    record["deviceZoomAtCompletion"] = Double(device.videoZoomFactor)
+                }
                 if let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any] {
                     if let exposure = exif[kCGImagePropertyExifExposureTime as String] as? NSNumber {
                         record["actualExposureSeconds"] = exposure
@@ -324,4 +363,33 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             else { self.error(reply, error?.localizedDescription ?? "Incomplete RAW sequence.") }
         }
     }
+}
+
+/// Preview telemetry only. Do not attach an analysis stream to a still/movie session
+/// until that exact capture combination has been verified on hardware.
+func previewMonitorTelemetry() -> [String: Any] {
+    var result: [String: Any] = [
+        "scopeAvailable": false,
+        "reason": "Live pixel scopes require a verified iOS analysis-stream configuration."
+    ]
+    let device = UIDevice.current
+    let prior = device.isBatteryMonitoringEnabled
+    device.isBatteryMonitoringEnabled = true
+    let level = device.batteryLevel
+    if level >= 0 && level <= 1 { result["batteryPercent"] = Int((level*100).rounded()) }
+    device.isBatteryMonitoringEnabled = prior
+    let thermal: String
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal: thermal = "Nominal"
+    case .fair: thermal = "Fair"
+    case .serious: thermal = "Serious"
+    case .critical: thermal = "Critical"
+    @unknown default: thermal = "Unknown"
+    }
+    result["thermal"] = thermal
+    if let docs = FileManager.default.urls(for: .documentDirectory,in:.userDomainMask).first,
+       let bytes = try? docs.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity {
+        result["storageBytes"] = bytes
+    }
+    return result
 }

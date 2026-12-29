@@ -1,3 +1,5 @@
+#include "../src/consensus_anchor.h"
+#include "../src/match_peak.h"
 #include "../src/photo_edits.h"
 #include <cmath>
 #include <cstdlib>
@@ -47,5 +49,40 @@ int main(){
     if(hdrer::merge_edited(bracket,2,w,h,0,h,lut.data(),0,.4f,
         strip.data(),m2.data(),nullptr,nullptr,true,1)!=HDRER_OK||
         std::abs(strip[center]-baseline[center])>1e-6f)return 8;
+    // A moving edge agrees with two intermediate samples but the
+    // intermediate samples agree with every exposure. Prefer the latter.
+    uint8_t pixels[5][3]{},ok[5]={255,255,255,255,255};
+    hdrer_frame stack[5]{};
+    const int levels[]={60,96,144,160,200};
+    for(int i=0;i<5;++i){
+        for(auto& v:pixels[i])v=levels[i];
+        stack[i]={pixels[i],ok+i,3,1,float(i+1)};
+    }
+    auto check=[&](float expected){
+        return hdrer::merge_edited(stack,5,1,1,0,1,lut.data(),0,.4f,
+            strip.data(),m2.data(),nullptr,nullptr,true,1)==HDRER_OK&&
+            m2[0]&&std::abs(strip[0]-expected/255.f)<1e-6f;
+    };
+    if(!check(48))return 9;
+    ok[3]=ok[4]=0;
+    // With both conflicting observations masked, normal fusion resumes.
+    if(hdrer::merge_edited(stack,5,1,1,0,1,lut.data(),0,.4f,
+        baseline.data(),m0.data(),nullptr,nullptr,true,0)!=HDRER_OK||
+        !check(baseline[0]*255.f))return 10;
+    int calls=0;
+    auto chosen=hdrer::majority_anchor(250,249,[](size_t){return true;},
+        [&](size_t i,size_t j){++calls;return i!=249&&j!=249;},
+        [](size_t i){return i;});
+    if(chosen!=248||calls!=250*249/2)return 11;
+
+    float scores[9][9]{};
+    auto peak=[&](int x){
+        return hdrer::reliable_peak(x,4,4,.94,
+            [&](int y,int col){return scores[y][col];});
+    };
+    scores[4][5]=.93f; // Adjacent subpixel shoulder.
+    if(!peak(4)||peak(8))return 12;
+    scores[4][1]=.92f; // Distant repeat in the reverse search.
+    if(peak(4))return 13;
     std::cout<<"Handheld motion: core preserved, compatible outer transition feathered, strip parity\n";
 }

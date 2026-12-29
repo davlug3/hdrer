@@ -90,10 +90,38 @@ ThemeData buildStudioTheme({required Brightness brightness}) {
 
   return ThemeData(
     useMaterial3: true,
+    visualDensity: const VisualDensity(horizontal: -2, vertical: -1),
+    textTheme: const TextTheme(
+      headlineLarge: TextStyle(fontSize: 28),
+      headlineMedium: TextStyle(fontSize: 24),
+      headlineSmall: TextStyle(fontSize: 21),
+      titleLarge: TextStyle(fontSize: 18),
+      titleMedium: TextStyle(fontSize: 13),
+      titleSmall: TextStyle(fontSize: 12),
+      bodyLarge: TextStyle(fontSize: 14),
+      bodyMedium: TextStyle(fontSize: 12),
+      bodySmall: TextStyle(fontSize: 11.5),
+      labelLarge: TextStyle(fontSize: 12),
+      labelMedium: TextStyle(fontSize: 11.5),
+      labelSmall: TextStyle(fontSize: 11),
+    ),
+    iconTheme: IconThemeData(size: 20, color: colorScheme.onSurface),
+    navigationBarTheme: const NavigationBarThemeData(
+      height: 60, labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+      iconTheme: WidgetStatePropertyAll(IconThemeData(size: 20))),
+    sliderTheme: const SliderThemeData(trackHeight: 3,
+      overlayShape: RoundSliderOverlayShape(overlayRadius: 18)),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 14))),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 12))),
+
     brightness: brightness,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: isDark ? StudioColors.surfaceBgDeep : const Color(0xFFF1F5F9),
     appBarTheme: AppBarTheme(
+      toolbarHeight: 50, titleSpacing: 12,
+      titleTextStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: colorScheme.onSurface),
       backgroundColor: isDark ? StudioColors.surfaceBgBase : Colors.white,
       foregroundColor: isDark ? StudioColors.textPrimary : StudioColors.surfaceBgDeep,
       elevation: 0,
@@ -112,6 +140,7 @@ ThemeData buildStudioTheme({required Brightness brightness}) {
     ),
     dividerTheme: DividerThemeData(color: borderColor, thickness: 1, space: 1),
     inputDecorationTheme: InputDecorationTheme(
+      isDense: true,
       filled: true,
       fillColor: inputFill,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(4), borderSide: BorderSide(color: borderColor)),

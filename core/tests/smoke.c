@@ -19,5 +19,18 @@ int main(void) {
     CHECK(hdrer_tone_u16(hdr,coverage,2,hdr[0],0,preview)==HDRER_OK);
     CHECK(preview[0]>30200&&preview[0]<30300&&preview[3]==0);
     CHECK(hdrer_merge_rows(frames,2,2,1,1,1,lut,0,.4f,hdr,coverage,&stats)==HDRER_INVALID_ARGUMENT);
+    /* Range outputs are scalars, never arrays indexed by pixel. */
+    float lo=NAN,hi=NAN,range=NAN;
+    const float radiance[]={1,1,1,4,4,4,16,16,16};
+    const uint8_t valid[]={1,1,0};
+    CHECK(hdrer_estimate_dynamic_range(radiance,valid,3,&lo,&hi,&range)==HDRER_OK);
+    CHECK(fabsf(lo)<1e-5f&&fabsf(hi-2.f)<1e-5f&&fabsf(range-2.f)<1e-5f);
+    /* Either stride overflowing must be rejected independently. */
+    hdrer_merge_stats_extended ext;
+    frames[0].bgr_stride=(size_t)-1;
+    CHECK(hdrer_merge_rows_extended(frames,2,2,2,0,1,lut,0,.4f,0,hdr,coverage,&ext)==HDRER_INVALID_ARGUMENT);
+    frames[0].bgr_stride=6;
+    frames[0].mask_stride=(size_t)-1;
+    CHECK(hdrer_merge_rows_extended(frames,2,2,2,0,1,lut,0,.4f,0,hdr,coverage,&ext)==HDRER_INVALID_ARGUMENT);
     return 0;
 }

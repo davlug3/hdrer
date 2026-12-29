@@ -1,11 +1,11 @@
-name: Flutter mobile migration
+name: Android Build
 on:
   workflow_dispatch:
   push:
     branches: [main, flutter-migration, fix/studio-processing]
     paths: ['app/**', 'core/**', 'mobile/**', 'HDRerCore.podspec', '.github/workflows/flutter-mobile.yml']
 permissions:
-  contents: read
+  contents: write
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -16,9 +16,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            app/pubspec.lock
+            app/platform/configure.py
+            .github/workflows/flutter-mobile.yml
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
@@ -49,10 +55,18 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
+          mode=--debug
           if [ "$HDRER_ANDROID_RELEASE" = 1 ]; then
-            flutter build apk --release --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER"
-          else
-            flutter build apk --debug --target-platform android-arm64
+            mode=--release
+          fi
+          for attempt in 1 2 3 4; do
+            if flutter build apk "$mode" --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER" --dart-define=HDRER_BUILD_SHA="$GITHUB_SHA"; then
+              break
+            fi
+            if [ "$attempt" = 4 ]; then exit 1; fi
+            sleep "$((attempt * 60))"
+          done
+          if [ "$mode" = --debug ]; then
             unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep 'lib/arm64-v8a/libhdrer_core.so'
           fi
       - name: Sign and verify installable release APK
@@ -92,34 +106,22 @@ jobs:
           name: HDRer-Flutter-Android-Debug
           path: app/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
-  ios:
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - run: sh mobile/fetch-libraw.sh
-      - run: sh mobile/fetch-opencv.sh ios
-      - working-directory: app
+      - name: Publish android prerelease
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.signing.outputs.available }}
+        shell: bash
         run: |
-          flutter config --no-enable-swift-package-manager
-          flutter create --empty --platforms=ios --org com.hdrer --project-name hdrer_studio --no-pub .
-          flutter pub get
-          if [ ! -f ios/Podfile ]; then
-            flutter build ios --config-only --no-codesign
+          set -euo pipefail
+          tag="ci-android-${GITHUB_RUN_NUMBER}"
+          if [ "${SIGNED}" = true ]; then
+            assets=(dist/HDRer-Android-arm64.apk dist/HDRer-Android-arm64.sha256)
+          else
+            cp app/build/app/outputs/flutter-apk/app-debug.apk HDRer-Android-Debug.apk
+            assets=(HDRer-Android-Debug.apk)
           fi
-          python platform/configure.py ios
-          flutter build ios --release --no-codesign
-          for symbol in hdrer_project_create_grouped hdrer_project_create_rotational hdrer_project_create_calibrated hdrer_project_create_stack hdrer_project_completed hdrer_project_run hdrer_project_reset hdrer_analyze_paths hdrer_raw_version_v1 hdrer_raw_preview_v1 hdrer_project_export_v1; do
-            nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_${symbol}$"
-          done
-          mkdir -p Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -qry HDRer-Flutter-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HDRer-Flutter-iOS
-          path: app/HDRer-Flutter-unsigned.ipa
-          if-no-files-found: error
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "HDRer android build $GITHUB_RUN_NUMBER" --notes "CI build of $GITHUB_SHA. APK signing depends on configured CI secrets." --prerelease
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber

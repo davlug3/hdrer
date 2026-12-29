@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'pro_camera.dart';
+import 'widgets/global_status.dart';
 
 class SavedCaptures extends StatefulWidget {
   const SavedCaptures({super.key, required this.capacity});
@@ -32,15 +33,17 @@ class _SavedCapturesState extends State<SavedCaptures> {
 
   Future<void> _export(BuildContext context, List<File> files) async {
     final messenger = ScaffoldMessenger.of(context);
+    ActivityLease? activity;
     try {
       final destination = await FilePicker.platform.getDirectoryPath();
       if (destination == null) return;
+      activity = GlobalActivity.begin('Exporting camera originals');
       final folder = await Directory(destination).createTemp('HDRer-');
       for (final file in files) {
         final out = File('${folder.path}/${file.uri.pathSegments.last}');
         await out.create(exclusive: true);
         await file.openRead().pipe(out.openWrite());
-        final meta = File(file.path.substring(0, file.path.length - 4) + '.json');
+        final meta = File('${file.path.substring(0, file.path.length - 4)}.json');
         if (await meta.exists()) {
           final metaOut = File('${folder.path}/${meta.uri.pathSegments.last}');
           await metaOut.create(exclusive: true);
@@ -54,7 +57,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
       if (messenger.mounted) {
         messenger.showSnackBar(SnackBar(content: Text('Export stopped. $e')));
       }
-    }
+    } finally { activity?.close(); }
   }
 
   Future<void> _deleteCapture(BuildContext context, List<File> files) async {
@@ -118,6 +121,7 @@ class _SavedCapturesState extends State<SavedCaptures> {
 
   Widget _entry(BuildContext context, List<File> files) {
     final marker = File('${files.first.parent.path}/complete');
+    final focusBracket = File('${files.first.parent.path}/focus-bracket').existsSync();
     final complete = marker.existsSync() && marker.readAsStringSync() == '${files.length}';
     return Card(
       child: Padding(
@@ -127,11 +131,12 @@ class _SavedCapturesState extends State<SavedCaptures> {
           children: [
             Text('${files.first.lastModifiedSync().toLocal().toString().split(".").first} · ${files.length} ${files.first.path.endsWith('.dng') ? 'DNG' : 'JPEG'}'),
             if (!complete) const Text('Interrupted capture • Export only'),
+            if (focusBracket) const Text('Focus bracket · export originals (focus stacking pending)'),
             Wrap(
               spacing: 8,
               children: [
                 TextButton(
-                  onPressed: complete && files.length <= widget.capacity
+                  onPressed: complete && !focusBracket && files.length <= widget.capacity
                       ? () => Navigator.pop(context, files.map((f) => f.path).toList())
                       : null,
                   child: const Text('Add angle'),

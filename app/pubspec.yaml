@@ -1,7 +1,7 @@
 name: hdrer_studio
 description: Offline HDRer shared mobile studio.
 publish_to: none
-version: 0.1.0+1
+version: 0.1.16+1
 environment:
   sdk: '>=3.8.0 <4.0.0'
 dependencies:
@@ -15,8 +15,11 @@ dependencies:
   shared_preferences: ^2.5.3
   haptic_feedback: ^0.5.1+1
 dev_dependencies:
+  ffigen: ^10.0.0
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/live_proof.frag

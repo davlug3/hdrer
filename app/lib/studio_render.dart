@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'diagnostic_log.dart';
 import 'merge_settings.dart';
 import 'native/engine.dart';
+import 'stage_manager.dart';
 import 'studio_validation.dart';
 import 'studio_workflow_models.dart';
 
@@ -12,7 +12,17 @@ Future<void> _copyStage(String from, String to, {bool skipDone = false}) async {
     if (skipDone && item.path == '$from/done') continue;
     final target = to + item.path.substring(from.length);
     if (item is Directory) await Directory(target).create(recursive: true);
-    if (item is File) await item.copy(target);
+    if (item is File) {
+      // Only published alignment pixels/response data are shared. All later
+      // stages map these read-only; a reset unlinks directory entries instead
+      // of mutating the underlying file. Copy small metadata independently.
+      const immutable = {'linear.f32', 'mask.u8', 'coverage.u8', 'bgr.u8', 'response.f32'};
+      if (immutable.contains(item.uri.pathSegments.last)) {
+        await Engine.cloneImmutable(item.path, target);
+      } else {
+        await item.copy(target);
+      }
+    }
   }
 }
 
@@ -20,6 +30,7 @@ Future<void> _copyStage(String from, String to, {bool skipDone = false}) async {
 // reference proxy survives RAW registration. Non-reference proxies are scratch.
 Future<bool> registrationReady(String dir, int count, {required bool raw}) async {
   try {
+    if (await File('$dir/compacted').exists()) return false;
     final size = (await File('$dir/size.txt').readAsString()).trim()
         .split(RegExp(r'\s+')).map(int.parse).toList();
     final pixels = size[0] * size[1];
@@ -28,9 +39,13 @@ Future<bool> registrationReady(String dir, int count, {required bool raw}) async
       final frame = '$dir/$i';
       if (await File('$frame/mask.u8').length() != pixels) return false;
       if ((!raw || i == size[2]) &&
-          await File('$frame/bgr.u8').length() != pixels * 3) return false;
+          await File('$frame/bgr.u8').length() != pixels * 3) {
+        return false;
+      }
       if (raw && (await File('$frame/linear.f32').length() != pixels * 12 ||
-          await File('$frame/coverage.u8').length() != pixels)) return false;
+          await File('$frame/coverage.u8').length() != pixels)) {
+        return false;
+      }
     }
     return true;
   } catch (_) {
@@ -96,21 +111,27 @@ class RenderPlan {
     }
     final useTuning = stack < 0 && method < 3;
     final composite = method == 5 || method == 6;
-    String registrationFor(Object sources, int stack, List<MergeSettings> angles) => jsonEncode([stack >= 0 || composite ? 3 : 2, sources, method, stack,
+    final geometry = edits?.trim().split('\n').skip(1).map((row) =>
+        [double.parse(row.split(' ')[16]), ...row.split(' ').skip(28).take(6).map(double.parse)]).toList();
+    final hasGeometry = geometry?.any((row) => row[0] != 0 || row[1] == 1 || row.last != 0) ?? false;
+    String registrationFor(Object sources, int stack, List<MergeSettings> angles) => jsonEncode([5, sources, method, stack,
+      if (hasGeometry) geometry,
       if (stack >= 0 || composite) angles.map((a) => a.registrationKey).toList(),
       if (stack < 0 && method < 3 && angles.any((a) => a.localStrength != 1))
         angles.every((a) => a.localStrength == angles.first.localStrength)
           ? angles.first.registrationKey : angles.map((a) => a.registrationKey).toList(),
-      if ((method == 2 && stack >= 0) || method == 6) edits]);
+      ]);
     final registration = registrationFor(sources, stack, bracketSettings);
     final key = jsonEncode([registration, projection, config.focalRatio,
       config.lensProfile, edits, 2, balance, level,
+      if (bracketSettings.any((a) => a.radianceEv != 0)) bracketSettings.map((a) => a.radianceEv).toList(),
       if (useTuning) encodeBracketSettings(bracketSettings, settings.outputEv),
       if (stack >= 0) encodeStackSettings(settings),
       if (composite) encodeCompositeSettings(bracketSettings, settings.outputEv)]);
     final angles = <String, String>{};
     final angleKeys = [for (var i = 0; i < sources.length; i++) registrationFor([sources[i]], -1, [bracketSettings[i]])];
     Directory? seed;
+    int seedDone = 0;
     await for (final entry in parent.list(followLinks: false)) {
       if (entry is! Directory) continue;
       final marker = File('${entry.path}/cache.json');
@@ -118,9 +139,10 @@ class RenderPlan {
       try {
         final data = jsonDecode(await marker.readAsString());
         if (data['registration'] != registration) {
-          if (groups.length > 1 && method < 3) {
+          if (groups.length > 1 && method < 3 && edits == null) {
             final index = angleKeys.indexOf(data['registration'] as String);
             if (index >= 0 && await Engine.completed(entry.path) >= 2 &&
+                !await File('${entry.path}/register/compacted').exists() &&
                 await registrationReady('${entry.path}/register', groups[index].length, raw: method == 2)) {
               angles[angleKeys[index]] = entry.path;
             }
@@ -128,7 +150,8 @@ class RenderPlan {
           continue;
         }
         final done = await Engine.completed(entry.path);
-        if (data['key'] == key && done < 5 && done > 0) {
+        if (data['key'] == key && done < 5 && done > 0 &&
+            !(done >= 3 && await File('${entry.path}/register/compacted').exists())) {
           for (var i = 0; i < groups.length; i++) {
             final dir = '${entry.path}/register${groups.length > 1 ? '/angle-$i' : ''}';
             if (!await registrationReady(dir, groups[i].length, raw: method == 2 || method == 4 || method == 6)) {
@@ -143,7 +166,7 @@ class RenderPlan {
             return entry.path;
           }
         }
-        if (done >= 2) {
+        if (done >= 1 && !await File('${entry.path}/register/compacted').exists()) {
           var valid = true;
           for (var i = 0; i < groups.length; i++) {
             final dir = '${entry.path}/register${groups.length > 1 ? '/angle-$i' : ''}';
@@ -152,7 +175,7 @@ class RenderPlan {
               break;
             }
           }
-          if (valid) seed = entry;
+          if (valid && done > seedDone) { seed = entry; seedDone = done; }
         }
       } catch (_) {
         // A damaged cache entry must not prevent processing the originals.
@@ -161,10 +184,10 @@ class RenderPlan {
     final path = await create(parent);
     try {
       if (seed != null) {
-        for (final stage in ['register', 'calibrate']) {
+        for (final stage in ['register', if (seedDone >= 2) 'calibrate']) {
           await _copyStage('${seed.path}/$stage', '$path/$stage');
         }
-      } else if (angleKeys.every(angles.containsKey)) {
+      } else if (edits == null && angleKeys.every(angles.containsKey)) {
         // Group registration is independent per view. Reuse only the first
         // response since the native grouped pipeline calibrates from view 0.
         for (var i = 0; i < groups.length; i++) {
@@ -198,6 +221,7 @@ class RenderPlan {
         config.focalRatio,
         stack,
         profile: config.lensProfile,
+        shareInputs: true,
       );
       await File('$path/quality.v1').writeAsString('1 ${balance ? 1 : 0} ${level ? 1 : 0}\n', flush: true);
       if (stack < 0 && method < 3) {
@@ -206,6 +230,9 @@ class RenderPlan {
       if (stack >= 0) await File('$path/stack.v1').writeAsString(encodeStackSettings(settings), flush: true);
       if (method == 5 || method == 6) {
         await File('$path/composites.v1').writeAsString(encodeCompositeSettings(bracketSettings, settings.outputEv), flush: true);
+      }
+      if (bracketSettings.any((a) => a.radianceEv != 0)) {
+        await File('$path/angle-gains.v1').writeAsString('${bracketSettings.length}\n${bracketSettings.map((a) => a.radianceEv).join(' ')}\n', flush: true);
       }
       if (edits != null) {
         await File('$path/edits.v1').writeAsString(edits!, flush: true);
@@ -217,41 +244,100 @@ class RenderPlan {
   }
 }
 
+const _storageReserve = 32 * 1024 * 1024;
+
+int estimateRenderBytes(List<int> pixels, List<int> counts, {
+    required bool raw, required int completed, required int through}) {
+  if (pixels.isEmpty || pixels.length != counts.length ||
+      pixels.any((p) => p <= 0) || counts.any((n) => n <= 0)) {
+    throw ArgumentError('Invalid render dimensions.');
+  }
+  if (completed > through) return 0;
+  final total = pixels.fold<int>(0, (a, b) => a + b);
+  int maxInt(int a, int b) => a > b ? a : b;
+  final largest = pixels.reduce(maxInt);
+  final grouped = pixels.length > 1;
+  // Sum of angle areas is a planning estimate for the panorama canvas.
+  // Exact dimensions are only known after alignment and geometry.
+  final canvas = total;
+  var registration = 0;
+  for (var i = 0; i < pixels.length; i++) {
+    registration += pixels[i] * (raw ? counts[i] * 14 + 3 : counts[i] * 4);
+  }
+  final radiance = canvas * 13 + (raw ? total : 0);
+  var retained = 0;
+  var peak = 0;
+  for (var stage = completed; stage <= through; stage++) {
+    switch (stage) {
+      case 0:
+        peak = maxInt(peak, retained + registration + largest * (raw ? 19 : 8));
+        retained += registration;
+        break;
+      case 1:
+        peak = maxInt(peak, retained + 4096);
+        break;
+      case 2:
+        peak = maxInt(peak, retained + radiance + (grouped ? total * 14 : 0) + largest * 2);
+        retained += radiance;
+        break;
+      case 3:
+        retained += canvas * 8;
+        peak = maxInt(peak, retained + canvas * 6);
+        break;
+      case 4:
+        peak = maxInt(peak, retained + canvas * 14);
+        break;
+    }
+  }
+  return peak + _storageReserve;
+}
+
+/// Additional allocated space, not the total size of the existing workspace.
+/// Returns null when dimensions cannot be determined, leaving native guards
+/// responsible for precise filesystem and panorama allocation checks.
+Future<int?> estimateProjectStorage(String path, int completed, int through) async {
+  if (completed > through) return 0;
+  final fields = (await File('$path/project.txt').readAsString()).trim().split(RegExp(r'\s+'));
+  final count = int.parse(fields[1]), method = int.parse(fields[2]);
+  final grouped = ['HDRER2', 'HDRER4', 'HDRER5'].contains(fields.first);
+  // For master/preview work, geometry is already known. Use the actual canvas.
+  if (completed >= 3) {
+    final size = (await File('$path/${grouped ? 'merge' : 'register'}/size.txt').readAsString())
+        .trim().split(RegExp(r'\s+'));
+    final w = int.tryParse(size[0]), h = int.tryParse(size[1]);
+    if (w != null && h != null && w > 0 && h > 0) {
+      return estimateRenderBytes([w * h], [count],
+          raw: [2, 4, 6].contains(method), completed: completed, through: through);
+    }
+  }
+  final groupCount = grouped ? int.parse(fields[3 + count]) : 1;
+  final counts = grouped
+      ? fields.skip(4 + count).take(groupCount).map(int.parse).toList()
+      : [count];
+  final pixels = <int>[];
+  var offset = 0;
+  for (final n in counts) {
+    final metadata = await Engine.sourceMetadata(path, offset);
+    final dims = metadata['Dimensions']?.split(' × ').map(int.tryParse).toList();
+    if (dims == null || dims.length != 2 || dims.any((d) => d == null || d <= 0)) return null;
+    pixels.add(dims[0]! * dims[1]!);
+    offset += n;
+  }
+  return estimateRenderBytes(pixels, counts,
+      raw: [2, 4, 6].contains(method), completed: completed, through: through);
+}
+
 Future<String> finishRender(
   String path,
   void Function(double) progress, {
   Future<int> Function(String) completed = Engine.completed,
   Future<void> Function(String, int, void Function(double)) run = Engine.run,
+  required StagePipeline pipeline,
   required bool hdr,
   bool direct = false,
 }) async {
-  var done = await completed(path);
-  if (done < 0 || done > 5) throw StateError('Invalid project stage.');
-  while (done < 5) {
-    if (await File('$path/.flutter-cancel').exists()) {
-      throw StateError('Cancelled.');
-    }
-    final stage = done;
-    final clock = Stopwatch()..start();
-    DiagnosticLog.event('render', 'Stage ${stage + 1}/5 started (hdr=$hdr direct=$direct)');
-    try {
-      await run(
-        path,
-        stage,
-        (value) => progress((stage + value.clamp(0, 1)) / 5),
-      );
-      done = await completed(path);
-      if (done != stage + 1) {
-        throw StateError('Stage ${stage + 1} did not complete.');
-      }
-      DiagnosticLog.event('render', 'Stage ${stage + 1}/5 completed in ${clock.elapsedMilliseconds} ms');
-    } catch (error) {
-      DiagnosticLog.event('render', 'Stage ${stage + 1}/5 failed after ${clock.elapsedMilliseconds} ms: $error');
-      rethrow;
-    } finally {
-      DiagnosticLog.resources();
-    }
-  }
+  // Use the 13-stage model with dependency tracking (SPEC §14).
+  await pipeline.runAll(progress, completed: completed, run: run);
   final master = direct ? 'panorama.png' : hdr ? 'panorama.hdr' : 'stack.png';
   final preview = '$path/preview/preview.png';
   for (final file in [File('$path/master/$master'), File(preview)]) {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'studio_workflow_models.dart';
+import 'development_settings.dart';
 
 class StudioWorkspace {
   final Directory folder;
@@ -34,20 +35,23 @@ class StudioWorkspace {
     }
   }
 
-  Map<String, dynamic> photo(ImportedPhotoItem p) {
-    final a = p.adjustments;
-    return {'path': relative(p.path), 'angle': p.angleLabel,
-      'exposure': p.exposureLabel, 'values': [a.exposureEv, a.contrast,
-      a.highlights, a.shadows, a.warmth, a.saturation]};
-  }
+  Map<String, dynamic> photo(ImportedPhotoItem p) => {
+    'path': relative(p.path), 'angle': p.angleLabel,
+    'rendition': p.rendition.toJson(),
+    'exposure': p.exposureLabel, 'values': p.adjustments.values,
+    'adjustmentHistory': p.adjustmentHistory.map((a) => a.values).toList(),
+  };
 
-  ImportedPhotoItem decodePhoto(dynamic row) {
-    final v = (row['values'] as List).cast<num>().map((x) => x.toDouble()).toList();
-    return ImportedPhotoItem(path: resolve(row['path']), angleLabel: row['angle'],
-      exposureLabel: row['exposure'], adjustments: PhotoAdjustments(
-        exposureEv: v[0], contrast: v[1], highlights: v[2], shadows: v[3],
-        warmth: v[4], saturation: v[5]));
-  }
+  ImportedPhotoItem decodePhoto(dynamic row) => ImportedPhotoItem(
+    path: resolve(row['path']), angleLabel: row['angle'],
+    exposureLabel: row['exposure'],
+    rendition: DevelopmentSettings.fromJson(row['rendition']),
+    adjustments: PhotoAdjustments.fromValues((row['values'] as List).cast<num>()),
+    adjustmentHistory: [
+      for (final v in (row['adjustmentHistory'] as List? ?? []))
+        PhotoAdjustments.fromValues((v as List).cast<num>()),
+    ],
+  );
 
   Future<void> _pending = Future.value();
   Future<void> save(Map<String, dynamic> data) {

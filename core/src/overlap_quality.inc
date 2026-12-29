@@ -80,11 +80,11 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
         cv::Mat corr;cv::matchTemplate(b.gray(window),a.gray(patch),corr,cv::TM_CCOEFF_NORMED);
         double score;cv::Point peak;cv::minMaxLoc(corr,nullptr,&score,nullptr,&peak);
         double base=corr.at<float>(search,search);
-        if(score<.82||score-base<.045||peak.x==0||peak.y==0||peak.x==2*search||peak.y==2*search)continue;
-        double runner=-1;
-        for(int yy=0;yy<corr.rows;++yy)for(int xx=0;xx<corr.cols;++xx)
-            if(std::abs(xx-peak.x)>1||std::abs(yy-peak.y)>1)runner=std::max(runner,double(corr.at<float>(yy,xx)));
-        if(score-runner<.045)continue;
+        auto reliable=[&](const cv::Mat& map,cv::Point pos,double value){
+            return hdrer::reliable_peak(pos.x,pos.y,search,value,
+                [&](int row,int col){return map.at<float>(row,col);});
+        };
+        if(score-base<.045||!reliable(corr,peak,score))continue;
         // Reject one-way matches and fit the NCC maximum to subpixel accuracy.
         cv::Rect shifted=patch+cv::Point(peak.x-search,peak.y-search);
         if(shifted.x-r+radius<0||shifted.y-r+radius<0||
@@ -93,7 +93,7 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
         if(cv::countNonZero(a.mask(reverse_window))!=reverse_window.area())continue;
         cv::Mat reverse;cv::matchTemplate(a.gray(reverse_window),b.gray(shifted),reverse,cv::TM_CCOEFF_NORMED);
         cv::Point back;double reverse_score;cv::minMaxLoc(reverse,nullptr,&reverse_score,nullptr,&back);
-        if(reverse_score<.82||std::hypot(back.x+peak.x-2*search,back.y+peak.y-2*search)>1.)continue;
+        if(!reliable(reverse,back,reverse_score)||std::hypot(back.x+peak.x-2*search,back.y+peak.y-2*search)>1.)continue;
         auto fit=[](double l,double m,double r){
             double denom=l-2*m+r;return denom< -1e-6?std::clamp(.5*(l-r)/denom,-.5,.5):0.;
         };

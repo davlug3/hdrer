@@ -13,7 +13,7 @@ struct RawProfile {
     const auto maker = d.idata.maker_index;
     const std::string codec(unpack);
     xtrans = d.idata.filters == LIBRAW_XTRANS;
-    require(d.idata.filters > 1000 || xtrans);
+    if(!(d.idata.filters > 1000 || xtrans))throw Failure("Unsupported non-Bayer/non-X-Trans sensor layout");
     // Retain the original DNG/NEF cache identifiers. Gate new formats by
     // decoder and sensor layout even for extensionless project copies.
     if (d.idata.dng_version && !xtrans)
@@ -36,7 +36,7 @@ struct RawProfile {
              codec == "fuji_compressed_load_raw()")
       format = "RAF";
     else
-      throw Failure("Unsupported RAW sensor or compression");
+      format = "CFA-" + std::to_string(maker) + "-" + std::to_string(d.idata.filters) + "-" + codec;
     auto &s = d.sizes;
     require(s.width && s.height && s.raw_width <= 32766 &&
             s.raw_height <= 32766 &&
@@ -51,8 +51,11 @@ struct RawProfile {
       if (x && x < limit)
         limit = x;
     require(white > 0 && white <= 65535);
+    const bool camera_wb = std::isfinite(d.color.cam_mul[0]) && d.color.cam_mul[0]>0 &&
+        std::isfinite(d.color.cam_mul[1]) && d.color.cam_mul[1]>0 &&
+        std::isfinite(d.color.cam_mul[2]) && d.color.cam_mul[2]>0;
     for (int i = 0; i < 3; i++) {
-      wb[i] = d.color.pre_mul[i];
+      wb[i] = camera_wb ? d.color.cam_mul[i]/d.color.cam_mul[1] : d.color.pre_mul[i]/d.color.pre_mul[1];
       require(std::isfinite(wb[i]) && wb[i] > 0);
       double sum = 0;
       for (int j = 0; j < 3; j++) {
@@ -61,22 +64,48 @@ struct RawProfile {
       }
       require(std::isfinite(sum) && sum > 0 && sum < 100);
     }
-    wb[3] = wb[1];
+    wb[3] = camera_wb && std::isfinite(d.color.cam_mul[3]) && d.color.cam_mul[3]>0 ? d.color.cam_mul[3]/d.color.cam_mul[1] : wb[1];
+  }
+  std::string key_prefix(bool legacy = false) const {
+    std::ostringstream out;
+    out << (xtrans ? (legacy ? "XTRANS1 " : "XTRANS2 ") :
+                     (legacy ? "BAYER1 " : "BAYER2 ")) << LibRaw::version() << " "
+        << white << " " << limit << " " << format;
+    return out.str();
   }
   std::string key() const {
     std::ostringstream out;
-    out << (xtrans ? "XTRANS1 " : "BAYER1 ") << LibRaw::version() << " "
-        << white << " " << limit << " " << format << std::setprecision(9);
-    for (auto x : wb)
-      out << " " << x;
+    out << key_prefix() << std::setprecision(9);
     for (auto &row : rgb)
       for (auto x : row)
         out << " " << x;
     return out.str();
   }
+  bool matches_legacy(const std::string &stored) const {
+    const auto prefix = key_prefix(true);
+    if (stored.compare(0, prefix.size() + 1, prefix + " ") != 0)
+      return false;
+    std::istringstream values(stored.substr(prefix.size()));
+    for (int i = 0; i < 4; ++i) {
+      float x = 0;
+      if (!(values >> x) || !std::isfinite(x) || x <= 0)
+        return false;
+    }
+    std::string matrix;
+    std::getline(values, matrix);
+    return matrix == key().substr(key_prefix().size());
+  }
+  std::string white_balance() const {
+    std::ostringstream out;
+    out << std::setprecision(9);
+    for (float x : wb) out << x << " ";
+    return out.str();
+  }
 };
 RawProfile open_raw(LibRaw &decoder, const fs::path &path) {
-  require(decoder.open_file(path.c_str()) == LIBRAW_SUCCESS);
+  const int code=decoder.open_file(path.c_str());
+  if(code!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw: ")+libraw_strerror(code));
+  hdrer_recover_dng_exposure(decoder,path.c_str());
   RawProfile p;
   p.read(decoder);
   return p;
@@ -88,11 +117,20 @@ std::string raw_checksum(const fs::path &path) {
   return std::to_string(
       crc32(0, m.ptr<uint8_t>(), static_cast<uInt>(m.length)));
 }
-void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
+void verify_raw_checksum(const fs::path &root, size_t index) {
+  std::ifstream crc(root / ("raw-crc-" + std::to_string(index)));
+  std::string line;
+  if (!std::getline(crc, line) || line != raw_checksum(input(root, index)))
+    throw Failure("RAW original checksum mismatch: frame " + std::to_string(index + 1));
+}
+void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info,
+              bool creating) {
+  if (!creating) verify_raw_checksum(root, index);
   LibRaw decoder;
   auto profile = open_raw(decoder, input(root, index));
-  save(root / ("raw-crc-" + std::to_string(index)),
-       raw_checksum(input(root, index)));
+  if (creating)
+    save(root / ("raw-crc-" + std::to_string(index)),
+         raw_checksum(input(root, index)));
   auto &d = decoder.imgdata;
   auto &s = d.sizes;
   info.width = s.flip & 4 ? s.height : s.width;
@@ -109,18 +147,22 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info) {
     info.focal_mm = d.other.focal_len;
     info.present |= HDRER_EXIF_FOCAL;
   }
+  // Source metadata queries must never rewrite the stored profile or checksums.
+  if (!creating) return;
   auto path = root / "raw-profile.txt";
-  if (index == 0)
+  if (index == 0) {
     save(path, profile.key());
-  else {
+    save(root / "raw-wb.txt", profile.white_balance());
+  } else {
     std::ifstream in(path);
     std::string line;
-    require(std::getline(in, line) && line == profile.key());
+    if (!std::getline(in, line) || line != profile.key())
+      throw Failure("RAW sensor, compression or color profile differs from frame 1");
   }
 }
-// Keep the camera channels in 16 bits until after demosaicing. Scaling by
-// the largest daylight coefficient reserves white-balance headroom.
-void develop_raw(const fs::path &root, size_t index, float seconds,
+// Keep camera channels in 16 bits until after demosaicing. Every frame
+// uses the same project-level white balance and linear output space.
+void develop_raw_impl(const fs::path &root, size_t index, float seconds,
                  cv::Mat &linear, cv::Mat &valid, cv::Mat &proxy) {
   LibRaw decoder;
   auto profile = open_raw(decoder, input(root, index));
@@ -134,7 +176,7 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
           linear.rows == (s.flip & 4 ? s.width : s.height));
   auto &p = d.params;
   p.output_bps = 16;
-  p.output_color = 0;
+  p.output_color = 1;
   p.no_auto_bright = 1;
   p.adjust_maximum_thr = 0;
   p.use_auto_wb = p.use_camera_wb = 0;
@@ -142,13 +184,21 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
   p.user_qual = 3;
   p.gamm[0] = p.gamm[1] = 1;
   p.user_flip = 0;
-  std::copy_n(profile.wb, 4, p.user_mul);
-  require(decoder.unpack() == LIBRAW_SUCCESS && d.rawdata.raw_image &&
-          d.sizes.raw_pitch >= 2u * s.raw_width);
+  std::ifstream wb(root/"raw-wb.txt");
+  for(int k=0;k<4;++k){float x=0;require(bool(wb>>x)&&std::isfinite(x)&&x>0);p.user_mul[k]=x;}
+  note("RAW: unpacking sensor mosaic");
+  const int unpack_status=decoder.unpack();
+  if(unpack_status!=LIBRAW_SUCCESS)throw Failure(std::string("LibRaw unpack: ")+libraw_strerror(unpack_status));
+  const auto &storage=d.rawdata.sizes;
+  if(!d.rawdata.raw_image||storage.raw_pitch<2u*storage.raw_width)throw Failure("Unsupported RAW sample storage: expected integer CFA mosaic");
+  if(storage.raw_pitch%2 || s.width+s.left_margin>storage.raw_width ||
+      s.height+s.top_margin>storage.raw_height)
+    throw Failure("RAW mosaic bounds invalid after unpack");
+  note("RAW: building sensor clipping mask");
   cv::Mat clean(s.height, s.width, CV_8U);
   for (int y = 0; y < s.height; y++) {
     auto row = d.rawdata.raw_image +
-               size_t(y + s.top_margin) * (d.sizes.raw_pitch / 2) +
+               size_t(y + s.top_margin) * (storage.raw_pitch / 2) +
                s.left_margin;
     auto mask = clean.ptr<uint8_t>(y);
     for (int x = 0; x < s.width; x++)
@@ -158,8 +208,10 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
   // Expand clipped sites over a larger neighborhood for the 6x6 CFA.
   int footprint = profile.xtrans ? 17 : 9;
   cv::erode(clean, clean, cv::Mat::ones(footprint, footprint, CV_8U));
+  note("RAW: full-resolution LibRaw demosaic");
   require(decoder.dcraw_process() == LIBRAW_SUCCESS && d.image &&
           d.sizes.iwidth == s.width && d.sizes.iheight == s.height);
+  note("RAW: converting demosaiced pixels to linear radiance");
   for (int y = 0; y < s.height; y++)
     for (int x = 0; x < s.width; x++) {
       int u = x, v = y;
@@ -175,6 +227,7 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
         u = s.height - 1 - y;
         v = x;
       }
+      if(u<0||v<0||u>=linear.cols||v>=linear.rows)throw Failure("RAW orientation mapping outside output");
       const auto px = d.image[size_t(y) * s.width + x];
       auto &ok = valid.at<uint8_t>(v, u);
       ok = clean.at<uint8_t>(y, x);
@@ -182,22 +235,54 @@ void develop_raw(const fs::path &root, size_t index, float seconds,
         if (px[j] == 65535)
           ok = 0;
       for (int k = 0; k < 3; k++) {
-        float value = 0;
-        for (int j = 0; j < 3; j++)
-          value += profile.rgb[2 - k][j] * px[j];
-        value /= 65535.f;
+        // LibRaw already converted camera RGB to linear sRGB primaries.
+        const float value = px[2-k] / 65535.f;
         linear.ptr<float>(v)[3 * u + k] = value;
         proxy.ptr<uint8_t>(v)[3 * u + k] =
             cv::saturate_cast<uint8_t>(255 * std::sqrt(std::max(0.f, value)));
       }
     }
 }
+// LibRaw full-resolution demosaicing must not depend on the Dart FFI
+// caller's native stack size. Keep processing sequential and preserve AHD.
+void develop_raw(const fs::path &root, size_t index, float seconds,
+                 cv::Mat &linear, cv::Mat &valid, cv::Mat &proxy) {
+#if defined(__ANDROID__)
+  struct Work {
+    const fs::path &root;
+    size_t index;
+    float seconds;
+    cv::Mat &linear, &valid, &proxy;
+    StatusReporter *reporter;
+    std::exception_ptr error;
+  } work{root,index,seconds,linear,valid,proxy,current_status,{}};
+  pthread_attr_t attr;
+  if(pthread_attr_init(&attr)!=0)throw Failure("Cannot initialize RAW worker");
+  const int stack_status=pthread_attr_setstacksize(&attr,16u*1024u*1024u);
+  if(stack_status!=0){pthread_attr_destroy(&attr);throw Failure("Cannot allocate RAW worker stack");}
+  pthread_t worker;
+  const int start=pthread_create(&worker,&attr,[](void *arg)->void*{
+    auto &w=*static_cast<Work*>(arg);
+    current_status=w.reporter;
+    try{develop_raw_impl(w.root,w.index,w.seconds,w.linear,w.valid,w.proxy);}
+    catch(...){w.error=std::current_exception();}
+    current_status=nullptr;
+    return nullptr;
+  },&work);
+  pthread_attr_destroy(&attr);
+  if(start!=0)throw Failure("Cannot start RAW worker");
+  pthread_join(worker,nullptr);
+  if(work.error)std::rethrow_exception(work.error);
+#else
+  develop_raw_impl(root,index,seconds,linear,valid,proxy);
+#endif
+}
 #endif
 void project_info(const fs::path &root, size_t i, int method,
-                  hdrer_photo_info &info) {
+                  hdrer_photo_info &info, bool creating = true) {
   if (method == 2) {
 #ifdef HDRER_WITH_LIBRAW
-    raw_info(root, i, info);
+    raw_info(root, i, info, creating);
     return;
 #else
     throw Failure("RAW unavailable");
@@ -221,10 +306,16 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
   auto s = header.imgdata.sizes;
   int w = s.flip & 4 ? s.height : s.width, h = s.flip & 4 ? s.width : s.height;
   size_t area = size_t(w) * h;
-  require(fs::space(out).available > area * (c.count * 14 + 19));
+  const auto available=fs::space(out).available;
+  const auto needed=area*(c.count*14+19);
+  if(available<=needed){
+    note("Insufficient storage for RAW registration: "+std::to_string(needed/1048576)+" MiB required; "+std::to_string(available/1048576)+" MiB available");
+    throw Failure("Insufficient storage for RAW registration");
+  }
   std::unique_ptr<Map> target;
   for (size_t n = 0; n < c.count; n++) {
     auto i = order[n];
+    note(counter("Developing RAW frame",n+1,c.count));
     auto dir = out / std::to_string(i);
     fs::create_directory(dir);
     Map color(dir / "linear.f32", area * 12), mask(dir / "mask.u8", area),
@@ -243,6 +334,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       fs::remove(dir / "valid");
       cv::Mat src(h, w, CV_32FC3, temp.data), ok(h, w, CV_8U, flags.data);
       develop_raw(root, c.offset + i, c.times[i], src, ok, a);
+      note(counter("Matching RAW frame",n+1,c.count));
       cv::Matx33d H;
       hdrer_registration_info stats{};
       check(hdrer_register_pair(a.data, w, h, a.step, target->ptr<uint8_t>(), w,
@@ -258,6 +350,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
       size_t covered = 0;
       for (int y = 0; y < h; y += 32) {
+        note(counter("Warping RAW frame",n+1,c.count)+" · "+counter("row",y+1,h),true);
         int rows = std::min(32, h - y);
         size_t off = size_t(y) * w;
         cv::Mat dst(rows, w, CV_32FC3, color.ptr<float>() + off * 3),
@@ -300,8 +393,6 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
     if (c.stack_mode >= 0) {
       // SDR stacks retain measured saturated pixels. Bound display gamut
       // explicitly and keep the original clipping mask for diagnostics.
-      if(!c.edits.empty())for(size_t j=0;j<area;j++)
-        c.edits[i].apply(color.ptr<float>()+3*j);
       size_t adjusted = 0;
       for (size_t j = 0; j < area * 3; j++) {
         float &value = color.ptr<float>()[j];
@@ -311,6 +402,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
       }
       save(dir / "sdr-gamut.txt", std::to_string(adjusted));
     }
+    note(counter("Flushing RAW frame",n+1,c.count));
     color.sync();
     mask.sync();
     coverage.sync();
@@ -322,6 +414,7 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
 #endif
 void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
                Size s, hdrer_project_progress cb, void *ctx) {
+  note("Allocating RAW radiance and coverage buffers");
   size_t area = size_t(s.w) * s.h;
   std::vector<std::unique_ptr<Map>> colors, masks, coverage;
   for (size_t i = 0; i < c.count; i++) {
@@ -339,8 +432,9 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
   if(c.best&&!c.direct&&c.algorithm!=2){
     motion=std::make_unique<Map>(out/"motion.u8",area);
     expanded=std::make_unique<Map>(out/"motion-halo.u8",area);
+    note("Estimating RAW motion and deghosting mask");
     for(size_t j=0;j<area;++j){
-      if(j%(32*s.w)==0)tick(cb,ctx,j/s.w,2*s.h);
+      if(j%(32*s.w)==0){note(counter("RAW motion mask row",j/s.w+1,s.h),true);tick(cb,ctx,j/s.w,2*s.h);}
       size_t best=c.count;
       for(size_t i=0;i<c.count;++i)if(masks[i]->ptr<uint8_t>()[j]&&
           (best==c.count||c.times[i]>c.times[best]))best=i;
@@ -354,18 +448,27 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       }
     }
     cv::Mat source(s.h,s.w,CV_8U,motion->data),dest(s.h,s.w,CV_8U,expanded->data);
-    cv::dilate(source,dest,cv::Mat::ones(7,7,CV_8U));
+    cv::dilate(source,dest,cv::Mat::ones(21,21,CV_8U));
   }
+  note("Merging RAW radiance rows");
   for (size_t j = 0; j < area; j++) {
-    if (j % (32 * s.w) == 0)
+    if (j % (32 * s.w) == 0){
+      note(counter("Merging RAW row",j/s.w+1,s.h),true);
       tick(cb, ctx, (expanded?s.h:0)+j / s.w, (expanded?2:1)*s.h);
+    }
     if (c.direct) {
-      bool saturated = !masks[0]->ptr<uint8_t>()[j];
+      bool saturated = coverage.front()->ptr<uint8_t>()[j] && !masks[0]->ptr<uint8_t>()[j];
       missing += saturated;
       clipped.ptr<uint8_t>()[j] = saturated ? 255 : 0;
       auto dst = hdr.ptr<float>() + 3*j;
       std::copy_n(colors[0]->ptr<float>() + 3*j, 3, dst);
-      if (!c.edits.empty()) c.edits.front().apply(dst);
+      if (!c.edits.empty()) c.edits.front().develop(dst,1.,j%s.w,j/s.w,s.w,s.h,
+          [&](int x,int y,std::array<double,3>& p){
+              const auto n=size_t(y)*s.w+x;
+              if(!coverage.front()->ptr<uint8_t>()[n])return false;
+              for(int k=0;k<3;++k)p[k]=colors[0]->ptr<float>()[3*n+k];
+              return true;
+          });
       for(int k=0;k<3;++k) {
         require(std::isfinite(dst[k]));
         if(dst[k]<0){++negative;dst[k]=0;}
@@ -385,6 +488,19 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
     if (best == c.count) {
       clipped.ptr<uint8_t>()[j] = seen ? 255 : 0;
       missing += seen;
+      // Preserve a measured lower bound rather than render clipped highlights black.
+      if(seen){
+        size_t shortest=c.count;
+        for(size_t i=0;i<c.count;++i)if(coverage[i]->ptr<uint8_t>()[j]&&(shortest==c.count||c.times[i]<c.times[shortest]))shortest=i;
+        if(shortest!=c.count){
+          auto src=colors[shortest]->ptr<float>()+3*j;
+          cv::Vec3d lower(src[0]/double(c.times[shortest]),src[1]/double(c.times[shortest]),src[2]/double(c.times[shortest]));
+          if(!c.edits.empty())c.edits[shortest].develop(lower.val,c.times[shortest],j%s.w,j/s.w,s.w,s.h,
+            [&](int x,int y,std::array<double,3>& p){const auto n=size_t(y)*s.w+x;if(!coverage[shortest]->ptr<uint8_t>()[n])return false;for(int k=0;k<3;++k)p[k]=colors[shortest]->ptr<float>()[3*n+k]/double(c.times[shortest]);return true;});
+          for(int k=0;k<3;++k){require(std::isfinite(lower[k])&&lower[k]<=std::numeric_limits<float>::max());hdr.ptr<float>()[3*j+k]=float(std::max(0.,lower[k]));}
+          valid.ptr<uint8_t>()[j]=255;
+        }
+      }
       continue;
     }
     if (masks[s.ref]->ptr<uint8_t>()[j])
@@ -393,7 +509,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       auto p = colors[i]->ptr<float>() + 3 * j;
       return cv::Vec3d(p[0], p[1], p[2]) / double(c.times[i]);
     };
-    if(c.algorithm==1&&(!expanded||expanded->ptr<uint8_t>()[j])){
+    if(c.algorithm==1&&(!expanded||expanded->ptr<uint8_t>()[j])&&!masks[s.ref]->ptr<uint8_t>()[j]){
       auto usable=[&](size_t i){return masks[i]->ptr<uint8_t>()[j]!=0;};
       auto agree=[&](size_t i,size_t k){
         auto a=sample(i),b=sample(k);
@@ -402,17 +518,31 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
       best=hdrer::majority_anchor(c.count,best,usable,agree,[&](size_t i){return c.times[i];});
     }
     auto anchor = sample(best);
+    auto develop=[&](size_t i,cv::Vec3d& v){
+        if(c.edits.empty())return;
+        c.edits[i].develop(v.val,c.times[i],j%s.w,j/s.w,s.w,s.h,
+            [&](int x,int y,std::array<double,3>& p){
+                const auto n=size_t(y)*s.w+x;
+                if(!masks[i]->ptr<uint8_t>()[n])return false;
+                for(int k=0;k<3;++k)p[k]=colors[i]->ptr<float>()[3*n+k]/double(c.times[i]);
+                return true;
+            });
+    };
     // Keep the motion core sharp. Feather the two outer rings only among
     // radiometrically consistent observations; incompatible frames cannot
     // contribute to the transition.
     float alpha=0;
     if(expanded&&expanded->ptr<uint8_t>()[j]){
+      // Prefer temporal consistency across the entire motion halo.
+      if(masks[s.ref]->ptr<uint8_t>()[j])alpha=1.f;
+      else {
       int x=int(j%s.w),y=int(j/s.w),distance=3;
       for(int yy=std::max(0,y-2);yy<=std::min(int(s.h)-1,y+2);++yy)
         for(int xx=std::max(0,x-2);xx<=std::min(int(s.w)-1,x+2);++xx)
           if(motion->ptr<uint8_t>()[size_t(yy)*s.w+xx])
             distance=std::min(distance,std::max(std::abs(xx-x),std::abs(yy-y)));
       alpha=distance<=1||!c.feather?1.f:float(4-distance)/3.f;
+      }
     }
     cv::Vec3d sum(0, 0, 0);
     double weight = 0;
@@ -427,14 +557,14 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
         ++rejected;
         continue;
       }
-      if(!c.edits.empty()) c.edits[i].apply(v.val,c.times[i]);
+      develop(i,v);
       sum += v * c.times[i];
       weight += c.times[i];
     }
     require(weight > 0);
     if(alpha>0)++protected_pixels;
     auto edited_anchor=anchor;
-    if(!c.edits.empty())c.edits[best].apply(edited_anchor.val,c.times[best]);
+    develop(best,edited_anchor);
     for (int k = 0; k < 3; k++) {
       double x = (1-alpha)*sum[k] / weight + alpha*edited_anchor[k];
       negative += x < 0;
@@ -444,6 +574,7 @@ void merge_raw(const fs::path &dir, const fs::path &out, const Config &c,
     valid.ptr<uint8_t>()[j] = 255;
   }
   require(cv::countNonZero(cv::Mat(s.h, s.w, CV_8U, valid.data)) > 0);
+  note("Flushing RAW radiance, coverage and clipping buffers");
   hdr.sync();
   valid.sync();
   clipped.sync();
@@ -463,15 +594,44 @@ void verify_raw_inputs(const fs::path &root, const Config &c) {
   if (c.method != 2)
     return;
 #ifdef HDRER_WITH_LIBRAW
-  LibRaw decoder;
-  auto profile = open_raw(decoder, input(root, 0));
-  std::string line;
-  std::ifstream settings(root / "raw-profile.txt");
-  require(std::getline(settings, line) && line == profile.key());
-  for (size_t i = 0; i < c.count; ++i) {
-    std::ifstream crc(root / ("raw-crc-" + std::to_string(i)));
-    require(std::getline(crc, line) && line == raw_checksum(input(root, i)));
+  // Verify immutable originals before touching any saved metadata.
+  for (size_t i = 0; i < c.count; ++i)
+    verify_raw_checksum(root, i);
+  auto decoder = std::make_unique<LibRaw>();
+  const auto profile = open_raw(*decoder, input(root, 0));
+  decoder.reset();
+  const auto path = root / "raw-profile.txt";
+  std::string stored;
+  {
+    std::ifstream settings(path);
+    require(bool(std::getline(settings, stored)));
   }
+  const bool legacy = profile.matches_legacy(stored);
+  require(legacy || stored == profile.key());
+  if (legacy) {
+    // The v1 key included per-frame WB. Only drop those four coefficients;
+    // all sensor, decoder, white-level, and matrix fields must still match.
+    for (size_t i = 1; i < c.count; ++i) {
+      auto frame = std::make_unique<LibRaw>();
+      require(open_raw(*frame, input(root, i)).key() == profile.key());
+    }
+    // Write the WB first and commit the profile last. A failed/interrupted
+    // migration leaves the v1 profile intact and can be retried. Existing
+    // stage checkpoints and project/user settings are deliberately preserved.
+    const auto wb_temp = root / "raw-wb.txt.migration";
+    const auto key_temp = root / "raw-profile.txt.migration";
+    save(wb_temp, profile.white_balance());
+    fs::rename(wb_temp, root / "raw-wb.txt");
+    save(key_temp, profile.key());
+    fs::rename(key_temp, path);
+  }
+  std::ifstream wb(root / "raw-wb.txt");
+  for (int i = 0; i < 4; ++i) {
+    float x = 0;
+    require(bool(wb >> x) && std::isfinite(x) && x > 0);
+  }
+  wb >> std::ws;
+  require(wb.eof());
 #else
   (void)root;
   throw Failure("RAW unavailable");

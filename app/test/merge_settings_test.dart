@@ -15,7 +15,10 @@ void main() {
     expect(MergeSettings.fromJson({'localStrength': 3}).localStrength, 1);
     expect(tuned.registrationKey, isNot(defaults.registrationKey));
     expect(tuned.copyWith(outputEv: 2).registrationKey, tuned.registrationKey);
-    expect(tuned.copyWith(outputEv: 2).renderKey, isNot(tuned.renderKey));
+    expect(tuned.copyWith(outputEv: 2).renderKey, tuned.renderKey);
+    expect(tuned.copyWith(radianceEv: 2).renderKey, isNot(tuned.renderKey));
+    expect(tuned.copyWith(radianceEv: 2).registrationKey, tuned.registrationKey);
+    expect(MergeSettings.fromJson(tuned.copyWith(radianceEv: 1.5).toJson()).radianceEv, 1.5);
   });
 
   test('each angle has independent algorithm and geometry; panorama EV is shared', () {
@@ -57,7 +60,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Apply settings'));
     await tester.pumpAndSettle();
-    expect(result?.nativeConfig, const MergeSettings().nativeConfig);
+    expect(result?.nativeConfig, const MergeSettings(outputEv: 2).nativeConfig);
   });
 
   testWidgets('comparison has two linked zoom controllers', (tester) async {
@@ -67,7 +70,7 @@ void main() {
     )));
     await tester.pump();
     expect(find.text('Original 1'), findsOneWidget);
-    expect(find.text('Current merge'), findsOneWidget);
+    expect(find.text('Current result'), findsOneWidget);
     final panes = tester.widgetList<InteractiveViewer>(find.byType(InteractiveViewer)).toList();
     expect(panes.length, 2);
     panes.first.transformationController!.value = Matrix4.diagonal3Values(2, 2, 1);
@@ -76,8 +79,10 @@ void main() {
     await tester.pump();
     expect(panes.first.transformationController!.value.getMaxScaleOnAxis(), 1);
     expect(panes.last.transformationController!.value.getMaxScaleOnAxis(), 1);
-    await tester.tap(find.byTooltip('Single result'));
-    await tester.pump();
+    await tester.tap(find.byTooltip('Comparison mode'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Single result'));
+    await tester.pumpAndSettle();
     expect(find.byType(InteractiveViewer), findsOneWidget);
   });
 }

@@ -1,5 +1,16 @@
 import 'dart:math' as math;
 
+/// RAW bracketing does not depend on OIS. Fixed WB is an alternative to AWB lock.
+String? rawBurstCapabilityIssue(Map<Object?, Object?> capabilities, int awbMode) {
+  if (capabilities['rawBurst'] != true) {
+    return 'This camera lacks manual RAW bracketing. Choose another camera or Single photo.';
+  }
+  if (awbMode == 1 && capabilities['awbLock'] != true) {
+    return 'AWB lock unavailable. Choose a fixed preset in WB & Color.';
+  }
+  return null;
+}
+
 class SensorLimits {
   final int minIso, maxIso, minNs, maxNs, maxFrames;
   final bool focus;
@@ -15,6 +26,27 @@ class SensorLimits {
       throw StateError('This camera cannot capture manual RAW sequences.');
     }
     return limits;
+  }
+
+  /// Match Camera2 compensation quantization (ties toward positive infinity).
+  /// Use manual shutter bracketing when compensation is unavailable.
+  List<int> rawBurstTimes(int iso, int baseNs, List<double> offsets,
+      {required int evMin, required int evMax, required double evStep}) {
+    if (iso < minIso || iso > maxIso || baseNs < minNs || baseNs > maxNs ||
+        offsets.length < 2 || offsets.length > maxFrames || offsets.length > 7 ||
+        offsets.any((ev) => !ev.isFinite || ev.abs() > 16)) {
+      throw ArgumentError('Invalid RAW burst.');
+    }
+    final times = offsets.map((ev) {
+      final applied = evMax > evMin && evStep.isFinite && evStep > 0
+          ? (ev / evStep + .5).floor().clamp(evMin, evMax) * evStep
+          : ev;
+      return (baseNs * math.pow(2, applied)).round().clamp(minNs, maxNs).toInt();
+    }).toList();
+    if (times.toSet().length != times.length) {
+      throw ArgumentError('Two EV offsets resolve to the same exposure.');
+    }
+    return times;
   }
 
   /// Custom offsets may be uneven and unordered. Never silently clamp.
@@ -42,6 +74,22 @@ class SensorLimits {
     return List.filled(gains.length, baseNs);
   }
 
+  /// Normalized lens positions: 0 near, 1 far. Not physical distance.
+  List<double> focusSequence(List<double> positions) {
+    if (!focus || positions.length < 2 || positions.length > maxFrames ||
+        positions.length > 7 ||
+        positions.any((v) => !v.isFinite || v < 0 || v > 1)) {
+      throw ArgumentError('Invalid focus bracket.');
+    }
+    final sorted = [...positions]..sort();
+    for (var i = 1; i < sorted.length; i++) {
+      if (sorted[i] - sorted[i-1] < 0.01) {
+        throw ArgumentError('Focus positions must differ by at least 1%.');
+      }
+    }
+    return List.unmodifiable(positions);
+  }
+
   List<int> exposures({required int iso, required int baseNs,
       required int count, required int stops, required bool stack}) {
     if (iso < minIso || iso > maxIso || count < 2 || count > maxFrames ||
@@ -62,6 +110,42 @@ class SensorLimits {
 
 String shutterLabel(int ns) {
   if (ns >= 1000000000) return '${(ns / 1e9).toStringAsFixed(2)} s';
-  if (ns >= 100000000) return '${(ns / 1e6).toStringAsFixed(1)} ms';
+  if (ns > 250000000) return "${(ns / 1e9).toStringAsFixed(1)} s";
   return '1/${(1e9 / ns).round()} s';
+}
+
+// Nominal third-stop values. Keep every selectable value inside sensor limits.
+List<int> exposureStops(int low, int high, {required bool iso}) {
+  const scale = [10, 13, 16, 20, 25, 32, 40, 50, 64, 80,
+    100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250,
+    1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800,
+    16000, 20000, 25600, 32000, 40000, 51200, 64000, 80000, 100000,
+    125000, 160000, 200000, 250000, 320000, 400000, 500000, 640000, 800000, 1000000];
+  final values = iso ? scale : <int>[
+    for (final d in const [1000000,800000,640000,500000,400000,320000,250000,200000,160000,
+      125000,100000,80000,64000,50000,40000,32000,25000,20000,16000,12800,10000,8000,
+      6400,5000,4000,3200,2500,2000,1600,1250,1000,800,640,500,400,320,250,200,
+      160,125,100,80,60,50,40,30,25,20,15,13,10,8,6,5,4]) (1e9 / d).round(),
+    for (final ms in [300,400,500,600,800,1000,1300,1600,2000,2500,3200,
+      4000,5000,6000,8000,10000,13000,15000,20000,25000,30000,40000,50000,60000])
+      ms * 1000000,
+  ];
+  final stops = values.where((v) => v >= low && v <= high).toList();
+  return stops.isEmpty ? [low] : stops;
+}
+
+int closestStop(List<int> stops, int value) => stops.reduce((a,b) =>
+    value * value.toDouble() > a * b.toDouble() ? b : a);
+
+List<String> bracketWarnings(Map record, int frame) {
+  final video = record['videoStabilization'];
+  final actual = record['actualAwbMode'];
+  return [
+    if (record['requestedAwbLock'] == true && record['awbLocked'] == false)
+      'Frame $frame · Auto white balance reported unlocked',
+    if (actual != null && actual != record['requestedAwbMode'])
+      'Frame $frame · White balance mode differs from request',
+    if (video != null && video != 0)
+      'Frame $frame · Video stabilization reported active (mode $video)',
+  ];
 }

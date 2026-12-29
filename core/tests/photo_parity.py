@@ -93,6 +93,13 @@ def run(path):
     transform=np.zeros((3,3),np.float64);info=Registration()
     assert lib.hdrer_register_pair(ptr(source,U8),w,h,w*3,ptr(target,U8),w,h,w*3,ptr(transform,D),C.byref(info))==0
     np.testing.assert_allclose(transform[:2,2],[-9,6],atol=1.5)
+    for name in ("hdrer_register_pair_orb","hdrer_register_auto"):
+        method=getattr(lib,name)
+        method.argtypes=lib.hdrer_register_pair.argtypes
+        transform.fill(np.nan)
+        assert method(ptr(source,U8),w,h,w*3,ptr(target,U8),w,h,w*3,ptr(transform,D),C.byref(info))==0
+        assert np.isfinite(transform).all()
+        np.testing.assert_allclose(transform[:2,2],[-9,6],atol=1.5)
     assert info.inliers>=14 and info.feature_coverage>=.06
     # Use an integer transform for exact interpolation/mask parity.
     transform=np.array([[1.,0,-9],[0,1.,6],[0,0,1.]],np.float64)
@@ -223,6 +230,75 @@ def project_test(lib):
         for stage in range(5):
             assert lib.hdrer_project_run(r,stage,progress,None)==0,stage
             assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==stage+1
+        # Phase 4: all proof operators and color exports use the unchanged merge.
+        class ViewStats(C.Structure):
+            _fields_=[("width",C.c_uint32),("height",C.c_uint32),
+                      ("covered",C.c_uint64),("shadows",C.c_uint64),("highlights",C.c_uint64),
+                      ("histogram",C.c_uint64*256)]
+        lib.hdrer_project_view_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_float,C.c_int,C.c_int,C.c_int,C.c_char_p,C.POINTER(ViewStats)]
+        lib.hdrer_project_view_v3.argtypes=[C.c_char_p,C.c_char_p,C.c_float,C.c_int,C.c_int,C.c_int,C.c_char_p,C.c_uint32,C.POINTER(ViewStats)]
+        lib.hdrer_project_gpu_proof_v1.argtypes=[C.c_char_p,C.c_char_p,C.c_uint32]
+        lib.hdrer_project_export_v2.argtypes=[C.c_char_p,C.c_char_p,C.c_int,C.c_int,C.c_int,C.c_int,C.c_int,C.c_float,C.c_char_p,C.c_char_p]
+        lib.hdrer_project_inspect_v1.argtypes=[C.c_char_p,C.c_uint32,C.c_uint32,F32,C.POINTER(C.c_uint8)]
+        original=(root/"merge/hdr.f32").read_bytes()
+        coverage=(root/"merge/mask.u8").read_bytes()
+        master_before=(root/"master/panorama.hdr").read_bytes()
+        stats=ViewStats()
+        for tone in range(6):
+            proof=parent/f"proof-{tone}.png"
+            assert lib.hdrer_project_view_v2(r,bytes(proof),0,tone,0,0,None,C.byref(stats))==0,tone
+            assert sum(stats.histogram)==stats.covered==sum(v!=0 for v in coverage)
+            assert cv.imread(str(proof),cv.IMREAD_UNCHANGED).shape==(stats.height,stats.width,3)
+        # Fast proofs are sampled only; source-size metadata and original
+        # buffers remain unchanged. Full-size v3 must match the legacy v2.
+        fast=parent/"fast-proof.png"
+        assert lib.hdrer_project_view_v3(r,bytes(fast),0,0,0,0,None,256,C.byref(stats))==0
+        fast_image=cv.imread(str(fast),cv.IMREAD_UNCHANGED)
+        assert (stats.width,stats.height)==(base.shape[1],base.shape[0])
+        assert max(fast_image.shape[:2])==256
+        assert 0<stats.covered==sum(stats.histogram)<=fast_image.shape[0]*fast_image.shape[1]
+        assert stats.covered<sum(v!=0 for v in coverage)
+        full=parent/"full-proof.png"
+        assert lib.hdrer_project_view_v3(r,bytes(full),0,0,0,0,None,0,C.byref(stats))==0
+        np.testing.assert_array_equal(cv.imread(str(full)),cv.imread(str(parent/"proof-0.png")))
+        assert lib.hdrer_project_view_v3(r,bytes(parent/"bad-proof.png"),0,0,0,0,None,255,C.byref(stats))!=0
+        texture=parent/"shader.rgba"
+        assert lib.hdrer_project_gpu_proof_v1(r,bytes(texture),256)==0
+        packed=texture.read_bytes()
+        magic,pw,ph,hdr_flag=struct.unpack_from("<4sIII",packed)
+        assert magic==b"HGP1" and max(pw,ph)==256 and hdr_flag==1
+        assert len(packed)==16+pw*ph*8
+        rgba=np.frombuffer(packed[16:],np.uint8).reshape(ph,pw,2,4)
+        assert np.array_equal(rgba[:,:,0,3],rgba[:,:,1,3])
+        assert set(np.unique(rgba[:,:,0,3])).issubset({0,255})
+        assert lib.hdrer_project_gpu_proof_v1(r,bytes(texture),256)!=0
+        assert texture.read_bytes()==packed
+        assert lib.hdrer_project_gpu_proof_v1(r,bytes(parent/"oversized.rgba"),1025)!=0
+        yy,xx=divmod(next(i for i,v in enumerate(coverage) if v),stats.width)
+        pixel=np.empty(3,np.float32);valid=C.c_uint8()
+        assert lib.hdrer_project_inspect_v1(r,xx,yy,ptr(pixel,F32),C.byref(valid))==0 and valid.value
+        np.testing.assert_array_equal(pixel,np.frombuffer(original,np.float32).reshape(stats.height,stats.width,3)[yy,xx])
+        cube=parent/"swap.cube"
+        cube.write_text("LUT_3D_SIZE 2\n"+"".join(f"{b} {g} {rr}\n" for b in range(2) for g in range(2) for rr in range(2)))
+        assert lib.hdrer_project_view_v2(r,bytes(parent/"lut.png"),0,0,0,0,bytes(cube),C.byref(stats))==0
+        color_tiff=parent/"p3.tiff"
+        assert lib.hdrer_project_export_v2(r,bytes(color_tiff),1,0,1,0,4,0,None,None)==0
+        color=color_tiff.read_bytes()
+        assert color[:4]==b"II*\x00"
+        entry_count=struct.unpack_from("<H",color,8)[0]
+        entries={entry[0]:entry[1:] for entry in (struct.unpack_from("<HHII",color,10+i*12) for i in range(entry_count))}
+        _,length,offset=entries[34675]
+        profile=color[offset:offset+length]
+        assert profile[36:40]==b"acsp"
+        custom=parent/"custom.icc";custom.write_bytes(profile)
+        assert lib.hdrer_project_export_v2(r,bytes(parent/"custom.tiff"),1,0,0,0,4,0,None,bytes(custom))==0
+        assert lib.hdrer_project_export_v2(r,bytes(parent/"aces.exr"),0,0,5,5,0,0,None,None)==0
+        assert lib.hdrer_project_export_v2(r,bytes(parent/"pq.tiff"),1,0,4,4,4,0,None,None)==0
+        assert lib.hdrer_project_export_v2(r,bytes(color_tiff),1,0,1,0,4,0,None,None)!=0
+        assert color_tiff.read_bytes()==color
+        assert (root/"merge/hdr.f32").read_bytes()==original
+        assert (root/"merge/mask.u8").read_bytes()==coverage
+        assert (root/"master/panorama.hdr").read_bytes()==master_before
         import rgbe
         hdr=rgbe.read(root/"master/panorama.hdr")
         assert hdr.shape==base.shape and np.isfinite(hdr).all()
@@ -251,6 +327,38 @@ def project_test(lib):
         tiff=parent/"tuned.tiff"
         assert lib.hdrer_project_export_v1(r,bytes(tiff),1,0)==0
         np.testing.assert_array_equal(cv.imread(str(tiff),cv.IMREAD_UNCHANGED)[...,:3],brighter)
+        # An unsaved recipe must never mutate the saved project.
+        lib.hdrer_editor_v1.argtypes=[C.c_char_p]*3+[C.c_int]*3
+        grade=[0,1,1]+[0]*15+[0,.25,.5,.75,1]*4+[0]*18
+        grade[15]=-.5
+        grade[20]=.6
+        grade[10]=.25
+        grade[38]=.1
+        recipe=("2 0 0 0 0 0 0 0 "+" ".join(map(str,grade))+"\n").encode()
+        proof=parent/"grade-proof.png"
+        assert lib.hdrer_editor_v1(r,bytes(proof),recipe,0,2048,0)==0
+        assert not (root/"develop.v1").exists()
+        assert lib.hdrer_editor_v1(r,bytes(proof),recipe,0,2048,0)!=0
+        assert lib.hdrer_editor_v1(r,bytes(parent/"bad.png"),recipe+b" 0",0,2048,0)!=0
+        assert lib.hdrer_project_reset(r,4)==0
+        (root/"develop.v1").write_bytes(recipe)
+        assert lib.hdrer_project_run(r,4,progress,None)==0
+        saved=cv.imread(str(root/"preview/preview.png"),cv.IMREAD_UNCHANGED)
+        np.testing.assert_array_equal(cv.imread(str(proof),cv.IMREAD_UNCHANGED),saved)
+        assert (root/"master/panorama.hdr").read_bytes()==original
+        graded=parent/"grade.tiff"
+        assert lib.hdrer_project_export_v2(r,bytes(graded),1,0,0,0,0,0,None,None)==0
+        np.testing.assert_array_equal(cv.imread(str(graded),cv.IMREAD_UNCHANGED)[...,:3],saved)
+        (root/"develop.v1").unlink()
+        # A single imported image requires no merge and retains 16-bit output.
+        copy=parent/"single-copy.png"
+        assert lib.hdrer_editor_v1(paths[0],bytes(copy),recipe,1,0,0)==0
+        rendered=cv.imread(str(copy),cv.IMREAD_UNCHANGED)
+        assert rendered.shape==base.shape and rendered.dtype==np.uint16
+        split=parent/"red-proof.png"
+        assert lib.hdrer_editor_v1(paths[0],bytes(split),recipe,1,2048,1)==0
+        isolated=cv.imread(str(split),cv.IMREAD_UNCHANGED)
+        for k in range(3):np.testing.assert_array_equal(isolated[...,k],rendered[...,2])
         tuning.unlink()
         assert lib.hdrer_project_reset(r,2)==0
         assert lib.hdrer_project_completed(r,C.byref(count))==0 and count.value==2
@@ -264,6 +372,107 @@ def project_test(lib):
             assert lib.hdrer_project_run(r,stage,progress,None)==0
         adjusted = rgbe.read(root/"master/panorama.hdr")
         np.testing.assert_allclose(adjusted,hdr*2,rtol=.01,atol=.01)
+        assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
+        # Shared editor recipe: exactly one EV of gain on each observation.
+        assert lib.hdrer_project_reset(r,2)==0
+        base_row=[0.]*34
+        for i in (26,27,31,32):base_row[i]=1.
+        prefix=" ".join(map(str,base_row))+" | "
+        row=prefix+"1 1 0 0 0 0 0 0"
+        edits.write_text("2\n"+(row+"\n")*2)
+        for stage in range(2,5):
+            assert lib.hdrer_project_run(r,stage,progress,None)==0
+        np.testing.assert_allclose(rgbe.read(root/"master/panorama.hdr"),adjusted,rtol=.01,atol=.01)
+        assert lib.hdrer_project_reset(r,2)==0
+        row=prefix+recipe.decode().strip()
+        edits.write_text("2\n"+row+"\n"+prefix+"2 0 0\n")
+        assert lib.hdrer_project_run(r,2,progress,None)!=0
+        edits.write_text("2\n"+row+"\n"+prefix.split("|")[0]+"\n")
+        assert lib.hdrer_project_run(r,2,progress,None)==0
+        single=parent/"input-edit.png"
+        assert lib.hdrer_editor_v1(paths[0],bytes(single),("input "+row).encode(),1,0,0)==0
+        assert cv.imread(str(single),cv.IMREAD_UNCHANGED).mean()>0
+        extended=grade.copy()
+        extended[1]=5;extended[7]=2.5;extended[38]=-7
+        row=prefix+"2 9 0 1.25 0 0 0 0 "+" ".join(map(str,extended))
+        assert lib.hdrer_editor_v1(paths[0],bytes(parent/"typed.png"),("input "+row).encode(),1,0,0)==0
+        assert lib.hdrer_editor_v1(r,bytes(parent/"typed-project.png"),row.split("|")[1].encode(),0,1024,0)==0
+        # v3 smooth point curve and local inverted mask. A mask overlay is proof-only.
+        knots="3 0 0 .5 .72 1 1 0 0 0"
+        local="1 0 1 1 .5 .5 .25 .25 0 .4 1 -1 0 0 0 0 0 1 0"
+        v3=("3 0 0 0 0 0 0 0 "+" ".join(map(str,grade))+" "+knots+" "+local).encode()
+        v3path=parent/"mask-grade.png"
+        overlay=parent/"coverage.png"
+        assert lib.hdrer_editor_v1(r,bytes(v3path),v3,0,2048,0)==0
+        assert lib.hdrer_editor_v1(r,bytes(overlay),v3,0,2048,4)==0
+        plain=cv.imread(str(v3path),cv.IMREAD_UNCHANGED)
+        highlighted=cv.imread(str(overlay),cv.IMREAD_UNCHANGED)
+        assert np.any(plain!=highlighted)
+        center=(plain.shape[0]//2,plain.shape[1]//2)
+        np.testing.assert_array_equal(plain[center],highlighted[center])
+        assert lib.hdrer_editor_v1(r,bytes(parent/"broken.png"),v3[:-3],0,2048,0)!=0
+        assert lib.hdrer_editor_v1(paths[0],bytes(parent/"masked-input.png"),b"input "+prefix.encode()+v3,1,0,0)==0
+        # Colors straddling 0 degrees, then green, neutral and dark red.
+        samples=parent/"qualifier.png"
+        patches=np.array([[[0,0,255],[18,0,255],[0,18,255],[0,255,0],[120,120,120],[0,0,12]]],np.uint8)
+        assert cv.imwrite(str(samples),np.repeat(np.repeat(patches,16,0),16,1))
+        neutral=[0,1,1]+[0]*15+[0,.25,.5,.75,1]*4+[0]*18
+        key="5 1 0 0 .4 .05 1 .05 .08 1 -1 0 0 0 0 .25 .75 4 .08 0 0 0 .5 .5 .35 .35 0 .2 1 0"
+        recipe3=("3 0 0 0 0 0 0 0 "+" ".join(map(str,neutral))+" 0 0 0 0 1 "+key).encode()
+        input3=b"input "+prefix.encode()+recipe3
+        def render_key(mode):
+            target=parent/f"key-{mode}.png"
+            assert lib.hdrer_editor_v1(bytes(samples),bytes(target),input3,1,512,mode)==0
+            return cv.imread(str(target),cv.IMREAD_UNCHANGED)[8,8::16]
+        matte=render_key(16)
+        assert np.all(matte[:3]>65530) and np.all(matte[3:]==0),matte
+        clean=render_key(28)
+        actual=render_key(0)
+        assert actual[0,2]<clean[0,2] and clean[0,2]>65530
+        np.testing.assert_array_equal(actual[3:],clean[3:])
+        assert lib.hdrer_editor_v1(bytes(samples),bytes(parent/"invalid-key.png"),input3,1,0,16)!=0
+        assert lib.hdrer_editor_v1(r,bytes(parent/"project-key.png"),recipe3,0,1024,16)==0
+        # Compose a color key with a spatial window. Matte and final render
+        # must use identical group algebra, including when a child is selected.
+        radial="0 1 0 .333333 .5 .14 1 0 .01 1 0 0 0 0 0 0 1 0"
+        group=("4 0 0 0 0 0 0 0 "+" ".join(map(str,neutral))+" 0 0 0 0 2 "+key+" "+radial+" -1 ")
+        def combined(op,mode):
+            target=parent/f"combined-{op}-{mode}.png"
+            recipe=b"input "+prefix.encode()+(group+str(op)).encode()
+            assert lib.hdrer_editor_v1(bytes(samples),bytes(target),recipe,1,512,mode)==0
+            return cv.imread(str(target),cv.IMREAD_UNCHANGED)[8,8::16]
+        union,subtract,intersect=(combined(op,16) for op in range(3))
+        # At patch centers the radial window selects patches 1 and 2.
+        assert np.all(union[:3]>65530) and np.all(union[3:]==0),union
+        assert np.all(subtract[0]>65530) and np.all(subtract[1:]==0),subtract
+        assert np.all(intersect[1:3]>65530) and np.all(intersect[[0,3,4,5]]==0),intersect
+        np.testing.assert_array_equal(combined(2,17),intersect)
+        final=combined(2,0)
+        assert np.all(final[1:3,2]<clean[1:3,2])
+        np.testing.assert_array_equal(final[[0,3,4,5]],clean[[0,3,4,5]])
+        assert lib.hdrer_editor_v1(bytes(samples),bytes(parent/"cycle.png"),
+            b"input "+prefix.encode()+(group.rstrip().rsplit(" ",1)[0]+" 3 2").encode(),1,512,16)!=0
+        # Full editor schema: rotate the registered observations by 180 degrees
+        # and mask the right half. Reference color/mask are exact at 180 degrees.
+        ref=int((root/"register/size.txt").read_text().split()[2])
+        before=np.fromfile(root/f"register/{ref}/bgr.u8",np.uint8).reshape(base.shape)
+        assert lib.hdrer_project_reset(r,0)==0
+        values=[0.0]*34
+        values[26]=values[27]=1.0
+        values[28]=1.0
+        values[31]=.5;values[32]=1.0;values[33]=180.0
+        row=" ".join(map(str,values))
+        edits.write_text("2\n"+row+"\n"+row+"\n")
+        assert lib.hdrer_project_run(r,0,progress,None)==0
+        ref2=int((root/"register/size.txt").read_text().split()[2])
+        assert ref2==ref
+        after=np.fromfile(root/f"register/{ref}/bgr.u8",np.uint8).reshape(base.shape)
+        mask=np.fromfile(root/f"register/{ref}/mask.u8",np.uint8).reshape(base.shape[:2])
+        np.testing.assert_array_equal(after,before[::-1,::-1])
+        assert np.all(mask[:,:mask.shape[1]//2]==255)
+        assert np.all(mask[:,mask.shape[1]//2:]==0)
+        assert lib.hdrer_project_run(r,1,progress,None)==0
+        assert lib.hdrer_project_run(r,2,progress,None)==0
         assert (root/"input/0").read_bytes()==Path(paths[0].decode()).read_bytes()
     local_bracket_project_test(lib,progress)
     stack_project_test(lib,progress,cancel)

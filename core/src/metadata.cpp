@@ -157,6 +157,7 @@ extern "C" hdrer_status hdrer_photo_metadata(const uint8_t* bytes,size_t size,hd
     bool ok=bytes[0]==0xff&&bytes[1]==0xd8?jpeg(bytes,size,out):
         std::memcmp(bytes,"\x89PNG\r\n\x1a\n",8)==0?png(bytes,size,out):false;
     if(!ok)return HDRER_INVALID_ARGUMENT;
+    if(out.orientation>=5&&out.orientation<=8)std::swap(out.width,out.height);
     *info=out;return HDRER_OK;
 }
 extern "C" hdrer_status hdrer_photo_exposure_schedule(const hdrer_photo_info* info,size_t count,float* seconds){
