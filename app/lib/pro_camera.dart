@@ -759,6 +759,52 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     );
   }
 
+  String? _selectedLensDetails() {
+    final lens = cameraCapabilities?.lens;
+    if (lens == null) return null;
+    final details = <String>[];
+    final type = lens['deviceType'];
+    if (type is String && type.isNotEmpty) {
+      final label = type.split('.').last
+          .replaceAll('builtIn', '')
+          .replaceAll('Camera', '');
+      if (label.isNotEmpty) details.add(label);
+    }
+    final focal = lens['focalLengthsMm'];
+    if (focal is List) {
+      final values = focal.whereType<num>().map((v) => v.toDouble()).toList();
+      if (values.isNotEmpty) {
+        details.add(values.map((v) => '${v.toStringAsFixed(1)} mm').join('/'));
+      }
+    }
+    final apertures = lens['apertures'];
+    if (apertures is List) {
+      final values = apertures.whereType<num>().map((v) => v.toDouble()).toList();
+      if (values.isNotEmpty) {
+        details.add(values.map((v) => 'f/${v.toStringAsFixed(1)}').join('/'));
+      }
+    } else if (lens['aperture'] is num) {
+      details.add('f/${(lens['aperture'] as num).toStringAsFixed(1)}');
+    }
+    final width = lens['pixelWidth'];
+    final height = lens['pixelHeight'];
+    if (width is num && height is num && width > 0 && height > 0) {
+      details.add('${width.toInt()}×${height.toInt()}');
+    } else {
+      final activeWidth = lens['activeWidth'];
+      final activeHeight = lens['activeHeight'];
+      if (activeWidth is num && activeHeight is num &&
+          activeWidth > 0 && activeHeight > 0) {
+        details.add('${activeWidth.toInt()}×${activeHeight.toInt()}');
+      }
+    }
+    final focus = lens['minimumFocusDiopters'];
+    if (focus is num && focus > 0) {
+      details.add('min focus ${(100 / focus).round()} cm');
+    }
+    return details.isEmpty ? null : details.join(' · ');
+  }
+
   Widget _buildToolTabContent(SensorLimits limits, int allowed) {
     switch (activeTab) {
       case _CameraToolTab.exposure:
@@ -773,6 +819,12 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               onChanged: busy || camerasAvailable.length < 2 ? null :
                 (id) { if (id != null) unawaited(switchCamera(id)); },
             ),
+            if (_selectedLensDetails() case final details?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(details,
+                  style: const TextStyle(fontSize: 11, color: StudioColors.textSecondary)),
+              ),
             if (supports('ois'))
               SwitchListTile.adaptive(
                 dense: true,
