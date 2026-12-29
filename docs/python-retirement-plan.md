@@ -19,7 +19,7 @@ Every existing supported processing capability must have a native implementation
 |---|---|---|
 | Import, metadata inventory, duplicate detection, grouping, thumbnails | `analyze.py`, `metadata.py`, `studio_worker.py` | Native metadata/import APIs, project inventory, grouping and bounded thumbnail decode |
 | RAW decode and development | `raw_auto.py`, `native/raw_decode.cpp` | LibRaw memory pipeline, CFA/black/white metadata, linear development, DNG/RAW sidecar parity |
-| Feature registration and reference ranking | `registration.py`, `raw_auto.py` | `core/src/photo.cpp`; SIFT/ORB, ECC and optical-flow mesh APIs exist. Remaining: exposure-normalized proxies, robust reference scoring, held-out mesh validation/fold-over guards, and AKAZE parity |
+| Feature registration and reference ranking | `registration.py`, `raw_auto.py` | `core/src/photo.cpp`; SIFT/ORB, ECC and optical-flow mesh APIs exist. The mesh now requires full-proxy grid coverage and bilinearly interpolates node offsets. Remaining: exposure-normalized proxies, robust reference scoring, held-out mesh validation/fold-over guards, and AKAZE parity |
 | Local mesh and optical-flow refinement | `meshwarp.py`, `localwarp.py` | Native residual mesh/flow with held-out validation, foldover/strain gates and cancellation |
 | HDR radiance and exposure merge | `radiance.py`, `raw_auto.py`, `hdrer.py` | Native float radiance merge, clipping/highlight recovery, sensor noise profiles, ghost rejection |
 | Stack modes | `stack_merge.py`, `stack_auto.py`, `denoise.py` | Native automatic consensus, temporal denoise, moving-object removal, clean plate and singleton handling |
@@ -65,5 +65,6 @@ Every existing supported processing capability must have a native implementation
 
 - Fixed `hdrer_mesh_compute`: it previously nulled the caller-owned node buffer before validating it, making every call fail. The function now writes into the supplied `cols * rows * 2` float buffer.
 - Corrected mesh proxy scale to the same `min(1, 1400 / max(width, height))` factor used by the native proxy builder.
+- Fixed mesh-grid placement and sampling: require a step-spaced grid covering the proxy, clamp the final edge node, and bilinearly interpolate offsets instead of rounding to one node. Added regression coverage for undersized-grid rejection and spatially varying full-frame displacement.
 - Added a C-ABI regression test using a translated 1600x900 image to verify the output buffer, node values, and proxy scale.
 - This is a bug fix and a first refinement primitive, not completion of Python `meshwarp.py` / `localwarp.py` parity. Held-out validation and deformation fold-over/strain checks are still required.
