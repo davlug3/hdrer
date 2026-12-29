@@ -435,9 +435,11 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
         size_t trusted=0;
         float total_mag=0;
         for(uint32_t ry=0;ry<rows;++ry){
-            double fy_d=(ry+.5)*double(sh)/rows;
+            // Match sample_mesh() in the warp path: node (rx, ry) is
+            // located at (rx * step, ry * step), clamped to the proxy edge.
+            double fy_d=std::min(double(ry)*step,double(ga.rows-1));
             for(uint32_t rx=0;rx<cols;++rx){
-                double fx_d=(rx+.5)*double(sw)/cols;
+                double fx_d=std::min(double(rx)*step,double(ga.cols-1));
                 size_t idx=size_t(ry)*cols*2+rx*2;
                 // Sample flow in a 5x5 neighborhood around (fx_d, fy_d) in proxy space.
                 int px=int(std::round(fx_d/scale)),py=int(std::round(fy_d/scale));
