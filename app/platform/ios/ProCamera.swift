@@ -166,7 +166,19 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         camera = device
         raw = captureFormat == "dng" ? pixel : 0
         DispatchQueue.main.async { self.finder.setNeedsLayout() }
+        let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
         let values: [String: Any] = [
+            "schemaVersion": 1,
+            "platform": "ios",
+            "captureFormat": captureFormat,
+            "session": [
+                "kind": captureFormat == "dng" ? "still-raw" : "still-jpeg",
+                "previewWidth": Int(dimensions.width),
+                "previewHeight": Int(dimensions.height),
+                "captureWidth": Int(dimensions.width),
+                "captureHeight": Int(dimensions.height),
+                "maxFrames": min(7, output.maxBracketedCapturePhotoCount)
+            ],
             "minIso": Int(ceil(format.minISO)), "maxIso": Int(floor(format.maxISO)),
             "minNs": Int64(ceil(format.minExposureDuration.seconds * 1e9)),
             "maxNs": Int64(floor(format.maxExposureDuration.seconds * 1e9)),
