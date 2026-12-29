@@ -324,13 +324,24 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             val focalLengths = physical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList() ?: emptyList()
             val apertures = physical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList() ?: emptyList()
             val pixels = physical.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+            val physicalCaps = physical.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+            val physicalKeys = physical.availableCaptureRequestKeys ?: emptyList()
+            val supportsManualControls =
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in physicalCaps &&
+                listOf(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.SENSOR_EXPOSURE_TIME,
+                    CaptureRequest.SENSOR_SENSITIVITY, CaptureRequest.SENSOR_FRAME_DURATION,
+                    CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AF_MODE)
+                    .all { it in physicalKeys } &&
+                physical.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    ?.getOutputSizes(ImageFormat.JPEG)?.isNotEmpty() == true
             mapOf(
                 "id" to physicalId,
                 "label" to "Physical lens · ${focalLengths.joinToString("/")} mm · ${physicalId}",
                 "focalLengthsMm" to focalLengths,
                 "apertures" to apertures,
                 "pixelWidth" to (pixels?.width ?: 0),
-                "pixelHeight" to (pixels?.height ?: 0)
+                "pixelHeight" to (pixels?.height ?: 0),
+                "supportsManualControls" to supportsManualControls
             )
         }
         mapOf(
