@@ -64,6 +64,29 @@ void main() {
     expect(capabilities.lens?['pixelWidth'], 4000);
   });
 
+  test('parses optional negotiated analysis stream dimensions', () {
+    final data = sample();
+    (data['session'] as Map)['analysis'] = {
+      'enabled': true,
+      'width': 640,
+      'height': 480,
+    };
+    final capabilities = CameraCapabilities.fromMap(data);
+    expect(capabilities.session.analysisEnabled, isTrue);
+    expect(capabilities.session.analysisWidth, 640);
+    expect(capabilities.session.analysisHeight, 480);
+  });
+
+  test('rejects an enabled analysis stream without valid dimensions', () {
+    final data = sample();
+    (data['session'] as Map)['analysis'] = {
+      'enabled': true,
+      'width': 0,
+      'height': 480,
+    };
+    expect(() => CameraCapabilities.fromMap(data), throwsFormatException);
+  });
+
   test('accepts iOS JPEG session profile', () {
     final capabilities = CameraCapabilities.fromMap(
       sample(platform: 'ios', format: 'jpg', maxFrames: 3),
