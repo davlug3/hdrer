@@ -10,7 +10,11 @@ if [ ! -f "$archive" ]; then
   curl -fSL --retry 3 "https://www.libraw.org/data/$archive" -o "$archive.part"
   mv "$archive.part" "$archive"
 fi
-printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+if command -v sha256sum >/dev/null 2>&1; then
+  printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+else
+  printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
+fi
 mkdir -p libraw-src
 tar -xzf "$archive" -C libraw-src --strip-components=1
 cd libraw-src
