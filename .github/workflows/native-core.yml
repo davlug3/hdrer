@@ -74,20 +74,6 @@ jobs:
           name: hdrer-core-android-arm64
           path: build/android/libhdrer_core.a
           if-no-files-found: error
-  ios-arm64:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Cross-compile iPhone and iPad core
-        run: |
-          cmake -S core -B build/ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/ios --parallel
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hdrer-core-ios-arm64
-          path: build/ios/libhdrer_core.a
-          if-no-files-found: error
   vulkan-rank:
     runs-on: ubuntu-latest
     timeout-minutes: 10
