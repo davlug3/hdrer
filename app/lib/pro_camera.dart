@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'camera_capabilities.dart';
 import 'capture_plan.dart';
 import 'diagnostic_log.dart';
 import 'studio_theme.dart';
@@ -111,6 +112,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   }
   SensorLimits? sensor;
   Map<Object?, Object?> capabilities = {};
+  CameraCapabilities? cameraCapabilities;
 
   String mode = 'default';
   String custom = '-2, 0, 1.5';
@@ -273,7 +275,9 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       );
       if (closed || !mounted) return;
       if (data == null) throw StateError('Camera did not report capabilities.');
+      final negotiated = CameraCapabilities.fromMap(data);
       final limits = SensorLimits.fromMap(data);
+      cameraCapabilities = negotiated;
       capabilities = data;
       unawaited(prefs!.setString(cameraKey, selected));
       mode = 'default';
