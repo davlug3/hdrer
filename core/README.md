@@ -10,6 +10,7 @@ Native C++ processing engine used by the Flutter Android/iOS application. Python
 - Shared-key 16-bit sRGB display encoding; the linear HDR input is not modified.
 - Callback-based Radiance RGBE scanline codec, standard -Y +X orientation, bounded-width reader/writer and explicit incomplete-write checks.
 - Response validation/monotonization, inverse-sRGB LUT and sampled shared exposure key.
+- Versioned RAW sensor profile with per-channel black/white levels, spatial black-level pattern preservation, channel-aware clipping masks, and optional calibrated shot/read-noise coefficients. Unknown noise coefficients remain explicitly uncalibrated.
 - C/C++ regression tests for merge, motion, display, stack, geometry, and the versioned RAW sensor-profile contract.
 - Desktop CMake build plus Android/iOS ARM64 cross-compilation workflow. These are libraries, not APKs or IPAs.
 
