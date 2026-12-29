@@ -611,7 +611,14 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                         val gain = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
                                         val time = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
                                         val maximum = minOf(time.upper, info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!)
-                                        pending?.success(mapOf("minIso" to gain.lower, "maxIso" to gain.upper,
+                                        pending?.success(mapOf("schemaVersion" to 1, "platform" to "android",
+                                            "captureFormat" to if (captureFormat == ImageFormat.RAW_SENSOR) "dng" else "jpg",
+                                            "session" to mapOf(
+                                                "kind" to if (captureFormat == ImageFormat.RAW_SENSOR) "still-raw" else "still-jpeg",
+                                                "previewWidth" to previewW, "previewHeight" to previewH,
+                                                "captureWidth" to size.width, "captureHeight" to size.height,
+                                                "maxFrames" to maxFrames),
+                                            "minIso" to gain.lower, "maxIso" to gain.upper,
                                             "minNs" to time.lower, "maxNs" to maximum, "maxFrames" to maxFrames, "rawBurst" to supportsRawBurst(),
                                             "focusBracket" to supportsFocusBracket(),
                                             "maxZoom" to maxZoom(), "ois" to supportsOis(),
