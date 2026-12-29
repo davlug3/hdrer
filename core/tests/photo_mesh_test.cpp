@@ -19,7 +19,8 @@ int main() {
     std::mt19937 rng(731);cv::Mat base(height,width,CV_8UC3);
     for(int y=0;y<height;++y){auto* row=base.ptr<cv::Vec3b>(y);for(int x=0;x<width;++x)for(int c=0;c<3;++c)row[x][c]=uint8_t(rng()&255u);}
     cv::GaussianBlur(base,base,cv::Size(3,3),.6);
-    cv::Mat source;cv::warpAffine(base,source,(cv::Mat_<double>(2,3)<<1,0,4,0,1,-3),base.size(),cv::INTER_LINEAR,cv::BORDER_CONSTANT);
+    cv::Mat affine=(cv::Mat_<double>(2,3)<<1,0,4,0,1,-3);
+    cv::Mat source;cv::warpAffine(base,source,affine,base.size(),cv::INTER_LINEAR,cv::BORDER_CONSTANT);
     const double scale=std::min(1.,1400./std::max(width,height));
     const int pw=int(std::round(width*scale)),ph=int(std::round(height*scale));
     const uint32_t cols=uint32_t(std::ceil((pw-1)/step))+1,rows=uint32_t(std::ceil((ph-1)/step))+1;
