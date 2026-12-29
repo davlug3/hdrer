@@ -1,182 +1,38 @@
 # HDRer
 
-> **Architecture status:** The Flutter Studio is the supported application UI and uses the native C++ engine. The root-level Python engine and CLI are legacy migration references only; they are not part of the Flutter app runtime. Python retirement is tracked in [the migration plan](docs/python-retirement-plan.md) and [issue #3](https://github.com/davlug3/hdrer/issues/3). Existing Python algorithms will remain until native C++ parity and regression coverage are complete; no processing capabilities are being intentionally dropped.
+HDRer is a local computational-photography application. The supported product is the Flutter Studio: Dart owns the UI and workflow orchestration, the native C++ core performs image processing, and Kotlin/Camera2 and Swift/AVFoundation handle capture.
 
-Merge exposure brackets into HDR images, stitch panoramas and combine repeated photos on Android/Termux. All processing runs locally.
+**Python is retired as a production engine.** Python is not installed or invoked by the supported build and CI workflows. Historical Python algorithms and parity scripts remain in the repository only as migration references until equivalent native regression coverage is complete. Do not use the legacy Python CLI or Termux setup scripts for supported HDRer workflows.
 
-## Automatic handheld rendering (experimental)
+## Supported workflows
 
-```sh
-python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png \
-  --projection spherical --level --seam graphcut --local-refine --blend multiband \
-  --checkpoint-dir ~/.cache/hdrer
-```
+- **HDR Merge:** align and merge exposure brackets into a scene-linear HDR master.
+- **HDR Stitching:** merge exposure brackets per angle, then compose the HDR panorama.
+- **Photo Stitching:** align ordinary overlapping JPEG/PNG views and export SDR panoramas.
+- **Stack Merge:** combine repeated exposures for noise reduction, consensus, moving-object removal, and clean-plate workflows.
+- **Pro Camera:** capture RAW brackets using Android Camera2 or iOS AVFoundation.
+- **Develop and Export:** edit images and export supported SDR/HDR formats.
 
-The strict renderer requires compatible EXIF exposures. It aligns photos, solves planar graph geometry or rotational geometry, calibrates a shared camera response, merges exposures while accounting for motion, and blends floating-point HDR data in tiles. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. The renderer writes a diagnostic JSON report alongside the master. The Flutter application is the sole supported user interface.
+The Studio keeps processing local. Imported originals are copied into an app-owned workspace; source files are not modified.
 
-For missing or incompatible exposure metadata, explicitly opt into the separate approximate photometry prototype:
+## Build and validation
 
-```sh
-python hdrer.py auto /path/to/photos -o estimated.hdr --allow-estimated
-```
+Use the Flutter app in `app/`. See [Flutter Studio setup and workflows](app/README.md), [testing](TESTING.md), and [architecture](ARCHITECTURE.md).
 
-This mode estimates relative exposure from unsaturated, aligned pixels using an assumed sRGB response. Processed JPEGs may not contain enough information to recover true scene radiance. Review its separate diagnostic report, rejected frames and coverage. This path is experimental and does not yet share all strict-mode safeguards or preview options.
-
-The strict engine also supports rotational bundle adjustment and partial spherical/cylindrical projection. The estimated-photometry engine remains planar. Guarded residual optical flow and graph-cut seam selection are opt-in. They can fall back to global alignment or feather blending with diagnostics. Neither engine guarantees full 360 seam closure or strong parallax correction. On-device tests are deferred by request; desktop CI does not establish Termux compatibility.
-
-## Photo workflows
-
-- **Automatic:** suggests a mode from viewing-angle groups and exposure metadata; ambiguous cases require a manual choice.
-- **Photo Stitching:** ordinary overlapping JPEG/PNG photos, including small mosaics and vertical captures. No exposure metadata required. Auto projection defaults to planar and optional rectangular crop uses only covered pixels. Exports SDR 16-bit PNG/TIFF or JPEG.
-- **HDR Merge:** multiple different exposures of one reviewed angle.
-- **HDR Stitching:** multiple viewing angles with brackets.
-- **Stack Merge:** repeated similar-exposure JPEG/PNG or RAW photos of one or more viewing angles. Choose Automatic (observed majority consensus), Noise Reduction (reference-preserving temporal average), Remove People / Moving Objects (majority background consensus), or Clean Plate (at least two-thirds agreement). Singleton angles are retained and reported. All modes align handheld frames geometrically and use valid coverage masks. Best-quality noise reduction also uses guarded local optical flow, including on developed linear RAW data; consensus modes deliberately avoid local flow that might erase motion evidence. For multiple angles, merge each angle before float stitching.
+Portable native tests:
 
 ```sh
-python stitch_auto.py /path/to/photos -o stitched.png --preview preview.png --report report.json
-python stack_auto.py /path/to/repeated-shots --purpose remove_people -o clean.png --preview clean-preview.png --report clean-report.json
-python stack_auto.py /path/to/raw-stacks --input-type raw -o clean-raw.png --preview raw-preview.png --report raw-report.json
+cmake -S core -B build/core -DCMAKE_BUILD_TYPE=Release
+cmake --build build/core --parallel
+ctest --test-dir build/core --output-on-failure
 ```
 
-These commands produce display-referred SDR, not reconstructed HDR. For people removal, take at least three shots (preferably five or more) from the same position, with the background visible in a majority of frames at each location. The algorithm merges actual agreeing observations, not generated content; if evidence is insufficient, the reference remains. Persistent foreground may remain or be mistaken for background, and strong parallax may prevent reliable registration. In the Studio choose Stack Merge explicitly for RAW (RAW Automatic retains its HDR path). RAW requires compatible exposure metadata and LibRaw. For multiple angles choose planar, cylindrical or spherical projection. Existing denoise API/CLI defaults remain noise reduction for compatibility. Exposure bracketing within an angle requires HDR. RAW group editing, real-camera tests, calibrated sensor noise models and cross-angle exposure compensation remain pending. The projection selector is independent of image dimensions.
+Android builds and Flutter tests run in the **Android Build** GitHub Actions workflow. The **Portable native core** workflow validates desktop C++ builds and Android ARM64 cross-compilation. iOS CI remains manual-dispatch only while iOS implementation continues.
 
-## Flutter Studio image quality
+Do not tag a release until native feature parity, automated validation, and physical-device qualification are complete.
 
-New mobile renders use a higher-resolution seam proxy, guarded multiband blending and spatial RAW motion rejection. A local residual mesh only activates when overlap patches have sufficient texture, unique correlation peaks, measurable improvement and consistent neighboring controls. This is a bounded image-space correction for small local misalignments, including some parallax and row-dependent shifts. Conflicting displacement layers are not averaged, and a row-dependent residual fit is accepted only if held-out controls improve. It is not metric depth reconstruction, camera translation estimation or calibrated rolling-shutter compensation. Large parallax, moving subjects, extreme lens distortion and 360-degree closure still require special care; residual meshes are disabled for closed 360-degree canvases.
+See [the Python retirement and native parity plan](docs/python-retirement-plan.md) for the remaining migration gates.
 
-Automatic rotational calibration evaluates a shared first-order radial coefficient on held-out feature matches. It retains the original model unless the evidence is strong and the corrected geometry passes validation. Explicit lens profiles take precedence. Optional horizon leveling assumes consistent camera up directions; it does not measure gravity or identify a real horizon. Optional overlap matching estimates small, robust per-channel relative gains from overlapping linear radiance with the first view anchored. It changes relative radiance and is off by default.
-
-RAW view/edit screens develop the full sensor image into an inspection PNG using LibRaw, with camera white balance and display gamma. The preview is approximate and may take considerable memory. It does not replace the linear RAW merge and never overwrites the source.
-
-The Export screen provides uncompressed 32-bit float OpenEXR with linear RGB and coverage alpha, and uncompressed 16-bit display RGB TIFF with coverage alpha. TIFF uses global tone mapping for HDR, or an sRGB transfer with explicit SDR clamping for direct/stack jobs. Crop selects the largest completely covered rectangle for these exports only. Uncropped masters and original radiance are preserved. Large uncompressed exports need substantial free storage.
-
-Quality settings and diagnostics persist in each native render; registration and calibration may be reused across variants. Real-image quality benchmarks, physical-device profiling, depth-aware geometry and sensor-timed rolling-shutter compensation remain pending.
-
-## Flutter Studio workspaces
-
-Import copies originals into an app-owned workspace. Open it from Projects after a restart to continue editing. A legacy native render can still be opened for export or resume. It has no editable import manifest. Delete removes the selected workspace, including its local copies and render history. Export the files you want to keep first.
-
-- Analyze compares up to 24 originals using aligned image proxies and exposure metadata. Supported RAW files require LibRaw and recorded shutter, aperture and ISO. Review ambiguous matches and duplicates in Organize.
-- In Stitch, **Single photos** accepts 2–16 overlapping JPEG/PNG or matching-exposure RAW views. Excluded photos are skipped. Use normal orientation for JPEG/PNG. This mode writes a 16-bit sRGB PNG and reports gamut clipping. Use brackets for a scene-linear Radiance HDR master.
-- Completed renders can be reused. Retries resume from the last committed stage. Lens and edit changes can reuse compatible registration and calibration. RAW SDR stack edits require new registration. Each variant may consume substantial disk space. Cache storage lives until the workspace is deleted.
-- Expand processing diagnostics to inspect available alignment inliers, motion rejection, saturation, coverage and loop error. Rejection counts measure disagreement and cannot certify a ghost-free frame. Real-camera and physical-device validation remain pending.
-
-## HDRer Studio
-
-Use the Flutter application in `app/` organized into five windows (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) with an **Organize** modal, per-photo pre-process editing, and **Pro Camera** RAW capture. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
-
-Choose a processing mode and quality preset. Automatic projection selects planar for ordinary stitching and spherical for HDR stitching. Single-angle jobs need no projection. You can choose projection and crop settings manually.
-
-Render, analysis and export tasks show estimated overall progress, measured frame/row/view counters, current operation, elapsed time, stage-only ETA when measurable, recent stage history and a copyable technical log. Native operations without a measurable counter display an indeterminate stage bar and time since the last report. The overall percentage is weighted by processing stages and does not predict remaining runtime. Studio reports 100% only after the worker exits successfully.
-
-Cancel and retry to reuse cached completed JPEG angles. Projects, imported copies and results persist under the workspace. Final panorama composition restarts on retry; RAW jobs restart entirely.
-
-Inspect the tone-mapped panorama with zoom, adjust SDR exposure, and create PNG, TIFF, JPEG, Radiance HDR or codec-dependent OpenEXR exports. Download the diagnostic report. Imported photos are copied into the local workspace; monitor disk space. The preview is SDR, not a native HDR-display or immersive 360 viewer. Native Android browser/device validation is deferred.
-
-## Automatic handheld alignment
-
-Every HDR bracket and stack uses exposure-normalized feature matching, selects a similarity, affine or perspective transform, retries with AKAZE (or ORB when AKAZE is unavailable) when SIFT fails, and tries independently verified phase correlation as a translation fallback. Small residual transforms are refined with ECC only when independent spatial agreement improves. If the preferred sharp reference cannot align all frames, the engine tries up to two alternate references and a verified intermediary path. The engine masks invalid warp borders.
-
-Low-feature same-angle grouping also tries phase correlation on projects of up to 24 images to bound mobile processing cost. Planar stitching uses exposure-normalized mutual features; rotational stitching retains global camera optimization.
-
-The Best quality Studio preset enables a confidence-gated residual mesh for noise-reduction stacks and JPEG HDR brackets, with guarded dense optical flow as a fallback and high-precision payload refinement in RAW HDR and RAW noise-reduction jobs. The mesh estimates overlapping local translations, rejects isolated or incoherent controls, limits strain, interpolates supported displacements, and accepts the result only when proxy correlation improves without significant coverage loss. Unsupported controls stay at global alignment. The engine uses one residual method per refinement, avoiding successive resampling.
-
-Moving-object removal deliberately retains global geometry rather than warping transient subjects into agreement. Failed registrations are reported, never silently accepted; strict jobs require reliable frames unless partial results are explicitly permitted. Strong depth discontinuities, large parallax, major viewpoint changes, blur and absent texture remain physical constraints. This is residual stack alignment, not a full scene-depth or inter-angle panorama mesh optimizer. Native Android and real-photo validation remain pending.
-
-## Adaptive mobile resource management
-
-The Studio output limit defaults to Automatic (0 in advanced settings; a 200 MP canvas safety ceiling). An explicit limit constrains the final canvas, not the sum of input megapixels. Existing projects retain their selected limit; set it to 0 for automatic. Original images are never reduced to fit the budget.
-
-JPEG HDR, RAW HDR and Stack Merge decode one source at a time, store full-resolution source/aligned arrays on disk, and use adaptive strip buffers for global and local warping and radiance or temporal merging. Alignment proxies retain their existing reduced resolution; the native master remains full resolution. Available memory and cgroup limits determine the working-buffer target; the compositor chooses 128/256/512-pixel tiles. Temporary data live beside the render output and are removed after successful/failed processing via temporary-directory cleanup (an abrupt OS kill may leave scratch files). Each angle reports memory target and temporary array storage. Explicit free-space guards fail before many large allocations.
-
-Peak RAM can exceed the working-buffer target during image decoding, native OpenCV operations, seam and projection preparation, checkpoint reads and final encoding. Real Android peak memory and throughput require device testing. Keep sufficient free local storage and do not delete the original inputs.
-
-## Advanced quality options
-
-- `--blend multiband --bands 4`: masked float Laplacian pyramid blending; tile sizes must be multiples of the pyramid scale.
-- `--checkpoint-dir ~/.cache/hdrer`: reuse completed angle merges after an interruption or rerender with different panorama settings. Use a new output/report path if files already exist; final composition restarts.
-- `--lens-profile /path/to/calibration.json`: explicit calibrated correction after bracket merging, before panorama geometry. Requires matching Make, Model and native image size/orientation. Do not invent profile coefficients. JSON fields: Make, Model, size [width,height], K (3×3 intrinsics), distortion [k1,k2,p1,p2,k3], optional LensModel and FocalLength, ca_radial_bgr (three coefficients), vignette_gain (two coefficients). No automatic calibration or correction of distortion before bracket registration yet.
-
-## RAW automatic rendering (experimental)
-
-```sh
-pkg install clang pkg-config libraw
-sh native/build.sh
-python raw_auto.py /path/to/raw-photos -o panorama.hdr --projection spherical
-```
-
-The native LibRaw decoder develops linear 16-bit images using fixed settings and no automatic brightness or synthetic highlight recovery. The RAW-only pipeline groups angle proxies, warps the linear data, merges with fixed-camera shutter ratios, and renders a float HDR panorama. Do not mix RAW/JPEG in the same RAW job; mixed ISO/aperture and missing RAW exposure metadata are not yet supported. Camera format coverage depends on LibRaw. Actual camera RAW samples and Termux installation remain unverified.
-
-## Primary workflow
-
-Capture in any camera app, with handheld auto bracketing or manual exposure variation. Import the unordered source folder. HDRer will group similar angles, align and deghost each group, merge scene-linear HDR per angle, then solve and blend the panorama globally. No fixed bracket count or tripod required by the target workflow.
-
-See [automatic workflow and quality requirements](docs/automatic-workflow.md).
-
-The first grouping prototype can be run with:
-
-```sh
-python analyze.py ~/storage/shared/DCIM/YourPhotos -o groups.json
-```
-
-It reports candidate groups and pair diagnostics using exposure-normalized feature matching and conservative geometry constraints. It reads EXIF using ExifTool when installed, reports nominal exposure differences, and identifies exact duplicate files. The strict and estimated automatic render commands consume these candidate groups; grouping alone does not infer missing exposure ratios. Thresholds require real-data calibration.
-
-## Status
-
-HDRer is experimental. Termux is the primary target, with desktop Linux as a secondary target. No root, cloud, or graphical display is required. Do not treat the initial planar HDR panorama implementation as production-quality or as a full spherical stitcher.
-
-## Installation (Termux)
-
-For a fresh checkout:
-
-```sh
-pkg install git
-git clone https://github.com/davlug3/hdrer.git
-cd hdrer
-sh setup.sh --storage
-```
-
-For an existing checkout or the missing `libdbus-1.so` error:
-
-```sh
-cd ~/hdrer
-git pull --ff-only
-sh setup.sh --repair
-```
-
-The bootstrap uses the official Termux apt packages and explicitly installs D-Bus (required by Qt6/OpenCV). It checks OpenCV imports, required registration functions, JPEG/PNG/HDR codecs and HDRer worker imports. If a normal install fails the runtime probe, it retries with a targeted package repair. It never installs desktop Python wheels or manually creates shared-library symlinks.
-
-Optional switches: `--raw` installs LibRaw and compiles/checks the native decoder; `--storage` requests shared-storage access; `--upgrade` explicitly opts into a Termux package upgrade; `--check` only verifies dependencies. For mismatched Termux package versions, try `sh setup.sh --upgrade --repair`. Failed probes print package and shared-library diagnostics.
-
-To optionally use a project-local Python virtual environment:
-
-```sh
-sh setup.sh --venv
-```
-
-The environment is created with `--system-site-packages --without-pip` so it uses native Termux OpenCV and NumPy without installing desktop wheels. Subsequent setup checks automatically use `.venv/bin/python` when a compatible `.venv` exists. Python processing tools inherit the same interpreter. No activation is required. After a major Python package upgrade, recreate the environment if it no longer imports native dependencies; rename the old `.venv` before running `sh setup.sh --venv`.
-
-The Flutter application is the only supported HDRer app. Python modules remain available for processing, diagnostics and regression tests; there is no Python web interface.
-
-## Commands (initial baseline)
-
-```sh
-python hdrer.py merge --times 0.002 0.016 0.125 -o merged.hdr -- dark.jpg middle.jpg bright.jpg
-python hdrer.py stitch -o panorama.jpg left.jpg center.jpg right.jpg
-python hdrer.py hdr-panorama project.json -o panorama.hdr
-```
-
-Merge and HDR panorama accept 8-bit JPEG/PNG inputs with manually supplied positive shutter times in seconds, fixed ISO/aperture/white balance, and identical dimensions within each bracket. Shoot with locked focus and exposure settings across panorama positions. HDR panorama currently requires adjacent ordered views with substantial overlap, modest field of view, and accurately aligned static brackets. This manual command is retained as a baseline; use the automatic commands above for unordered photo groups. Outputs .hdr or .exr (EXR depends on the OpenCV build). HDRer uses its own streaming Radiance RGBE reader and writer, independent of optional OpenCV HDR codecs. RGBE preserves scene-relative high dynamic range with shared-exponent quantization, not lossless float precision. Radiance files contain linear radiance; an ordinary Android gallery may not display them correctly.
-
-Project JSON example:
-
-```json
-{"views":[{"images":["left-dark.jpg","left-mid.jpg","left-bright.jpg"],"times":[0.002,0.016,0.125]},{"images":["right-dark.jpg","right-mid.jpg","right-bright.jpg"],"times":[0.002,0.016,0.125]}]}
-```
-
-Paths are relative to the manifest. Use identical bracket schedules across views for the first prototype. Keep originals; outputs must not already exist.
-
-## Architecture and quality requirements
 
 1. Ingest: validate files, extract EXIF exposure/ISO/aperture/orientation, explicit override, deterministic bracket grouping, LibRaw linear RAW development, ICC handling.
 2. Register brackets: exposure-tolerant MTB plus subpixel refinement, valid masks, local motion detection and deghosting.
