@@ -10,6 +10,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
       - run: cmake -S core -B build/regression -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/regression --parallel
       - run: ctest --test-dir build/regression --output-on-failure --no-tests=error
