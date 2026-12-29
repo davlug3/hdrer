@@ -41,10 +41,14 @@ int main() {
             return fail("translation mesh is not spatially coherent");
     }
     const double global[9]={1,0,0,0,1,13,0,0,1};
+    // Compare the global-only warp against an explicitly zeroed mesh. The
+    // computed field above intentionally contains the measured translation.
+    std::vector<float> zero_nodes(size_t(cols)*rows*2,0.f);
+    hdrer_mesh_field zero_field{cols,rows,scale,step,zero_nodes.data()};
     cv::Mat mesh_color(height,width,CV_8UC3),base_color(height,width,CV_8UC3);
     cv::Mat mesh_mask(height,width,CV_8U),base_mask(height,width,CV_8U);
     for(int first=0;first<height;first+=37){int count=std::min(37,height-first);
-        if(hdrer_mesh_warp_rows(source.data,width,height,source.step,&field,global,width,height,first,count,mesh_color.ptr(first),mesh_mask.ptr(first))!=HDRER_OK||
+        if(hdrer_mesh_warp_rows(source.data,width,height,source.step,&zero_field,global,width,height,first,count,mesh_color.ptr(first),mesh_mask.ptr(first))!=HDRER_OK||
            hdrer_warp_rows(source.data,width,height,source.step,width,height,global,first,count,base_color.ptr(first),base_mask.ptr(first))!=HDRER_OK)
             return fail("mesh/global strip warp failed");
     }
