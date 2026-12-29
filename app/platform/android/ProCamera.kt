@@ -225,6 +225,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     }
     private var authorized = false
     private var selectedId: String? = null
+    private var requestedPhysicalCameraId: String? = null
+    private var activePhysicalCameraId: String? = null
     private var captureFormat = ImageFormat.RAW_SENSOR
     private var jpegQuality = 100.toByte()
     private var awbMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
@@ -392,6 +394,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         return@setMethodCallHandler
                     }
                     selectedId = call.argument<String>("cameraId")
+                    requestedPhysicalCameraId = call.argument<String>("physicalCameraId")
+                    activePhysicalCameraId = null
                     pending = result
                     activity.authorize { ok ->
                         if (closed) return@authorize
@@ -593,6 +597,12 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 else null
             if (id == null) return fail("Selected camera cannot capture the requested manual format.")
             info = manager.getCameraCharacteristics(id)
+            val physicalId = requestedPhysicalCameraId
+            if (physicalId != null) {
+                require(Build.VERSION.SDK_INT >= 28) { "Physical lens routing requires Android 9 or newer." }
+                require(physicalId in info.physicalCameraIds) { "Selected physical lens is not part of this logical camera." }
+                manager.getCameraCharacteristics(physicalId)
+            }
             sensorAngle = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             minFocus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
             val map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
@@ -691,8 +701,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         fun configureSession(includeAnalysis: Boolean) {
                             val outputs = mutableListOf(surface!!, reader!!.surface)
                             if (includeAnalysis) analysisReader?.surface?.let { outputs.add(it) }
-                            camera.createCaptureSession(outputs,
-                                object : CameraCaptureSession.StateCallback() {
+                            val callback = object : CameraCaptureSession.StateCallback() {
                                     override fun onConfigureFailed(s: CameraCaptureSession) {
                                         s.close()
                                         if (includeAnalysis && !closed) {
@@ -715,6 +724,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                         pending?.success(mapOf("schemaVersion" to 1, "platform" to "android",
                                             "captureFormat" to if (captureFormat == ImageFormat.RAW_SENSOR) "dng" else "jpg",
                                             "session" to mapOf(
+                                                 "physicalCameraId" to (activePhysicalCameraId ?: ""),
                                                 "kind" to if (captureFormat == ImageFormat.RAW_SENSOR) "still-raw" else "still-jpeg",
                                                 "previewWidth" to previewW, "previewHeight" to previewH,
                                                 "captureWidth" to size.width, "captureHeight" to size.height,
@@ -738,8 +748,28 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                         pending = null
                                         } catch (e: Exception) { fail("Manual ranges unavailable.") }
                                     }
-                                },worker)
-                        }
+                            }
+                            val physicalId = requestedPhysicalCameraId
+                            if (physicalId == null) {
+                                camera.createCaptureSession(outputs, callback, worker)
+                            } else {
+                                if (Build.VERSION.SDK_INT < 28) {
+                                    fail("Physical lens routing requires Android 9 or newer.")
+                                    return
+                                }
+                                val configurations = outputs.map { output ->
+                                    OutputConfiguration(output).apply { setPhysicalCameraId(physicalId) }
+                                }
+                                val executor = java.util.concurrent.Executor { command ->
+                                    if (!worker.post(command)) command.run()
+                                }
+                                camera.createCaptureSession(SessionConfiguration(
+                                    SessionConfiguration.SESSION_REGULAR,
+                                    configurations,
+                                    executor,
+                                    callback
+                                ))
+                            }
                         configureSession(analysisReader != null)
                     } catch (e: Exception) { fail(e.message ?: "Could not create camera session.") }
                 }
