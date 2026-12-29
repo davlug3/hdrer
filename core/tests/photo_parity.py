@@ -120,10 +120,41 @@ def run(path):
     curve=np.zeros((256,3),np.float32)
     assert lib.hdrer_calibrate_response(frames,len(frames),64,64,ptr(curve,F32))==0
     assert np.isfinite(curve).all() and np.all(curve>0) and np.all(np.diff(curve,axis=0)>=0)
+    mesh_refinement_test(lib)
     handheld_registration_test(lib)
     analysis_test(lib)
     project_test(lib)
     print("Native photo module: EXIF endian parity, metadata gate, decode, translation, strip mask and calibrated LUT passed")
+
+
+
+def mesh_refinement_test(lib):
+    class MeshField(C.Structure):
+        _fields_=[("cols",C.c_uint32),("rows",C.c_uint32),
+                  ("scale",C.c_double),("step",C.c_double),
+                  ("nodes",C.POINTER(C.c_float))]
+    lib.hdrer_mesh_compute.argtypes=[
+        U8,C.c_uint32,C.c_uint32,C.c_size_t,
+        U8,C.c_uint32,C.c_uint32,C.c_size_t,
+        C.c_uint32,C.c_uint32,C.c_double,C.POINTER(MeshField),
+        C.POINTER(Registration)]
+    rng=np.random.default_rng(731)
+    h,w=900,1600
+    base=cv.GaussianBlur(rng.integers(0,256,(h,w,3),np.uint8),(3,3),.6)
+    source=cv.warpAffine(base,np.float32([[1,0,4],[0,1,-3]]),(w,h))
+    cols,rows=9,7
+    nodes=np.zeros(cols*rows*2,np.float32)
+    field=MeshField(cols,rows,0.,24.,nodes.ctypes.data_as(C.POINTER(C.c_float)))
+    info=Registration()
+    status=lib.hdrer_mesh_compute(
+        ptr(source,U8),w,h,w*3,ptr(base,U8),w,h,w*3,
+        cols,rows,24.,C.byref(field),C.byref(info))
+    assert status==0, status
+    assert field.nodes and field.cols==cols and field.rows==rows
+    assert abs(field.scale-min(1.,1400./max(w,h)))<1e-9, field.scale
+    assert info.model==6 and info.inliers>0
+    assert np.isfinite(nodes).all()
+    assert np.max(np.abs(nodes))<100
 
 
 def handheld_registration_test(lib):
