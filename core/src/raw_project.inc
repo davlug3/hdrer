@@ -55,6 +55,9 @@ struct RawProfile {
     const bool camera_wb = std::isfinite(d.color.cam_mul[0]) && d.color.cam_mul[0]>0 &&
         std::isfinite(d.color.cam_mul[1]) && d.color.cam_mul[1]>0 &&
         std::isfinite(d.color.cam_mul[2]) && d.color.cam_mul[2]>0;
+    // Keep LibRaw's sensor-domain black/white calibration alongside the
+    // project. dcraw_process() remains the single black-subtraction owner;
+    // the native pipeline must not subtract these levels a second time.
     sensor.channel_count = 4;
     for (int i = 0; i < 4; ++i) {
       sensor.black_level[i] = float(d.color.black + d.color.cblack[i]);
@@ -254,6 +257,9 @@ void develop_raw_impl(const fs::path &root, size_t index, float seconds,
       mask[x] = float(row[x]) < white_level ? 255 : 0;
     }
   }
+  // LibRaw's dcraw_process() applies recorded black-level corrections
+  // during development. Use the channel-specific white point for the RAW
+  // clipping mask; do not subtract black a second time here.
   // Quality 3 selects AHD on Bayer and three passes on X-Trans.
   // Expand clipped sites over a larger neighborhood for the 6x6 CFA.
   int footprint = profile.xtrans ? 17 : 9;
