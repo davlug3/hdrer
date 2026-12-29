@@ -121,6 +121,9 @@ class CameraSessionProfile {
     required this.captureWidth,
     required this.captureHeight,
     required this.maxFrames,
+    this.analysisEnabled = false,
+    this.analysisWidth = 0,
+    this.analysisHeight = 0,
   });
 
   final String kind;
@@ -129,6 +132,9 @@ class CameraSessionProfile {
   final int captureWidth;
   final int captureHeight;
   final int maxFrames;
+  final bool analysisEnabled;
+  final int analysisWidth;
+  final int analysisHeight;
 
   factory CameraSessionProfile.fromMap(Map raw) {
     int read(String key) {
@@ -143,6 +149,26 @@ class CameraSessionProfile {
     if (kind is! String || !const {'still-raw', 'still-jpeg'}.contains(kind)) {
       throw const FormatException('Invalid camera session kind.');
     }
+    final rawAnalysis = raw['analysis'];
+    var analysisEnabled = false;
+    var analysisWidth = 0;
+    var analysisHeight = 0;
+    if (rawAnalysis != null) {
+      if (rawAnalysis is! Map) {
+        throw const FormatException('Invalid camera analysis stream profile.');
+      }
+      final enabled = rawAnalysis['enabled'];
+      final width = rawAnalysis['width'];
+      final height = rawAnalysis['height'];
+      if (enabled is! bool || width is! num || height is! num ||
+          !width.isFinite || !height.isFinite || width < 0 || height < 0 ||
+          (enabled && (width < 1 || height < 1))) {
+        throw const FormatException('Invalid camera analysis stream dimensions.');
+      }
+      analysisEnabled = enabled;
+      analysisWidth = width.toInt();
+      analysisHeight = height.toInt();
+    }
     return CameraSessionProfile(
       kind: kind,
       previewWidth: read('previewWidth'),
@@ -150,6 +176,9 @@ class CameraSessionProfile {
       captureWidth: read('captureWidth'),
       captureHeight: read('captureHeight'),
       maxFrames: read('maxFrames'),
+      analysisEnabled: analysisEnabled,
+      analysisWidth: analysisWidth,
+      analysisHeight: analysisHeight,
     );
   }
 }
