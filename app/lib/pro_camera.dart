@@ -857,7 +857,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               onChanged: busy || camerasAvailable.length < 2 ? null :
                 (id) { if (id != null) unawaited(switchCamera(id)); },
             ),
-            if ((camerasAvailable.cast<Map>().firstWhere(
+            if (s.format == 'jpg' && (camerasAvailable.cast<Map>().firstWhere(
               (lens) => lens['id'] == s.cameraId,
               orElse: () => <Object?, Object?>{},
             )['physicalCameras'] as List? ?? const []).isNotEmpty)
@@ -885,6 +885,15 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   onChanged: busy ? null : switchPhysicalCamera,
                 );
               }),
+            if (s.format == 'dng' && (camerasAvailable.cast<Map>().firstWhere(
+              (lens) => lens['id'] == s.cameraId,
+              orElse: () => <Object?, Object?>{},
+            )['physicalCameras'] as List? ?? const []).isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text('Physical lens routing is available in JPEG mode. RAW DNG uses the logical camera.',
+                  style: TextStyle(fontSize: 11, color: StudioColors.textSecondary)),
+              ),
             if (_selectedLensDetails() case final details?)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
