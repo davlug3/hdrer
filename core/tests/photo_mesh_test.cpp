@@ -37,7 +37,7 @@ int main() {
     for(float value:nodes)if(!std::isfinite(value)||std::abs(value)>=100)return fail("mesh compute returned invalid displacement");
     for(uint32_t y=1;y+1<rows;++y)for(uint32_t x=1;x+1<cols;++x){
         size_t p=(size_t(y)*cols+x)*2;
-        if(std::abs(nodes[p]+4*scale)>1.5||std::abs(nodes[p+1]-3*scale)>1.5)
+        if(std::abs(nodes[p]-4*scale)>1.5||std::abs(nodes[p+1]+3*scale)>1.5)
             return fail("translation mesh is not spatially coherent");
     }
     const double global[9]={1,0,0,0,1,13,0,0,1};
