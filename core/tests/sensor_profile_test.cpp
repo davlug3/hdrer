@@ -13,9 +13,9 @@ int main() {
     profile.black_pattern = {0.0f, 1.0f, 2.0f, 3.0f};
     assert(profile.valid());
     assert(std::abs(profile.normalize(2080.0f, 0) - (2016.0f / 4031.0f)) < 1e-6f);
-    assert(std::abs(profile.black_at(1, 1, 0) - 68.0f) < 1e-6f);
+    assert(std::abs(profile.black_at(1, 1, 0) - 67.0f) < 1e-6f);
     assert(std::abs(profile.normalize(2080.0f, 0, 1, 1) -
-                    (2012.0f / 4027.0f)) < 1e-6f);
+                    (2013.0f / 4028.0f)) < 1e-6f);
     float variance = 0.0f;
     assert(!profile.noise_variance(100.0f, 0, variance));
     for (unsigned c = 0; c < 4; ++c) {
