@@ -1,6 +1,6 @@
 # HDRer — Testing
 
-Test strategy and acceptance record, per `SPECIFICATION.md` §28 and §36.
+Test strategy and acceptance record, per `SPECIFICATION.md` §28 and §36. Python is retired: current CI runs native CTest and Flutter tests only. Historical Python references below are archived and are not supported validation gates.
 
 Tags:
 - **[H]** — verifiable on a desktop host using the regression dataset and headless harness.
@@ -14,15 +14,19 @@ Per §36, each feature has at least one automated host test or a documented manu
 
 | Layer | Tooling | Examples |
 |---|---|---|
-| C++ engine | CTest + Python parity scripts (`core/tests/`) | smoke.c, stack_smoke.c, rotation_smoke.c, handheld_motion.cpp, parity.py, photo_parity.py, panorama_parity.py, rotation_solve.py, raw_project.py, raw_camera.py |
+| C++ engine | CTest (`core/tests/`) | smoke.c, stack_smoke.c, rotation_smoke.c, handheld_motion.cpp, sensor_profile_test.cpp, display_smoke.cpp |
 | Dart (Flutter) | `flutter_test` | `app/test/` — capture plan, diagnostic log, lens profile, merge settings, raw formats, studio processing, studio theme, studio widget, video plan |
 | Device | Physical Android + iOS | Capture, export, memory/elapsed-time, monitoring overlays, scoped storage |
 
-Run command for the legacy Python/Termux test suite (reference oracle, not a deployment target):
+Run the portable native suite:
 
+```sh
+cmake -S core -B build/core -DCMAKE_BUILD_TYPE=Release
+cmake --build build/core --parallel
+ctest --test-dir build/core --output-on-failure
 ```
-python -m unittest discover -s tests -v
-```
+
+Android CI additionally runs Flutter analysis/tests and an ARM64 build. Python parity scripts are retained only as migration references and are not executed by supported CI.
 
 Per AGENTS.md, add synthetic and real-data regression coverage for every imaging change.
 
@@ -55,11 +59,11 @@ Thresholds are documented from representative data, not invented guarantees (SPE
 | §2–§5 Camera / video / formats | `capture_plan_test.dart` (brackets, stacks, ISO sequences, validation) | Partial |
 | §6 Monitoring overlays | None | Missing |
 | §7 Capability detection | `SensorLimits` unit tests | Partial |
-| §8 RAW decoding | `raw_formats_test.dart`, `raw_project.py`, `raw_camera.py` | Partial |
-| §9 Alignment | `parity.py`, `handheld_motion.cpp`, synthetic transforms | Partial |
-| §10 Merging | `stack_smoke.c`, parity tests | Partial |
-| §11 HDR | `parity.py`, `photo_parity.py` | Partial |
-| §12 Panorama | `panorama_parity.py`, `rotation_solve.py` | Partial |
+| §8 RAW decoding | `raw_formats_test.dart`, `sensor_profile_test.cpp`; end-to-end RAW project fixtures pending native coverage | Partial |
+| §9 Alignment | `handheld_motion.cpp` and native synthetic transforms; legacy parity scripts excluded from CI | Partial |
+| §10 Merging | `stack_smoke.c` and native CTest coverage | Partial |
+| §11 HDR | native merge smoke tests; full image-fidelity fixtures pending | Partial |
+| §12 Panorama | native geometry/rotation C++ tests; full panorama fixture coverage pending | Partial |
 | §13–§15 Processing / editing | `studio_processing_test.dart`, `merge_settings_test.dart` | Partial |
 | §16 Tone/color | None | Missing |
 | §17 Viewer | `studio_widget_test.dart` (basic) | Partial |
@@ -75,7 +79,7 @@ Thresholds are documented from representative data, not invented guarantees (SPE
 | §27 Platform | Builds only; device validation pending | Partial |
 | §30 Calibration/astro | None | Missing |
 | §31 Capture automation | None | Missing |
-| §32 Analysis/culling | `analyze.py` grouping (Python reference) | Partial |
+| §32 Analysis/culling | legacy `analyze.py` reference; native metadata/analyze parity pending | Partial |
 | §33 Editing additions | `lens_profile_test.dart` (basic) | Partial |
 | §34 Output/delivery | None | Missing |
 | §35 Pipeline/recipes/plugins | None | Missing |
@@ -100,6 +104,10 @@ None recorded yet. `PROGRESS.md` lists [D] features as unverified until a row is
 - Every imaging change adds synthetic and real-data regression coverage (AGENTS.md).
 - Peak memory and elapsed time are measured on real Android hardware before claiming Termux/Android compatibility or performance (AGENTS.md).
 - Known defects and limitations are documented in `README.md` (AGENTS.md).
+
+## Archived validation history — 2026-12-17
+
+The dated Python reference test counts and native/Python comparisons in this section record historical runs only. They are not current CI gates and do not establish present native parity.
 
 ## Phase 3 handoff follow-up — 2026-12-17
 
