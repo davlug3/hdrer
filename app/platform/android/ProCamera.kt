@@ -770,6 +770,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                     callback
                                 ))
                             }
+                        }
                         configureSession(analysisReader != null)
                     } catch (e: Exception) { fail(e.message ?: "Could not create camera session.") }
                 }
