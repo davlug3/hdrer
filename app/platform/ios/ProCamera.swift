@@ -102,7 +102,30 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                         self.error(result, "Unsupported format."); return
                     }
                     self.captureFormat = format
-                    result(self.cameras().filter { $0.isExposureModeSupported(.custom) }.map { ["id": $0.uniqueID, "label": $0.localizedName] })
+                    result(self.cameras().filter { $0.isExposureModeSupported(.custom) }.map { device in
+                        let dimensions = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+                        let rates = device.activeFormat.videoSupportedFrameRateRanges
+                        let type = device.deviceType.rawValue
+                        return [
+                            "id": device.uniqueID,
+                            "label": device.localizedName,
+                            "facing": "back",
+                            "deviceType": type,
+                            "constituentDevices": device.constituentDevices.map { $0.uniqueID },
+                            "aperture": Double(device.lensAperture),
+                            "minimumFocusDiopters": Double(device.minimumFocusDistance),
+                            "minIso": Double(device.activeFormat.minISO),
+                            "maxIso": Double(device.activeFormat.maxISO),
+                            "minExposureSeconds": device.activeFormat.minExposureDuration.seconds,
+                            "maxExposureSeconds": device.activeFormat.maxExposureDuration.seconds,
+                            "activeWidth": Int(dimensions.width),
+                            "activeHeight": Int(dimensions.height),
+                            "minFrameRate": rates.map { $0.minFrameRate }.min() ?? 0,
+                            "maxFrameRate": rates.map { $0.maxFrameRate }.max() ?? 0,
+                            "supportsCustomWhiteBalance": device.isLockingWhiteBalanceWithCustomDeviceGainsSupported,
+                            "supportsTorch": device.hasTorch
+                        ] as [String : Any]
+                    })
                 }
             case "start":
                 let selected = (call.arguments as? [String: Any])?["cameraId"] as? String
