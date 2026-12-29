@@ -3,6 +3,7 @@
 struct RawProfile {
   float wb[4]{}, rgb[3][4]{};
   unsigned white = 0, limit = 0;
+  hdrer::RawSensorProfile sensor;
   std::string format;
   bool xtrans = false;
   void read(LibRaw &decoder) {
@@ -54,6 +55,25 @@ struct RawProfile {
     const bool camera_wb = std::isfinite(d.color.cam_mul[0]) && d.color.cam_mul[0]>0 &&
         std::isfinite(d.color.cam_mul[1]) && d.color.cam_mul[1]>0 &&
         std::isfinite(d.color.cam_mul[2]) && d.color.cam_mul[2]>0;
+    sensor.channel_count = 4;
+    for (int i = 0; i < 4; ++i) {
+      sensor.black_level[i] = float(d.color.black + d.color.cblack[i]);
+      const unsigned channel_white =
+          d.color.linear_max[i] && d.color.linear_max[i] < white
+              ? d.color.linear_max[i] : white;
+      sensor.white_level[i] = float(channel_white);
+    }
+    if (d.color.cblack[4] && d.color.cblack[5]) {
+      const uint64_t pattern_size =
+          uint64_t(d.color.cblack[4]) * d.color.cblack[5];
+      require(pattern_size <= 4096);
+      sensor.black_pattern_rows = d.color.cblack[4];
+      sensor.black_pattern_columns = d.color.cblack[5];
+      sensor.black_pattern.reserve(size_t(pattern_size));
+      for (size_t i = 0; i < size_t(pattern_size); ++i)
+        sensor.black_pattern.push_back(float(d.color.cblack[6 + i]));
+    }
+    require(sensor.valid());
     for (int i = 0; i < 3; i++) {
       wb[i] = camera_wb ? d.color.cam_mul[i]/d.color.cam_mul[1] : d.color.pre_mul[i]/d.color.pre_mul[1];
       require(std::isfinite(wb[i]) && wb[i] > 0);
@@ -99,6 +119,19 @@ struct RawProfile {
     std::ostringstream out;
     out << std::setprecision(9);
     for (float x : wb) out << x << " ";
+    return out.str();
+  }
+  std::string sensor_key() const {
+    std::ostringstream out;
+    out << "HDRER_SENSOR1 " << sensor.channel_count << " "
+        << sensor.black_pattern_rows << " " << sensor.black_pattern_columns
+        << std::setprecision(9);
+    for (float x : sensor.black_level) out << " " << x;
+    for (float x : sensor.white_level) out << " " << x;
+    out << " " << sensor.noise_calibrated;
+    for (float x : sensor.shot_noise_gain) out << " " << x;
+    for (float x : sensor.read_noise_variance) out << " " << x;
+    for (float x : sensor.black_pattern) out << " " << x;
     return out.str();
   }
 };
@@ -153,11 +186,15 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info,
   if (index == 0) {
     save(path, profile.key());
     save(root / "raw-wb.txt", profile.white_balance());
+    save(root / "raw-sensor-profile.v1", profile.sensor_key());
   } else {
     std::ifstream in(path);
     std::string line;
     if (!std::getline(in, line) || line != profile.key())
       throw Failure("RAW sensor, compression or color profile differs from frame 1");
+    std::ifstream sensor_in(root / "raw-sensor-profile.v1");
+    if (!std::getline(sensor_in, line) || line != profile.sensor_key())
+      throw Failure("RAW black/white calibration differs from frame 1");
   }
 }
 // Keep camera channels in 16 bits until after demosaicing. Every frame
@@ -169,6 +206,12 @@ void develop_raw_impl(const fs::path &root, size_t index, float seconds,
   std::ifstream in(root / "raw-profile.txt");
   std::string line;
   require(std::getline(in, line) && line == profile.key());
+  std::ifstream sensor_in(root / "raw-sensor-profile.v1");
+  if (sensor_in) {
+    std::string stored_sensor;
+    require(std::getline(sensor_in, stored_sensor) &&
+            stored_sensor == profile.sensor_key());
+  }
   auto &d = decoder.imgdata;
   require(d.other.shutter == seconds);
   auto s = d.sizes;
@@ -201,8 +244,13 @@ void develop_raw_impl(const fs::path &root, size_t index, float seconds,
                size_t(y + s.top_margin) * (storage.raw_pitch / 2) +
                s.left_margin;
     auto mask = clean.ptr<uint8_t>(y);
-    for (int x = 0; x < s.width; x++)
-      mask[x] = row[x] < profile.limit ? 255 : 0;
+    for (int x = 0; x < s.width; x++) {
+      unsigned channel = profile.xtrans ? 0u :
+          unsigned(std::max(0, std::min(3, decoder.COLOR(y, x))));
+      const float white_level = profile.xtrans
+          ? float(profile.limit) : profile.sensor.white_level[channel];
+      mask[x] = float(row[x]) < white_level ? 255 : 0;
+    }
   }
   // Quality 3 selects AHD on Bayer and three passes on X-Trans.
   // Expand clipped sites over a larger neighborhood for the 6x6 CFA.
