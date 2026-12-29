@@ -185,6 +185,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
+    private var analysisReader: ImageReader? = null
+    private var analysisEnabled = false
+    private var analysisW = 0
+    private var analysisH = 0
     private var surface: Surface? = null
     private var pending: MethodChannel.Result? = null
     private val ioThread = HandlerThread("HDRer capture I/O", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
@@ -362,7 +366,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             when (call.method) {
                 "monitor" -> {
                     if (closed) result.error("closed", "Camera closed.", null)
-                    else result.success(scopeSampler.read(call.argument<Boolean>("sample") == true))
+                    else result.success(scopeSampler.read(call.argument<Boolean>("sample") == true) + mapOf(
+                        "analysisStream" to mapOf(
+                            "enabled" to analysisEnabled,
+                            "width" to analysisW,
+                            "height" to analysisH
+                        )
+                    ))
                 }
                 "close" -> { shutdown(); result.success(null) }
                 "cameras" -> try {
@@ -522,8 +532,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             surface = null
             val retired = reader
             reader = null
+            val retiredAnalysis = analysisReader
+            analysisReader = null
             io.post {
                 runCatching { retired?.close() }
+                runCatching { retiredAnalysis?.close() }
                 ioThread.quitSafely()
             }
             thread.quitSafely()
@@ -609,6 +622,28 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     } catch (e: Exception) { fail(e.message ?: "Cannot acquire camera frame.") }
                 }, worker)
             }
+            // Negotiate a low-resolution YUV stream for live analysis. The
+            // capture and preview outputs remain mandatory; if the device
+            // rejects the three-output combination, retry without analysis.
+            val analysisSize = map.getOutputSizes(ImageFormat.YUV_420_888)
+                ?.filter { it.width <= 640 && it.height <= 480 }
+                ?.maxByOrNull { it.width.toLong() * it.height }
+            if (analysisSize != null) {
+                analysisW = analysisSize.width
+                analysisH = analysisSize.height
+                analysisReader = ImageReader.newInstance(analysisW, analysisH,
+                    ImageFormat.YUV_420_888, 2).also { analysis ->
+                    analysis.setOnImageAvailableListener({ source ->
+                        if (!closed) try {
+                            source.acquireLatestImage()?.close()
+                        } catch (_: Exception) { /* Analysis is optional; capture remains independent. */ }
+                    }, worker)
+                }
+            } else {
+                analysisW = 0
+                analysisH = 0
+                analysisReader = null
+            }
             manager.openCamera(id,object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     // The open callback can arrive after disposal. Main stays
@@ -619,13 +654,27 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     if (closed) { camera.close(); return }
                     device = camera
                     try {
-                        camera.createCaptureSession(listOf(surface!!,reader!!.surface),
-                            object : CameraCaptureSession.StateCallback() {
-                                override fun onConfigureFailed(s: CameraCaptureSession) = fail("Selected capture format and preview combination is unsupported.")
-                                override fun onConfigured(s: CameraCaptureSession) {
-                                    if (closed) { s.close(); return }
-                                    session = s
-                                    try {
+                        fun configureSession(includeAnalysis: Boolean) {
+                            val outputs = mutableListOf(surface!!, reader!!.surface)
+                            if (includeAnalysis) analysisReader?.surface?.let { outputs.add(it) }
+                            camera.createCaptureSession(outputs,
+                                object : CameraCaptureSession.StateCallback() {
+                                    override fun onConfigureFailed(s: CameraCaptureSession) {
+                                        s.close()
+                                        if (includeAnalysis && !closed) {
+                                            runCatching { analysisReader?.close() }
+                                            analysisReader = null
+                                            analysisEnabled = false
+                                            analysisW = 0
+                                            analysisH = 0
+                                            configureSession(false)
+                                        } else fail("Selected capture format and preview combination is unsupported.")
+                                    }
+                                    override fun onConfigured(s: CameraCaptureSession) {
+                                        if (closed) { s.close(); return }
+                                        session = s
+                                        analysisEnabled = includeAnalysis
+                                        try {
                                         val gain = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
                                         val time = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
                                         val maximum = minOf(time.upper, info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!)
@@ -635,7 +684,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                                 "kind" to if (captureFormat == ImageFormat.RAW_SENSOR) "still-raw" else "still-jpeg",
                                                 "previewWidth" to previewW, "previewHeight" to previewH,
                                                 "captureWidth" to size.width, "captureHeight" to size.height,
-                                                "maxFrames" to maxFrames),
+                                                "maxFrames" to maxFrames,
+                                                "analysis" to mapOf("enabled" to analysisEnabled,
+                                                    "width" to analysisW, "height" to analysisH)),
                                             "minIso" to gain.lower, "maxIso" to gain.upper,
                                             "minNs" to time.lower, "maxNs" to maximum, "maxFrames" to maxFrames, "rawBurst" to supportsRawBurst(),
                                             "focusBracket" to supportsFocusBracket(),
@@ -651,10 +702,12 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                             "apertures" to (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.distinct()?.sorted() ?: emptyList<Float>()),
                                             "torch" to (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)))
                                         pending = null
-                                    } catch (e: Exception) { fail("Manual ranges unavailable.") }
-                                }
-                            },worker)
-                    } catch (e: Exception) { fail(e.message ?: "Could not create RAW session.") }
+                                        } catch (e: Exception) { fail("Manual ranges unavailable.") }
+                                    }
+                                },worker)
+                        }
+                        configureSession(analysisReader != null)
+                    } catch (e: Exception) { fail(e.message ?: "Could not create camera session.") }
                 }
                 override fun onDisconnected(camera: CameraDevice) { camera.close(); fail("Camera disconnected.") }
                 override fun onError(camera: CameraDevice, error: Int) { camera.close(); fail("Camera error $error") }
