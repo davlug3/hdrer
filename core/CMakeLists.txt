@@ -77,6 +77,13 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
   add_test(NAME rotation_smoke COMMAND rotation_smoke)
 endif()
 
+if(BUILD_TESTING AND HDRER_WITH_OPENCV AND NOT CMAKE_CROSSCOMPILING)
+  add_executable(photo_mesh_test tests/photo_mesh_test.cpp)
+  target_include_directories(photo_mesh_test PRIVATE ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(photo_mesh_test PRIVATE hdrer_core ${OpenCV_LIBS})
+  add_test(NAME photo_mesh_test COMMAND photo_mesh_test)
+endif()
+
 option(HDRER_VULKAN_TEST "Exercise Vulkan via a host ICD" OFF)
 if(ANDROID OR HDRER_VULKAN_TEST)
   set(rank_dir "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/compute")
