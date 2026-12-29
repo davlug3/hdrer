@@ -1,6 +1,6 @@
 # HDRer workflow and technical reference
 
-Detailed reference for the Flutter app and Python Studio; some sections describe experimental or legacy workflows. See the root README for current build instructions.
+Technical reference for the Flutter application and retained Python processing tools. The Flutter app is the only supported user interface.
 
 Merge exposure brackets into HDR images, stitch panoramas and combine repeated photos on Android/Termux. All processing runs locally.
 
@@ -10,10 +10,9 @@ Merge exposure brackets into HDR images, stitch panoramas and combine repeated p
 python hdrer.py auto /path/to/photos -o panorama.hdr --preview preview.png \
   --projection spherical --level --seam graphcut --local-refine --blend multiband \
   --checkpoint-dir ~/.cache/hdrer
-python webui.py --port 8765
 ```
 
-The strict renderer requires compatible EXIF exposures. It aligns photos, solves planar graph geometry or rotational geometry, calibrates a shared camera response, merges exposures while accounting for motion, and blends floating-point HDR data in tiles. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. The renderer writes a diagnostic JSON report alongside the master. The web launcher uses strict mode and prints its localhost address.
+The strict renderer requires compatible EXIF exposures. It aligns photos, solves planar graph geometry or rotational geometry, calibrates a shared camera response, merges exposures while accounting for motion, and blends floating-point HDR data in tiles. For a wider rotational panorama, use `--projection cylindrical` or `--projection spherical`; optionally add `--level` for horizontal wave correction. The renderer writes a diagnostic JSON report alongside the master.
 
 For missing or incompatible exposure metadata, explicitly opt into the separate approximate photometry prototype:
 
@@ -39,7 +38,7 @@ python stack_auto.py /path/to/repeated-shots --purpose remove_people -o clean.pn
 python stack_auto.py /path/to/raw-stacks --input-type raw -o clean-raw.png --preview raw-preview.png --report raw-report.json
 ```
 
-These commands produce display-referred SDR, not reconstructed HDR. For people removal, take at least three shots (preferably five or more) from the same position, with the background visible in a majority of frames at each location. The algorithm merges actual agreeing observations, not generated content; if evidence is insufficient, the reference remains. Persistent foreground may remain or be mistaken for background, and strong parallax may prevent reliable registration. In the Studio choose Stack Merge explicitly for RAW (RAW Automatic retains its HDR path). RAW requires compatible exposure metadata and LibRaw. For multiple angles choose planar, cylindrical or spherical projection. Existing denoise API/CLI defaults remain noise reduction for compatibility. Exposure bracketing within an angle requires HDR. RAW group editing, real-camera tests, calibrated sensor noise models and cross-angle exposure compensation remain pending. The projection selector is independent of image dimensions.
+These commands produce display-referred SDR, not reconstructed HDR. For people removal, take at least three shots (preferably five or more) from the same position, with the background visible in a majority of frames at each location. The algorithm merges actual agreeing observations, not generated content; if evidence is insufficient, the reference remains. Persistent foreground may remain or be mistaken for background, and strong parallax may prevent reliable registration. In the Flutter app, choose Stack Merge explicitly for RAW (RAW Automatic retains its HDR path). RAW requires compatible exposure metadata and LibRaw. For multiple angles choose planar, cylindrical or spherical projection. Existing denoise API/CLI defaults remain noise reduction for compatibility. Exposure bracketing within an angle requires HDR. RAW group editing, real-camera tests, calibrated sensor noise models and cross-angle exposure compensation remain pending. The projection selector is independent of image dimensions.
 
 ## Flutter Studio image quality
 
@@ -64,7 +63,7 @@ Import copies originals into an app-owned workspace. Open it from Projects after
 
 ## HDRer Studio
 
-Run `python webui.py` and open `http://127.0.0.1:8765/` for the web studio, or use the Flutter studio in `app/` organized into five windows (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) with an **Organize** modal, per-photo pre-process editing, and **Pro Camera** RAW capture. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
+Use the Flutter app in `app/` organized into five windows (**Projects**, **Import**, **HDR Merge**, **Stitch**, **Export**) with an **Organize** modal, per-photo pre-process editing, and **Pro Camera** RAW capture. JPEG/PNG projects display editable angle groups and exposure metadata; review edits are checked against the current source hashes before rendering. RAW projects show thumbnails and launch the native automatic RAW engine; RAW groups are not editable yet. Do not mix RAW and JPEG/PNG within one project.
 
 Choose a processing mode and quality preset. Automatic projection selects planar for ordinary stitching and spherical for HDR stitching. Single-angle jobs need no projection. You can choose projection and crop settings manually.
 
@@ -124,48 +123,11 @@ It reports candidate groups and pair diagnostics using exposure-normalized featu
 
 ## Status
 
-HDRer is experimental. Flutter Android/iOS is the mobile app; the Python CLI and local web Studio remain available for Termux and desktop Linux. No root, cloud, or graphical display is required. Do not treat the initial planar HDR panorama implementation as production-quality or as a full spherical stitcher.
+HDRer is experimental. Flutter Android/iOS is the only supported application. Python command-line processing tools remain available for development and batch workflows. No cloud or graphical display is required. Do not treat the initial planar HDR panorama implementation as production-quality or as a full spherical stitcher.
 
-## Installation (Termux)
+## Python command-line setup
 
-For a fresh checkout:
-
-```sh
-pkg install git
-git clone https://github.com/davlug3/hdrer.git
-cd hdrer
-sh setup.sh --storage --start
-```
-
-For an existing checkout or the missing `libdbus-1.so` error:
-
-```sh
-cd ~/hdrer
-git pull --ff-only
-sh setup.sh --repair --start
-```
-
-The bootstrap uses the official Termux apt packages and explicitly installs D-Bus (required by Qt6/OpenCV). It checks OpenCV imports, required registration functions, JPEG/PNG/HDR codecs and HDRer worker imports. If a normal install fails the runtime probe, it retries with a targeted package repair. It never installs desktop Python wheels or manually creates shared-library symlinks.
-
-Optional switches: `--raw` installs LibRaw and compiles/checks the native decoder; `--storage` requests shared-storage access; `--upgrade` explicitly opts into a Termux package upgrade; `--check` only verifies dependencies. For mismatched Termux package versions, try `sh setup.sh --upgrade --repair`. Failed probes print package and shared-library diagnostics.
-
-To optionally use a project-local Python virtual environment:
-
-```sh
-sh setup.sh --venv --start
-```
-
-The environment is created with `--system-site-packages --without-pip` so it uses native Termux OpenCV and NumPy without installing desktop wheels. Subsequent setup checks and `start.sh` automatically use `.venv/bin/python` when a compatible `.venv` exists. Studio workers inherit the same interpreter. No activation is required. After a major Python package upgrade, recreate the environment if it no longer imports native dependencies; rename the old `.venv` before running `sh setup.sh --venv`.
-
-For subsequent launches:
-
-```sh
-sh start.sh
-# Or choose another port:
-sh start.sh --port 8766
-```
-
-Open `http://127.0.0.1:8765/` (or the configured port). The home page issues a per-server HttpOnly SameSite session cookie; API access requires that cookie. After a server restart, reload the home page. Studio is bound to loopback and rejects foreign Host/Origin and cross-site requests. It is intended for a trusted local device, not public hosting. Keep Termux running during rendering. The setup and launcher set the Termux library search path for their own process tree, and Studio explicitly passes it to processing workers. Restart any previously running server after upgrading. For manual troubleshooting, use `LD_LIBRARY_PATH="$PREFIX/lib" python webui.py`. Native Android installation is still awaiting device verification; desktop CI checks script logic, not Android package availability.
+The Python scripts are processing and development tools, not an application UI. Install the platform-native dependencies documented in `setup.sh`; invoke the CLI commands from the repository root.
 
 ## Commands (initial baseline)
 

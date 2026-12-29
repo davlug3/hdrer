@@ -347,5 +347,3 @@ Future<String> finishRender(
   }
   return preview;
 }
-
-

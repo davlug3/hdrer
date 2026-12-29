@@ -4,7 +4,7 @@ set -eu
 
 usage() {
     cat <<'EOF'
-Usage: sh setup.sh [--repair] [--upgrade] [--raw] [--storage] [--venv] [--start]
+Usage: sh setup.sh [--repair] [--upgrade] [--raw] [--storage] [--venv]
        sh setup.sh --check [--raw]
 
 Default: install required Termux packages; retry once with targeted repair if
@@ -14,7 +14,6 @@ OpenCV verification fails. Safe to run again.
   --raw      Install LibRaw/build tools and compile the native RAW decoder.
   --storage  Request Android shared-storage access.
   --venv     Create .venv with access to native Termux Python packages.
-  --start    Start HDRer Studio after setup succeeds.
   --check    Verify only; no package installation or build.
   --help     Show this help.
 EOF
@@ -24,7 +23,6 @@ repair=0
 upgrade=0
 raw=0
 storage=0
-start=0
 check=0
 venv=0
 while [ "$#" -gt 0 ]; do
@@ -33,7 +31,6 @@ while [ "$#" -gt 0 ]; do
         --upgrade) upgrade=1 ;;
         --raw) raw=1 ;;
         --storage) storage=1 ;;
-        --start) start=1 ;;
         --venv) venv=1 ;;
         --check) check=1 ;;
         --help|-h) usage; exit 0 ;;
@@ -41,13 +38,13 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-if [ "$check" -eq 1 ] && [ "$((repair+upgrade+storage+start+venv))" -ne 0 ]; then
-    echo "--check cannot be combined with installation or start options." >&2
+if [ "$check" -eq 1 ] && [ "$((repair+upgrade+storage+venv))" -ne 0 ]; then
+    echo "--check cannot be combined with installation options." >&2
     exit 2
 fi
 
 cd "$(dirname "$0")"
-if [ ! -f webui.py ] || [ ! -f studio_worker.py ]; then
+if [ ! -f studio_worker.py ]; then
     echo "Run this script from the HDRer repository." >&2
     exit 1
 fi
@@ -104,7 +101,6 @@ print("NumPy:", np.__version__, flush=True)
 print("OpenCV:", cv.__version__, flush=True)
 try:
     import studio_worker
-    import webui
 except Exception as exc:
     import traceback
     traceback.print_exc()
@@ -239,7 +235,4 @@ if [ "$storage" -eq 1 ]; then
 fi
 
 echo "HDRer setup complete."
-echo "Start: sh start.sh"
-if [ "$start" -eq 1 ]; then
-    exec sh start.sh
-fi
+echo "Open the Flutter app in app/."

@@ -86,7 +86,7 @@ int main(){
         Cube swap(cube.string().c_str());auto v=swap.apply({.2,.4,.7});require(near(v[0],.7)&&near(v[1],.4)&&near(v[2],.2));
         {std::ofstream f(cube);f<<"LUT_3D_SIZE 65\n";}
         bool rejected=false;try{Cube bad(cube.string().c_str());}catch(...){rejected=true;}require(rejected);
-        
+
         const uint32_t w=128,h=96;
         std::vector<float> image(size_t(w)*h*3);std::vector<uint8_t> mask(size_t(w)*h,1);
         for(size_t i=0;i<mask.size();++i){

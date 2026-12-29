@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
-import webui
+import studio_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,23 +71,14 @@ esac
     def test_worker_linker_path(self):
         with patch.dict(os.environ, {"PREFIX": str(self.prefix),
                          "LD_LIBRARY_PATH": "/existing:" + str(self.prefix / "lib")}, clear=True):
-            env = webui.worker_environment()
+            env = studio_config.worker_environment()
             self.assertEqual(env["LD_LIBRARY_PATH"], str(self.prefix / "lib") + ":/existing")
             self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/existing:" + str(self.prefix / "lib"))
         with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/desktop/lib"}, clear=True):
-            self.assertEqual(webui.worker_environment()["LD_LIBRARY_PATH"], "/desktop/lib")
-
-    def test_launcher_linker_path(self):
-        (self.prefix / "lib/libdbus-1.so").touch()
-        result = subprocess.run(["sh", str(ROOT / "start.sh")], env=self.env,
-                                capture_output=True, text=True, input="")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(self.log.exists())
+            self.assertEqual(studio_config.worker_environment()["LD_LIBRARY_PATH"], "/desktop/lib")
 
     def test_shell_syntax(self):
-        for name in ("setup.sh", "start.sh"):
-            subprocess.run(["sh", "-n", str(ROOT / name)], check=True)
-
+        subprocess.run(["sh", "-n", str(ROOT / "setup.sh")], check=True)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,435 +1,259 @@
-# HDRer — Design System (Visual Identity and Tokens)
+# HDRer — Professional Imaging Platform Design
 
-**Nocturnal Signal**: midnight-slate chrome, signal-amber focus, and neutral image fields.
+Status: target UX and technical interaction design, not implementation claims. SPECIFICATION.md is authoritative; AGENTS.md governs engineering. This document retains the existing visual system and adapts it to imaging workflows. Repository audit and acceptance roadmap remain prerequisites to implementation.
 
-This file is the **single source of truth for visual tokens**: color, type, spacing, radii, motion, and state styling.
+## 1. Visual Philosophy & Design Identity
 
-Related documents:
-
-- SPECIFICATION.md defines what the application does.
-- UX.md defines how it behaves.
-- UI.md defines components, screen layouts, and Flutter implementation rules. It consumes the tokens defined here and does not redefine them.
-
-Precedence if documents conflict: SPECIFICATION.md, then UX.md, then DESIGN.md, then UI.md.
-
-Values marked **(proposed)** are starting values to be confirmed on reference devices and recorded in DECISIONS.md. Contrast ratios quoted in this file were computed from the hex values (WCAG relative luminance). Re-verify them with the automated contrast test in §11.
-
-Tags: **[H]** verifiable on a desktop host. **[D]** requires physical-device validation.
-
----
-
-## 1. Visual Philosophy
-
-The interface is built for long, focused sessions on phones and tablets. It combines the structural precision of a professional studio tool (adaptive panes, inspectors, precise numeric controls) with a distinct color identity inspired by low-light analog signal benches, warm tungsten indicators, and deep nocturnal slate.
+The interface is engineered for deep, sustained creative and technical immersion across desktop workstations, tablets, and mobile screens. It pairs the structural precision of a pro-grade studio tool—docked/adaptive panes, capture sequences, filmstrips and processing graphs, and inspector controls—with a distinct, high-craft color identity inspired by **low-light analog signal benches, warm tungsten indicators, and deep nocturnal slate**.
 
 ```
- [ Nocturnal Slate Chrome ]                [ Neutral Image Fields ]
- - cool midnight undertones                - true gray (R = G = B)
- - muted steel text, hairline dividers     - never biases color judgment
- - signal amber for focus and activity     - luminance-matched to slate
+          [ Nocturnal Slate Shell (#0E1116 - #1A202A) ]
+                        ↓                 ↓
+[ Quiet Structural Chrome ]        [ High-Signal Content & Focus ]
+- Muted Steel Text (#8E9BAE)       - Signal Amber/Gold (#F59E0B) Focus
+- Hairline Dividers (#232B38)      - Vivid Multi-Channel Track Accents
+- Adaptive Layout Density          - Crisp Playhead & Scrubber Needle
+
 ```
 
-Principles:
-
-1. **Chrome has character, image fields have none.** Navigation, lists, settings, and queues carry the slate identity. Any region whose subject is photographic pixels is neutral (§3).
-2. **Content first.** Chrome stays quiet and recessed so previews, results, and scopes command attention.
-3. **Amber means "active," not "status."** Amber marks focus, selection, and activity. Status (success, warning, danger) uses separate semantic tokens, always paired with an icon (§2.3).
-4. **Numbers are stable.** Values use tabular figures and fixed-width fields so nothing shifts while scrubbing.
-5. **Adaptive density.** The same system scales from a compact phone to an expanded tablet without losing precision.
-6. **Tokens, not literals.** No color, size, radius, duration, or text style appears inline in a widget (§10).
+* **Nocturnal Signal Theme**: Instead of flat neutral greys, surfaces use cool midnight-slate undertones that feel calm and tactile over long sessions while letting bright media, waveforms, and charts stand out cleanly.
+* **Content-First Hierarchy**: Chrome stays quiet and recessed so visual media, timelines, and live previews command attention.
+* **Adaptive Density**: Scales cleanly from multi-pane desktop workstations to touch-friendly tablet and mobile studios without losing precision or spatial clarity.
 
 ---
 
-## 2. Color System
+## 2. Unique Color System & Palette
 
-### 2.1 Token architecture
+### 2.1 Core Neutral Surface Hierarchy (Midnight Slate)
 
-Three layers:
+| Token | Hex Value | Purpose / Usage |
+| --- | --- | --- |
+| `surface-bg-deep` | `#0B0E13` | Outer workspace void, canvas letterbox surround, modal backdrops |
+| `surface-bg-base` | `#12161F` | Primary panel backgrounds, top/bottom bars, drawer shells |
+| `surface-bg-panel` | `#191F2C` | Active inspector cards, tab bodies, grouped control blocks |
+| `surface-bg-input` | `#0F131B` | Inputs, dropdown wells, search bars, track header wells |
+| `surface-border` | `#242C3A` | Panel dividers, card outlines, structural hairlines |
+| `surface-border-light` | `#333E52` | Elevated sheet edges, active hover borders, internal dividers |
 
-1. **Primitives:** raw hex values (this section).
-2. **Semantic roles:** `surface.base`, `text.primary`, `accent.primary`, etc. Widgets use only these. Roles resolve to primitives through the active **theme** (dark or light) and **surface family** (chrome or neutral, §3).
-3. **Component tokens:** per-component overrides, defined in UI.md.
+### 2.2 Brand & Interactive Accents (Signal Amber & Electric Cobalt)
 
-### 2.2 Surface families (dark theme)
+| Token | Hex Value | Purpose / Usage |
+| --- | --- | --- |
+| `accent-primary` | `#F59E0B` | Primary active indicator, playhead needle, active tab underline, key focus ring |
+| `accent-primary-hover` | `#FBBF24` | Hover/press highlight on primary controls and active scrubbers |
+| `accent-primary-soft` | `#2B2110` | Warm low-glare fill for selected items, active badges, and focal highlights |
+| `accent-secondary` | `#38BDF8` | Secondary selection/focus state, alternate cursor, sync/link indicators |
+| `accent-success` | `#10B981` | Nominal/safe levels, active status, completed operations |
+| `accent-warning` | `#FB923C` | Elevated load, near-threshold warnings, trim alerts |
+| `accent-danger` | `#F43F5E` | Clipping/peak alerts, destructive actions, mute/record states |
 
-Two families with identical structure. Neutral values are **luminance-matched** to their slate counterparts (computed relative luminance), so switching between families does not change perceived brightness. Only chroma differs.
+### 2.3 Semantic Content / Channel Colors
 
-| Role | Chrome (slate) | Neutral | Purpose |
-|---|---|---|---|
-| `surface.deep` | `#0B0E13` | `#0E0E0E` | Outer void, canvas letterbox, modal backdrop |
-| `surface.base` | `#12161F` | `#161616` | Primary panels, top and bottom bars, drawers |
-| `surface.panel` | `#191F2C` | `#1F1F1F` | Active inspector cards, grouped controls |
-| `surface.input` | `#0F131B` | `#131313` | Inputs, dropdown wells, search bars |
-| `surface.hover` | `#202838` | `#282828` | Pointer hover |
-| `surface.pressed` | `#263042` | `#303030` | Touch press |
-| `border.hairline` | `#242C3A` | `#2C2C2C` | Dividers, card outlines |
-| `border.strong` | `#333E52` | `#3E3E3E` | Elevated sheet edges, active hover borders |
-| `overlay.scrim` | `#000000` at 60% | `#000000` at 60% | Modal scrim, and the pill behind labels and badges placed on images (40% in the light theme) |
+Designed for immediate visual separation across capture groups, layers, tags, or data streams:
 
-Elevation is expressed by surface tier plus a hairline border, not by drop shadows.
+| Token | Hex Value | Semantic Association |
+| --- | --- | --- |
+| `channel-cobalt` | `#2563EB` | Primary Visual / Main Stream A |
+| `channel-cyan` | `#0891B2` | Secondary Visual / Overlay / Stream B |
+| `channel-emerald` | `#059669` | Primary Audio / Dialogue / Core Telemetry |
+| `channel-lime` | `#65A30D` | Effects / Aux / Secondary Signals |
+| `channel-violet` | `#7C3AED` | Music / Ambient / Background Layers |
+| `channel-coral` | `#E11D48` | Annotations / Markers / Priority Flags |
 
-### 2.3 Accent and semantic colors
+### 2.4 Typography & Text Colors
 
-| Role | Dark | Light | Purpose |
-|---|---|---|---|
-| `accent.primary` | `#F59E0B` | `#B45309` | Focus ring, active tab underline, selected state, scrubber needle, primary action fill |
-| `accent.primaryHover` | `#FBBF24` | `#92400E` | Hover/press on primary controls |
-| `accent.primarySoft` | `#2B2110` | `#FDF1DC` | Warm low-glare fill for selected items and active badges |
-| `accent.secondary` | `#38BDF8` | `#0369A1` | Secondary selection, sync/link indicators |
-| `status.success` | `#10B981` | `#047857` | Verified, completed, nominal |
-| `status.warning` | `#FACC15` | `#8A6A00` | Possible quality impact, unverified capability, stale |
-| `status.danger` | `#F43F5E` | `#BE123C` | Failed, blocked, destructive actions |
-| `status.info` | `accent.secondary` | `accent.secondary` | Neutral information |
-
-Rules:
-
-- **Amber is never a status color.** `accent.primary` appears only on interactive/active state. Warning is `status.warning` (a clear yellow), and a warning always renders with a **triangle icon** and, for blocks, a left border.
-- **Color is never the only signal.** Every status pairs hue with an icon and text. Warning (yellow) and accent (amber) are close in hue by design constraint, so the icon and text requirement is what separates them. Validate with color-vision simulation [H] (§11).
-- `status.danger` is the **UI** error and destructive color. It is not used for clipping indicators. Clipping lives in the overlay pass (§6).
-- `accent.primary` as text on dark surfaces uses `text.accent` (§2.5), never a darker variant.
-- Primary buttons: fill `accent.primary`, label `#0B0E13` (dark) or `#FFFFFF` (light).
-
-### 2.4 Identity colors (channels and labels)
-
-Used for identity (which group, which angle, which label), never for status. Always paired with a text name where the color carries meaning (library color labels, group names).
-
-| Token | Value | HDRer use |
-|---|---|---|
-| `identity.cobalt` | `#2563EB` | Color label 1; bracket group A |
-| `identity.cyan` | `#0891B2` | Color label 2; bracket group B |
-| `identity.emerald` | `#059669` | Color label 3; panorama angle identity |
-| `identity.lime` | `#65A30D` | Color label 4; aux/secondary |
-| `identity.violet` | `#7C3AED` | Color label 5; ambient/background |
-| `identity.coral` | `#E11D48` | Color label 6; markers and flags |
-
-Identity colors keep the same hue across themes. On light surfaces, verify 3:1 for graphical use and adjust per token if a pair fails [H].
-
-### 2.5 Text colors
-
-| Role | Chrome (dark) | Neutral (dark) | Light (chrome) | Light (neutral) | Use |
-|---|---|---|---|---|---|
-| `text.primary` | `#F1F5F9` | `#F0F0F0` | `#0F172A` | `#141414` | Titles, selected labels, primary readouts |
-| `text.secondary` | `#94A3B8` | `#A8A8A8` | `#475569` | `#4A4A4A` | Inactive tabs, property labels, metadata |
-| `text.tertiary` | `#7A8AA3` | `#8A8A8A` | `#5B6B80` | `#5E5E5E` | Unit suffixes (EV, ms, dB), timestamps, placeholders, helper text |
-| `text.disabled` | `#5A677D` | `#6B6B6B` | `#94A3B8` | `#9A9A9A` | Disabled controls only |
-| `text.accent` | `#FBBF24` | `#FBBF24` | `#92400E` | `#92400E` | Active timecodes, focal numeric values, highlighted indices |
-
-Contrast rules:
-
-- `text.primary`, `text.secondary`, and `text.tertiary` must meet **4.5:1** against every surface role they sit on, in both families and both themes.
-- `text.disabled` is exempt (disabled controls) and must not carry required information. It must never be used for units, helper text, or placeholders. Use `text.tertiary` for those.
-- For reference: the original `#5A677D` on `#12161F` is about 3.2:1, which is why information-bearing small text uses `text.tertiary` (about 5.2:1 on `surface.base` and about 4.7:1 on `surface.panel` in the chrome family).
-
-### 2.6 Light theme (proposed)
-
-| Role | Chrome (light) | Neutral (light) |
-|---|---|---|
-| `surface.deep` | `#E6E9EF` | `#E4E4E4` |
-| `surface.base` | `#EEF1F6` | `#EDEDED` |
-| `surface.panel` | `#F6F8FB` | `#F5F5F5` |
-| `surface.input` | `#FFFFFF` | `#FFFFFF` |
-| `surface.hover` | `#E3E8F0` | `#E2E2E2` |
-| `surface.pressed` | `#D8DFEA` | `#D6D6D6` |
-| `border.hairline` | `#D3D9E3` | `#D0D0D0` |
-| `border.strong` | `#BAC3D1` | `#B5B5B5` |
-
-Accent and status values for light are in §2.3. Light-theme values are proposed. All pairs must pass the contrast test before adoption [H].
+| Token | Hex Value | Usage |
+| --- | --- | --- |
+| `text-primary` | `#F1F5F9` | Active titles, selected labels, primary readouts |
+| `text-secondary` | `#94A3B8` | Inactive tabs, property labels, secondary metadata |
+| `text-muted` | `#5A677D` | Disabled controls, placeholders, unit suffixes (`dB`, `fps`, `ms`) |
+| `text-accent` | `#FBBF24` | Active timecodes, focal numeric values, highlighted indices |
 
 ---
 
-## 3. Surface Families and Critical Viewing
+## 3. Typography & Responsive Sizing Scale
 
-### 3.1 Why two families
+Built on a crisp geometric sans-serif (*Inter*, *Plus Jakarta Sans*, *SF Pro Display*) paired with a tabular monospace face (*JetBrains Mono*, *SF Mono*) so timecodes, counters, and scrubbable numbers never shift horizontally during live updates.
 
-Cool-tinted surfaces next to an image bias the perceived white balance and tone of that image. The slate identity is kept for the application chrome. Anywhere a photograph is the subject, the surround is true neutral.
+### 3.1 Fluid / Responsive Scale
 
-### 3.2 Rules
-
-- **Neutral image field:** any rectangular region whose primary content is photographic pixels, plus a margin of at least 16 dp around it, uses the **neutral** family. This includes:
-  - Viewer canvas
-  - Editor canvas
-  - Compare panes
-  - Camera preview surround (letterbox)
-  - Library grid and filmstrip area
-  - Export preview pane
-  - Frame strips for brackets and angles
-  - Result card thumbnail frames
-- **Critical viewing screens:** Viewer, Editor, and Compare use the neutral family for the **whole screen**, including panels, bars, and sheets. Peripheral tint affects perception, so there is no slate on these screens.
-- **Chrome screens:** Projects, Processing (stage list), Task Queue, Files, Settings, and navigation use the chrome (slate) family. Image fields inside those screens still follow the neutral rule.
-- Accent and status colors are the same in both families.
-- Transitions between families cross-fade at `motion.standard` (or switch instantly with reduce motion).
-
-### 3.3 User setting
-
-Settings → Color → **Interface tint**:
-
-| Option | Behavior |
-|---|---|
-| Auto (default) | Rules in §3.2 |
-| Always neutral | Neutral family everywhere |
-| Always slate | Chrome family everywhere, including critical viewing screens. A one-line note states the effect on color judgment |
-
-### 3.4 Canvas backgrounds
-
-The image canvas background is user-selectable and independent of the surface family:
-
-| Option | Value |
-|---|---|
-| Black | `#000000` |
-| 18% gray | `#777777` (proposed; confirm against the active display transform) |
-| Mid gray | `#808080` |
-| Checkerboard | Neutral gray tiles for transparency (e.g. panorama boundaries) |
+| Token | Desktop (`>= 1024px`) | Tablet & Mobile (`< 1024px`) | Weight | Usage |
+| --- | --- | --- | --- | --- |
+| `font-caption-xs` | `10px` / `12px` | `11px` / `14px` | Medium | Track tags, uppercase micro-labels |
+| `font-body-xs` | `11px` / `14px` | `12px` / `16px` | Regular | Timestamps, secondary metadata |
+| `font-body-sm` | `12px` / `16px` | `14px` / `20px` | Regular | Default body copy, list rows, inputs |
+| `font-label-sm` | `12px` / `16px` | `13px` / `18px` | Medium | Field labels, inactive tabs |
+| `font-mono-sm` | `12px` / `16px` | `13px` / `18px` | Monospace | Timecodes, values, coordinates |
+| `font-header-sm` | `13px` / `18px` | `15px` / `20px` | Semibold | Panel titles, inspector sections |
+| `font-header-md` | `15px` / `20px` | `17px` / `22px` | Semibold | Dialog and bottom-sheet headers |
 
 ---
 
-## 4. Typography
+## 4. Responsive Breakpoints & Adaptive Layout Architecture
 
-### 4.1 Typefaces (decision, record in DECISIONS.md)
+### 4.1 Breakpoint Matrix
 
-- **UI:** Inter, bundled as an app asset (OFL license). Use its tabular-figure feature wherever numbers can change.
-- **Mono:** JetBrains Mono, bundled (OFL license), for logs, error codes, hashes, formulas, and timecodes.
-- Fallbacks: system sans (Roboto / SF Pro) and system monospace.
-- Both families are bundled, so there is no runtime font download and the app stays fully offline.
+| Tier | Viewport Width | Layout Paradigm | Primary Navigation | Inspector / Secondary Panels |
+| --- | --- | --- | --- | --- |
+| **Desktop** | `>= 1024px` | Multi-pane docked grid (`0px` gap) | Top bar + workspace switcher | Fixed left asset browser + fixed right inspector |
+| **Tablet** | `768px – 1023px` | Split-pane hybrid (Canvas + Filmstrip) | Compact top bar + rail toggles | Collapsible side drawers (`320px`) |
+| **Mobile** | `< 768px` | Stacked vertical studio | Compact top bar + bottom dock | Contextual bottom sheets (`40%` / `85%`) |
 
-### 4.2 Scale (sp / line height)
+### 4.2 Desktop Layout (`>= 1024px`)
 
-Base scale is the compact and medium window class. Expanded (tablet) uses the denser values in the right column.
+```
++-----------------------------------------------------------------------+
+| [Global Bar & Workspace Switcher]                   [Primary Action]  |
++-----------------------------------------------------------------------+
+| [Left Pane]         | [Center Pane]             | [Right Pane]        |
+| Library / File Tree | Primary Viewport / Canvas | Inspector & Controls|
++-----------------------------------------------------------------------+
+| [Bottom Pane: Filmstrip / Stage Queue]         [Level Meter] |
++-----------------------------------------------------------------------+
 
-| Token | Compact/Medium | Expanded | Weight | Use |
-|---|---|---|---|---|
-| `caption-xs` | 11 / 14 | 10 / 12 | Medium | Micro-labels, overlay labels |
-| `body-xs` | 12 / 16 | 11 / 14 | Regular | Timestamps, secondary metadata |
-| `body-sm` | 14 / 20 | 12 / 16 | Regular | Default body, list rows, inputs |
-| `label-sm` | 13 / 18 | 12 / 16 | Medium | Field labels, inactive tabs, chips |
-| `mono-sm` | 13 / 18 | 12 / 16 | Mono | Logs, codes, hashes |
-| `value` | 16 / 20 | 14 / 18 | Semibold, tabular | Parameter values |
-| `value-lg` | 22 / 26 | 20 / 24 | Semibold, tabular | Camera dial readout |
-| `header-sm` | 15 / 20 | 13 / 18 | Semibold | Panel titles, inspector sections |
-| `header-md` | 17 / 22 | 15 / 20 | Semibold | Dialog and sheet headers |
-| `display` | 28 / 36 | 28 / 36 | Semibold | Empty-state titles |
-
-Rules:
-
-- Body text on non-camera screens is never below 12 sp in the Expanded column and never below 14 sp in the Compact column.
-- Units are always shown and set in `text.tertiary` after the value.
-- Text honors system font scaling up to 200% on non-camera screens. Camera-screen critical controls clamp scaling at a documented maximum (UX §14).
-- Timecodes and counters use `mono-sm` or tabular `value`.
-
----
-
-## 5. Spacing, Sizing, Radii, Elevation
-
-Units are **dp** (Flutter logical pixels).
-
-| Token | Values |
-|---|---|
-| Spacing scale | 4, 8, 12, 16, 24, 32, 48 |
-| Edge padding | 16 (compact), 24 (medium), 32 (expanded) |
-| Radius `sm` / `md` / `lg` | 4 / 8 / 12 |
-| Sheet top radius | 12 |
-| Dialog radius | 4 (centered dialogs) |
-| Pill radius | 999 |
-| Hairline | 1 |
-| Focus ring | 2, offset 2, `accent.primary` |
-| Icon sizes | 16, 20, 24, 32 |
-| Minimum touch target | **48 × 48** (56 × 56 for in-capture controls) |
-
-Touch targets are always at least the minimum regardless of how small the visible glyph is (16-20 dp icons keep a 48 dp hit area).
-
-Component dimensions that pair with these tokens (slider thumb, track, dial height, etc.) are in UI.md §5.
-
----
-
-## 6. Monitoring Overlay Colors
-
-Overlays render in a separate pass that does not depend on the surface family or theme. Defaults are configurable, and each has a color-vision-safe preset.
-
-| Overlay | Default | Notes |
-|---|---|---|
-| Highlight clipping | `#FF3B30` | Configurable |
-| Shadow clipping | `#3B82F6` | Configurable |
-| Zebra | White and black diagonal at 45° | Two thresholds distinguished by stripe direction, not color |
-| Focus peaking | `#FFEB3B` | At least 5 selectable colors |
-| False color | Fixed standard palette | Always with an on-screen legend |
-| Grids and guides | White at 40%, with outline pass | Visible on bright scenes |
-| Scope traces | R, G, B channel-true; luma white | On `surface.deep` at 85% opacity |
-
-Overlay colors are not drawn from `status.*` or `identity.*`.
-
----
-
-## 7. Badges
-
-Badge colors are reserved for these labels only (UX §12). Do not use them for decoration.
-
-| Badge | Dark | Light |
-|---|---|---|
-| Preview | `#B58BD6` | `#7A4FA0` |
-| Derived | `#6FB7B0` | `#2E7B74` |
-| ML | `#D68BA9` | `#A04F70` |
-| Stale | `status.warning` | `status.warning` |
-| Unverified | `status.warning` | `status.warning` |
-| Original, Scene-linear, Display-referred | `text.secondary` outline | `text.secondary` outline |
-| Experimental | `status.warning` outline | `status.warning` outline |
-
-Style: pill, 20 dp high, 8 dp horizontal padding, `label-sm`, 1 dp border in the badge color, fill at 16% of that color. On images, badges sit on a scrim pill.
-
----
-
-## 8. Interaction States
-
-Roles resolve through the active family. The amber selected state is the same in both.
-
-| State | Surface | Border | Text | Indicator |
-|---|---|---|---|---|
-| Default | `surface.panel` | `border.hairline` | `text.secondary` | None |
-| Hover (pointer) | `surface.hover` | `border.strong` | `text.primary` | Subtle lift |
-| Pressed (touch) | `surface.pressed` | `accent.primary` | `text.primary` | Amber edge, slight press scale (0.98) |
-| Focused | Unchanged | Unchanged | Unchanged | 2 dp `accent.primary` ring, offset 2 |
-| Active / Selected | `accent.primarySoft` | `accent.primary` | `text.primary` | Amber border and warm tint |
-| Disabled | `surface.base` | `border.hairline` at 60% | `text.disabled` | 40% opacity, reason available (UX §5.4) |
-| Loading | Unchanged | Unchanged | Unchanged | Progress indicator (determinate if known) |
-| Error | `surface.panel` | `status.danger` | `text.primary` | Danger icon plus message block (UI.md §5.9) |
-| Stale | `surface.panel` | `status.warning` (left border, 2 dp) | `text.primary` | Warning icon plus "Stale" badge |
-
----
-
-## 9. Motion
-
-| Token | Duration | Curve (Flutter) | Use |
-|---|---|---|---|
-| `motion.instant` | 0 ms | none | Reduce-motion substitute |
-| `motion.fast` | 120 ms | `Curves.easeOut` | State changes |
-| `motion.standard` | 200 ms | `Curves.easeInOut` | Family cross-fades, expanders |
-| `motion.sheet` | 220 ms | `Cubic(0.2, 0.8, 0.2, 1.0)` | Drawers and sheets |
-
-Rules:
-
-- Motion communicates state change only.
-- Reduce motion replaces slides and scale transitions with a cross-fade at `motion.fast`.
-- The camera preview path is never animated (UX §4.4).
-- Gestures:
-  - Canvas: single-finger pan, two-finger pinch zoom, double-tap toggles fit and 100%, long-press opens the pixel loupe.
-  - Lists and strips: long-press drag reorders.
-  - Horizontal scroll tracks keep a 16 dp inset from the screen edge to avoid system back-gesture conflicts.
-  - Bottom insets use `SafeArea` / `MediaQuery.viewPadding`.
-
----
-
-## 10. Layout Tokens and Adaptive Architecture
-
-### 10.1 Window classes
-
-| Class | Width | Typical device | Navigation | Panels |
-|---|---|---|---|---|
-| Compact | < 600 dp | Phone portrait | Bottom bar | Contextual bottom sheets |
-| Medium | 600-839 dp | Large phone landscape, small tablet, folded | Rail | Collapsible 320 dp drawers from 48 dp rails |
-| Expanded | ≥ 840 dp | Tablet, unfolded foldable | Rail | Docked left (280 dp) and right (360 dp) panes |
-
-Height class is also evaluated. Height under 480 dp (phone landscape) never receives a tablet layout based on width alone. A desktop tier (≥ 1200 dp) exists only if a Flutter desktop build is added to SPECIFICATION.md.
-
-### 10.2 Panel and sheet behavior
-
-- **Bottom sheets:** top radius 12 dp, grab bar, drag-dismissible, detents **collapsed / 40% / 85%** of height. A sheet never fully covers the canvas on critical viewing screens (the canvas remains visible at 40%).
-- **Drawers (Medium):** 48 dp rail expands into a 320 dp drawer in `surface.base` with `border.strong`.
-- **Docked panes (Expanded):** 0 dp gap, hairline dividers.
-- **Dialogs:** centered (max 560 dp wide) on Medium and Expanded, `surface.base`, 1 dp `border.strong`, 4 dp radius. Compact converts the same content to a bottom sheet.
-
-### 10.3 Token delivery (Flutter)
-
-Tokens live in one package, `hdrer_design`, delivered through `ThemeData` and a `ThemeExtension`. Widgets read roles only.
-
-```dart
-enum SurfaceFamily { chrome, neutral }
-
-@immutable
-class HdrerTokens extends ThemeExtension<HdrerTokens> {
-  const HdrerTokens({
-    required this.surface, required this.text, required this.border,
-    required this.accent, required this.status, required this.identity,
-    required this.space, required this.radius, required this.motion,
-    required this.type,
-  });
-  // role groups, copyWith, lerp
-}
-
-/// Wraps a subtree and resolves surface roles from the given family.
-class SurfaceScope extends InheritedWidget {
-  const SurfaceScope({super.key, required this.family, required super.child});
-  final SurfaceFamily family;
-  static SurfaceFamily of(BuildContext c) =>
-      c.dependOnInheritedWidgetOfExactType<SurfaceScope>()?.family
-          ?? SurfaceFamily.chrome;
-  @override
-  bool updateShouldNotify(SurfaceScope o) => family != o.family;
-}
-
-extension HdrerThemeX on BuildContext {
-  HdrerTokens get tokens => Theme.of(this).extension<HdrerTokens>()!;
-  // surface roles resolve through SurfaceScope.of(this)
-}
 ```
 
-Usage:
+### 4.3 Tablet Layout (`768px – 1023px`)
 
-- Critical viewing screens wrap their body in `SurfaceScope(family: neutral)` (when Interface tint is Auto).
-- An image field inside a chrome screen wraps its region in the same scope plus the 16 dp margin.
-- The Interface tint setting overrides the family at the root.
+* Keeps the **Viewport/Canvas** and **Filmstrip / Stage Queue** visible in a vertical split.
+* Collapses side browsers and inspectors into `48px` edge rails that expand into `#12161F` drawers with `#333E52` borders on tap.
 
----
+### 4.4 Mobile Layout (`< 768px`)
 
-## 11. Accessibility and Quality Gates
+```
++-------------------------------+
+| [<] Project_Name   [Action]   |  <- Compact Top Bar (48px)
++-------------------------------+
+|                               |
+|   Primary Viewport / Canvas   |  <- Top stage (30% - 35% height)
+|                               |
++-------------------------------+
+| [00:09:13]  [ |<  |>  >| ]    |  <- Viewer / Compare Controls (44px)
++-------------------------------+
+| [A1] [Frame][Frame][Frame]   |
+| [A2] [Frame][Frame][Frame]   |  <- Filmstrip / Job List (35% - 40% height)
+| [Job] [Alignment  65%]      |
++-------------------------------+
+| [Library] [Process] [Edit]   |  <- Bottom Tool Switcher (56px)
++-------------------------------+
 
-### 11.1 Requirements
+```
 
-- Contrast: text 4.5:1, essential icons and overlay labels 3:1, in both families and both themes, and over the camera preview (use an outline or scrim).
-- Color-vision safety: status never relies on hue alone. Clipping, peaking, zebra, and false color each ship a color-vision-safe preset.
-- Reduce motion, font scaling (up to 200% off-camera), and screen-reader labels per UX §14.
-- Identity colors always have text names where they carry meaning.
-
-### 11.2 Automated checks [H]
-
-- **Contrast test:** every text/surface and icon/surface token pair, for chrome and neutral, dark and light. Fails the build on a miss.
-- **Luminance-match test:** each neutral surface within a documented tolerance of its chrome counterpart's relative luminance.
-- **Color-vision simulation:** golden screenshots under protanopia, deuteranopia, and tritanopia filters for the status, badge, and selected states. Warning and accent must remain distinguishable by icon and text.
-- **Token lint:** build fails on `Color(0x…)`, `Colors.`, raw `EdgeInsets`/`Duration` numbers, or raw font sizes outside `hdrer_design`.
-- **Golden tests:** components in every state, in both families, both themes, at 1.0× and 2.0× text scale, compact and expanded.
-
-### 11.3 Device checks [D]
-
-- Perceived neutrality of image fields on at least one OLED and one LCD reference device (and with the system's color/night mode off and on).
-- Brightness and legibility of overlays and amber focus ring outdoors.
-- Display-P3 devices: confirm UI chrome stays sRGB-interpreted and does not oversaturate amber.
+* Selecting a tool or filmstrip item opens a bottom sheet (`#12161F`, `12px` top radius) over the lower workspace while keeping the top viewport visible for real-time feedback.
 
 ---
 
-## 12. Reserved: Timeline-Style Components
+## 5. Touch & Ergonomic Component Specs
 
-These specs are retained from the previous DESIGN.md. They apply only to **frame strips, bracket and angle strips, sequence/time-lapse review, and the video playback scrubber**. A full multi-track editor, mixer, and transport are not in SPECIFICATION.md. If you add them, define the feature in the spec first.
-
-- **Playhead / scrubber needle:** 2 dp `accent.primary`, with a 12 dp touch handle (48 dp hit area).
-- **Selected segment or frame:** 1.5 dp `accent.primary` border over an `accent.primarySoft` tint, with 12 dp edge handles on touch.
-- **Strip header gutter:** 44 dp sticky badge gutter on compact, 96 dp on medium, 180 dp on expanded.
-- **Timecode text:** `mono-sm`, `text.accent` when active.
-- **Identity:** strips use `identity.*` colors for group/angle identity, with the name shown in the header.
-- **Sliders and scrubbers:** compact and medium use a 6 dp track, 20 dp thumb, and tap-to-open precision entry. Expanded uses a 4 dp track and 12 dp thumb with drag-scrub numeric fields.
+* **Touch Targets**: All interactive buttons, track toggles, and tabs provide at least a `44px × 44px` hit area on `< 1024px` screens while keeping visual icons compact (`16px–20px`).
+* **Sliders & Scrubbers**: Desktop uses a `4px` track and `12px` thumb with click-drag numeric scrubbing; tablet and mobile use a `6px` track, `20px` thumb, and tap-to-open precision input.
+* **Filmstrip Items & Group Headers**: Selected segments show a `1.5px` `#F59E0B` border and `#2B2110` tint shift, with `12px` edge handles on touch screens. Track headers scale from `180px` (desktop) to `96px` (tablet) to a `44px` sticky badge gutter (mobile).
+* **Dialogs vs. Bottom Sheets**: Centered modals (`#12161F`, `1px solid #333E52`, `4px` radius) appear on desktop; mobile converts them into drag-dismissible bottom sheets with a top grab bar.
 
 ---
 
-## 13. Decisions to Record in DECISIONS.md
+## 6. Interaction States & Gesture Guidelines
 
-1. Amber is the interactive accent only. Status colors are separate. Warning is yellow plus a triangle icon. Verify under color-vision simulation, and change `status.warning` if it fails.
-2. Two surface families (chrome, neutral) with luminance-matched values, plus the Interface tint setting.
-3. Inter and JetBrains Mono, bundled (OFL).
-4. Units are dp/sp. Window classes 600/840 dp plus height class. No desktop tier unless a desktop build is added.
-5. Touch targets 48 dp (56 dp in capture).
-6. `text.tertiary` for information-bearing small text. `text.disabled` for disabled controls only.
-7. Light theme tokens (proposed) pending contrast tests.
+### 6.1 Universal State Matrix
 
-## 14. Open Questions
+| State | Surface Background | Border | Text | Key Indicator |
+| --- | --- | --- | --- | --- |
+| **Default** | `#191F2C` | `#242C3A` | `#94A3B8` | — |
+| **Hover (Pointer)** | `#202838` | `#333E52` | `#F1F5F9` | Subtle slate lift |
+| **Pressed (Touch)** | `#263042` | `#F59E0B` | `#FFFFFF` | Amber edge highlight + slight press scale |
+| **Active / Selected** | `#2B2110` | `#F59E0B` | `#FFFFFF` | Amber accent border + warm tint |
+| **Disabled** | `#12161F` | `#1C222E` | `#5A677D` | `40%` opacity |
 
-- Does `status.warning` (`#FACC15`) remain clearly distinguishable from `accent.primary` (`#F59E0B`) under all three color-vision simulations, or should warning move to another hue?
-- Is amber `#F59E0B` visually stable on Display-P3 OLED panels, or does it need an sRGB-clamped variant?
-- Exact value of the 18% gray canvas against the active display transform.
-- Whether the light theme ships in the first release.
-- Whether the full-neutral Editor and Viewer feel disconnected from the slate chrome in testing, and whether a very low-chroma bridge tone is needed for the Editor's panels.
+### 6.2 Gestures & Transitions
+
+* **Filmstrip & Canvas**: Support wheel pan/zoom and drag scrubbing on desktop; support single-finger pan, two-finger pinch-zoom, and long-press drag reordering on touch devices.
+* **Safe Areas**: Honor `Flutter SafeArea and MediaQuery viewPadding` and inset horizontal scroll tracks slightly from screen edges to prevent OS back-gesture conflicts.
+* **Motion**: Use fast, crisp transitions (`120ms ease-out` for states; `220ms cubic-bezier(0.2, 0.8, 0.2, 1)` for drawers and sheets).
+
+
+## 7. Workspace architecture and navigation (specification §§1, 21, 26–27)
+
+Eight first-class destinations: Camera, Library, Files, Projects, Processing, Editor, Task Queue and Settings. On phones use a bottom dock for Camera, Library, Projects and Processing, with an accessible More destination for the remainder; on tablets use a rail and contextual drawers; desktop-sized layouts use the existing docked shell. Preserve project context and navigation state. Camera and full-screen viewer override the generic split layout to maximize the image. A timeline is contextual to video playback, capture sequences and time-lapse, not a mandatory audio/video editing workspace.
+
+| Destination | Primary content | Contextual inspector/actions |
+|---|---|---|
+| Camera | Live viewfinder | Capture mode, exposure, lens, monitoring, format |
+| Library | Virtualized grid/list/filmstrip | Metadata, tags, ratings, collections |
+| Files | Folder tree and file list | Selection, storage, conflicts, batch operations |
+| Projects | Project cards and source groups | Versions, dependencies, archive/relink |
+| Processing | Stage graph, angle groups, preview | Algorithm parameters, overrides, queue |
+| Editor | Image canvas and comparison | Non-destructive adjustments and masks |
+| Task Queue | Active and historical jobs | Logs, resources, retry/cancel/resume |
+| Settings | Categorized preferences | Capabilities, budgets, presets, storage |
+
+Basic mode exposes recommended defaults with explanations; advanced mode exposes precise controls without changing the underlying processing model. Persist workspace preferences separately from project parameters.
+
+## 8. Professional camera and video (specification §§2–7)
+
+Full-screen viewfinder with top status strip (format, resolution, battery, storage, thermal), side or bottom exposure controls, lens selector, mode selector, shutter/record button and last-capture review. In landscape move controls to the reachable side; respect safe areas. Keep overlays independent of the recorded signal.
+
+- Exposure inspector: ISO, shutter duration/angle, EV, aperture, metering, focus distance, AF/tracking, WB temperature/tint, locks, zoom, flash/torch and stabilization. Independent Auto/Manual selectors only where supported; numeric entry, increments, presets and reset. Show requested versus measured values where available.
+- Capture mode sheet: single, burst/continuous, exposure/focus/ISO/WB brackets, HDR/fusion, panorama/HDR panorama, focus stacking, super-resolution, noise reduction, long exposure/light trails, interval and time-lapse. Custom sequence editor shows ordered frames, parameter changes and estimated storage. Guided panorama shows overlap, angle completion, retake and missing-frame state without assuming tripod capture.
+- Format inspector separates native capture from conversion; show supported resolutions, aspect ratios, compression, bit depth, color space, transfer function and chroma. RAW pairs are grouped assets. Enumerate JPEG, PNG, HEIF, TIFF, DNG, ProRAW, AVIF, EXR, Radiance HDR and JPEG XL according to actual capability.
+- Video inspector negotiates complete codec/container/resolution/FPS/bitrate/GOP/profile/level/bit-depth/chroma/color/stabilization/audio combinations. Expose AVC, HEVC, AV1, ProRes and RAW only when supported; MP4/MOV/MKV likewise. SDR/HDR/HLG/PQ/Log, orientation, slow motion, desqueeze, microphone source/gain/codec/sample rate/channels/bitrate are conditional. Lock settings that cannot change during recording and explain why.
+- Monitoring drawer: RGB/luma histogram, waveform, parade, vectorscope, false color, zebras, peaking, magnification, clipping, exposure meter, level/horizon, grids, frame/safe-area guides, LUT, audio meters and remaining recording time. Label signal domain, range and transfer function; scopes must not imply RAW clipping from a display-only signal.
+- Capability states: discovering, supported, unsupported with reason, combination rejected, permission denied, interrupted and recovering. Never silently substitute settings. Show final recorded metadata and mismatches in review.
+
+## 9. Processing studio (specification §§8–14, 24–25)
+
+Use a stage graph with a preview and per-angle filmstrip. Stages: import/capture → metadata → grouping → RAW preparation → alignment → merging → noise reduction → panorama registration → seam optimization → stitching/blending → color development → tone mapping → export. Branches and optional stages depend on the selected operation; a single image need not run panorama or HDR stages.
+
+Each stage card shows prerequisites, status (not run, queued, running, completed, stale, skipped, failed, canceled), elapsed time, progress, output preview and diagnostics. Run/rerun/skip/cancel/resume only when valid; explain blocked actions. Show affected downstream results before invalidating them. Reuse valid cached intermediates. Distinguish preview resolution from final output; never silently lower final quality.
+
+- RAW preparation inspector exposes black/white levels, bad pixels, demosaic, WB, highlight recovery, camera profile, lens shading/distortion/chromatic aberration, noise and exposure controls. Preserve original RAW and scene-linear data.
+- Alignment inspector: automatic or selectable phase correlation, ECC, ORB/AKAZE/SIFT, affine/homography, optical flow and mesh methods as available. Show reference, overlap, outliers, confidence, difference/overlay preview and local distortion warnings.
+- Merge inspector: radiance HDR, exposure fusion/Mertens, weighted/arithmetic mean, median, additive, min/max, sigma clipping, robust statistics, noise reduction, focus stacking, computational long exposure, super-resolution and custom weights. Explain math/domain/limitations; do not silently normalize or clip additive output. HDR controls include exposure normalization, response estimation, weighting, deghosting, reference selection and dynamic range.
+- Panorama inspector: horizontal/vertical/multi-row/360/HDR groups, projection (cylindrical, spherical, equirectangular, rectilinear), camera/focal estimates, bundle adjustment, lens correction, exposure/WB matching, seams, multiband blending, parallax/ghost correction, crop and transparent boundaries. Provide manual placement, control points and seam editing.
+- Global defaults → angle overrides → image overrides. Show inherited versus overridden values, reset scope, exclusion/replacement, reference, weights, masks, exposure, crop, noise and deghost controls. Reprocess one angle without invalidating unrelated work.
+- Queue exposes per-stage/per-image progress, elapsed/estimated time, CPU/GPU where available, memory/temp storage, warnings and logs; prioritize, retry, cancel and resume. Unknown metrics are unavailable, not fabricated. Resource budgets and thermal limits trigger explicit recovery or user-approved compromises.
+
+## 10. Editor and viewer (specification §§15–17)
+
+Canvas-first editing with collapsible histogram, metadata and adjustment panels. Group controls into Light (exposure, contrast, highlights/shadows, whites/blacks), Color (WB, temperature/tint, saturation/vibrance, curves, levels, wheels, HSL), Detail (clarity, texture, dehaze, sharpening, luminance/chroma noise), Optics/Geometry (lens, crop, rotation, perspective, vignette) and Masks (local, gradient, brush). Provide presets, parameter copying, undo/redo and version history. Edits are recipes, not destructive source changes.
+
+Color panel distinguishes scene-linear working space, preview transform and export profile. Offer supported Reinhard, Drago, Durand, filmic, ACES-inspired and local tone mapping; sRGB, P3, Adobe RGB, Rec.709/2020, ACEScg, ICC, HLG/PQ and LUT controls as applicable. Preview changes never modify underlying HDR.
+
+Viewer supports fit/actual pixels, pinch/pan, exposure preview, HDR-aware display, histogram, focus/pixel/channel inspection, clipping, metadata, before/after, side-by-side and split comparison with synchronized zoom/pan. Compare originals, intermediate and final results; label proxy, color transform and output precision. Warn when display cannot reproduce the selected HDR gamut/range.
+
+## 11. Media, files and projects (specification §§18–23)
+
+Library offers grid/list/thumbnail/filmstrip, albums, collections/smart collections, favorites, ratings, tags, color labels, search and metadata filters. Use incremental local SQLite indexing, virtualized lists and cached thumbnails; show missing/relinked assets, RAW/HDR preview status and video playback.
+
+Files provides folders, rename/copy/move/duplicate/delete, recycle/restore where feasible, multi-select, batch operations, search/filter/sort, drag/drop where supported, conflict resolution, checksums, duplicates and storage analysis. Distinguish managed assets from referenced assets and provider permissions. Support internal/external storage, SD/USB, photo libraries and native file providers where permitted. No broad permission requests without need. Destructive actions show affected sources and projects; never overwrite originals implicitly.
+
+Metadata inspector shows EXIF/XMP/IPTC/GPS, camera/lens/exposure/time/orientation, bracket/codec/profile/bit depth and processing history. Support appropriate edits, XMP sidecars and batch operations; preserve original RAW and offer explicit privacy removal at export.
+
+Projects maintain sources, sequences, bracket/angle groups, recipes, intermediates, outputs, notes, versions, history, dependencies and export settings. Provide duplicate/archive/restore/relocate/relink. Import wizard supports files/folders, camera roll, native pickers/share, external storage and archives; show grouping review and conflicts. Export wizard distinguishes scene-linear HDR, tone-mapped SDR, HDR display-referred, original RAW, high-bit-depth intermediates, web and archival outputs; show format, profile, resize/compression, naming, destination and metadata policy. Batch presets must validate before execution.
+
+Recovery center shows autosave, interrupted jobs, incremental backups, archive verification, external backups and optional cloud sync/conflicts. Offline core remains usable. Cleanup previews reclaimable cache and protects originals, referenced assets and required recovery data.
+
+## 12. Technical interaction contracts (specification §§1, 7, 24, 27, 30)
+
+Flutter presentation → typed domain/use cases → project/catalog/storage services and processing queue → native camera adapters or C++17 versioned C ABI processing engine. Android Camera2/CameraX, MediaCodec/MediaMuxer, MediaStore/SAF and supported compute APIs; iOS AVFoundation/VideoToolbox/Core Media/Core Image/Metal/PhotoKit/Files. Select actual supported APIs, not speculative implementations. Preserve Python/Termux reference and OpenCV baseline per repository rules.
+
+Capability snapshots, capture requests/results, asset identities, processing recipes, stage dependencies and job events are explicit contracts. UI does not own image buffers or infer successful capture from a button press. Use asynchronous operations, bounded workers, tiled/streaming processing, pyramids, storage-backed intermediates and cancellation. GPU acceleration is conditional on measured benefit. Persist recipes and source identity for reproducibility. Report errors with affected asset/stage, reason and recovery action.
+
+## 13. Design acceptance and traceability (specification §§28–30)
+
+These are target acceptance criteria, not verification results.
+
+| Specification coverage | Design acceptance |
+|---|---|
+| §§1, 27, 29–30 | Audit first; preserve compatibility; document architecture, roadmap, progress, decisions and tests; no fake controls or silent fallback |
+| §§2–7 | Capability-gated camera/video controls; validate combinations and recorded metadata on physical devices; overlays independent of output |
+| §§8–14 | Handheld and unequal exposure datasets; independent stages and overrides; compare intermediates; preserve scene-linear and additive values |
+| §§15–17 | Non-destructive recipes, correct preview/output distinction, synchronized comparison and accessible precise controls |
+| §§18–23 | Verified file operations, relinking, metadata, import/export, archive and crash recovery; original protection |
+| §§24–25 | Measured memory/resource behavior, bounded processing, cancellation and recovery; no silent resolution reduction |
+| §§26, 28 | Phone/tablet layouts, keyboard/pointer where available, accessible labels, contrast, touch targets, reduced motion and real control behavior |
+
+Test tripod and handheld brackets, moving subjects, low light, high contrast, unequal exposures, partial overlap, perspective changes, multiple RAW formats and large panoramas. Validate image quality objectively and visually; successful compilation is not proof. Use the repository audit to mark implemented/partial/missing/unverified and derive phased delivery; do not infer status from this design.
+
+## 14. Visual-system refinements
+
+Use existing slate/amber tokens consistently; channel colors distinguish angle groups, masks and telemetry, never as the sole status indicator. Reserve red for recording, clipping and destructive warnings with text/icons. Keep media canvas neutral and provide a neutral viewing surround when judging color. Use tabular numerals for exposure and progress. Maintain at least the existing 44px touch targets (logical pixels in Flutter), accessible contrast and visible focus; support reduced motion and screen-reader labels. The original desktop/tablet/mobile breakpoints are starting points; adapt to available constraints and orientation rather than device names.

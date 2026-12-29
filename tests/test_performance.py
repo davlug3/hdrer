@@ -8,7 +8,7 @@ import numpy as np
 import frame_store
 import performance
 import radiance
-import webui
+import studio_config
 
 
 class PerformanceTests(unittest.TestCase):
@@ -22,9 +22,9 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(performance.plan("adaptive",count=8,available=300*1024**2,temp=40)["threads"],1)
         self.assertEqual(performance.plan("adaptive",count=8,available=4*1024**3,temp=82)["threads"],2)
         self.assertEqual(performance.plan("maximum",count=8,explicit=99)["threads"],8)
-        self.assertEqual(webui.validate_settings({})["performance"],"adaptive")
-        self.assertEqual(webui.validate_settings({"performance":"maximum"})["performance"],"maximum")
-        with self.assertRaises(ValueError):webui.validate_settings({"performance":"unlimited"})
+        self.assertEqual(studio_config.validate_settings({})["performance"],"adaptive")
+        self.assertEqual(studio_config.validate_settings({"performance":"maximum"})["performance"],"maximum")
+        with self.assertRaises(ValueError):studio_config.validate_settings({"performance":"unlimited"})
 
     def test_ordered_pool_restores_opencv_budget(self):
         with patch.dict(os.environ,{"HDRER_PERFORMANCE":"maximum"}),patch("performance.cores",return_value=4):

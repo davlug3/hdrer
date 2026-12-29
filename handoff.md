@@ -1,8 +1,8 @@
 # Handoff: HDRer Implementation Status
 
-**Date:** Thu Dec 17 2026  
-**Repository:** /home/dave/hdrer  
-**Branch:** main (pushed to origin/main at commit 2a7466a)  
+**Date:** Thu Dec 17 2026
+**Repository:** /home/dave/hdrer
+**Branch:** main (pushed to origin/main at commit 2a7466a)
 **Status:** Phase 4 partial; Phase 5 monitoring started. Strict SPEC acceptance remains partial.
 
 ---
@@ -135,7 +135,7 @@ Per SPEC §16 and §17:
 
 ## Git Status
 
-**Committed:** `2a7466a` (Phase 1-3 implementation) and `80000c2` (documentation) — pushed to origin/main  
+**Committed:** `2a7466a` (Phase 1-3 implementation) and `80000c2` (documentation) — pushed to origin/main
 **Untracked (do not commit):** `cmake_4.2.3-2ubuntu2_amd64.deb`, `libopencv-imgcodecs-dev_4.10.0+dfsg-7ubuntu5_amd64.deb` (downloaded build dependencies)
 
 ---

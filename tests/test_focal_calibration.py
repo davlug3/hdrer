@@ -6,7 +6,7 @@ from unittest.mock import patch
 import focal_calibration as focal
 import projection
 import rotation_recovery
-import webui
+import studio_config
 
 
 class FocalCalibrationTests(unittest.TestCase):
@@ -64,7 +64,7 @@ class FocalCalibrationTests(unittest.TestCase):
         ):
             with self.subTest(data=data):
                 self.assertAlmostEqual(focal.validate(data)["ratio"],.7)
-        self.assertEqual(webui.validate_settings({})["focal"],{"source":"auto"})
+        self.assertEqual(studio_config.validate_settings({})["focal"],{"source":"auto"})
         with self.assertRaises(ValueError):focal.validate({"source":"pixels","value":434})
 
     def test_locked_solver_does_not_reestimate(self):
