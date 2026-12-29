@@ -5,6 +5,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 
 namespace hdrer {
@@ -66,7 +67,7 @@ struct RawSensorProfile {
         if (!valid() || channel >= channel_count) return 0.0f;
         float black = black_level[channel];
         if (!black_pattern.empty()) {
-            const size_t index =
+            const std::size_t index =
                 size_t(row % black_pattern_rows) * black_pattern_columns +
                 (column % black_pattern_columns);
             black += black_pattern[index];
