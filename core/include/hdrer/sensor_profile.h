@@ -68,7 +68,7 @@ struct RawSensorProfile {
         float black = black_level[channel];
         if (!black_pattern.empty()) {
             const std::size_t index =
-                size_t(row % black_pattern_rows) * black_pattern_columns +
+                std::size_t(row % black_pattern_rows) * black_pattern_columns +
                 (column % black_pattern_columns);
             black += black_pattern[index];
         }
