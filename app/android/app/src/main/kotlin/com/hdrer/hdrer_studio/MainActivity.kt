@@ -886,12 +886,19 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         }.build()
     }
 
+    private fun resultForActiveCamera(result: TotalCaptureResult): TotalCaptureResult {
+        val physicalId = activePhysicalCameraId ?: return result
+        require(Build.VERSION.SDK_INT >= 28)
+        return result.physicalCameraResults[physicalId]
+            ?: throw IllegalStateException("Camera did not return metadata for the selected physical lens.")
+    }
+
     private fun preview() {
         val minimum = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!.lower
         session!!.setRepeatingRequest(request(shutter.coerceAtMost(maxOf(minimum,100000000L)),false),
             object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
-                    lens = data.get(CaptureResult.LENS_FOCUS_DISTANCE)
+                    lens = resultForActiveCamera(data).get(CaptureResult.LENS_FOCUS_DISTANCE)
                 }
             },worker)
     }
@@ -922,7 +929,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             session!!.capture(request(shutter.coerceAtMost(maxOf(minimum,100000000L)),false),
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
-                        if (focusMatches(data,target)) captureStill() else settleFocus(target,attempt+1)
+                        if (focusMatches(resultForActiveCamera(data),target)) captureStill() else settleFocus(target,attempt+1)
                     }
                     override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) {
                         fail("Focus settling request failed. Check saved captures.")
@@ -945,15 +952,16 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         val locks = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
                 if (closed || fired || pending == null) return
-                val state = data.get(CaptureResult.CONTROL_AF_STATE)
+                val actual = resultForActiveCamera(data)
+                val state = actual.get(CaptureResult.CONTROL_AF_STATE)
                 if (useAf && state == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) {
                     fired = true
                     return fail("Autofocus failed. Refocus or choose a fixed distance.")
                 }
                 if (useAf && state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED) return
-                if (focus != null && supportsFocusBracket() && !focusMatches(data,focus!!)) return
-                if (awbLock && data.get(CaptureResult.CONTROL_AWB_LOCK) == false) return
-                if (!oisMatches(data)) return
+                if (focus != null && supportsFocusBracket() && !focusMatches(actual,focus!!)) return
+                if (awbLock && actual.get(CaptureResult.CONTROL_AWB_LOCK) == false) return
+                if (!oisMatches(actual)) return
                 fired = true
                 try {
                     s.stopRepeating()
@@ -990,11 +998,12 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 }
                 override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
                     if (!current()) return
-                    val timestamp = data.get(CaptureResult.SENSOR_TIMESTAMP)
+                    val cameraData = resultForActiveCamera(data)
+                    val timestamp = cameraData.get(CaptureResult.SENSOR_TIMESTAMP)
                         ?: return fail("Still result has no sensor timestamp.")
                     val index = r.tag as? Int ?: return fail("Missing bracket index.")
                     if (index !in indices || timestamp in timestamps || index in paired ||
-                        results.putIfAbsent(timestamp,data) != null) return fail("Duplicate or invalid capture metadata.")
+                        results.putIfAbsent(timestamp,cameraData) != null) return fail("Duplicate or invalid capture metadata.")
                     match(timestamp)
                 }
             }
