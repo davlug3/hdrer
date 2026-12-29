@@ -13,4 +13,5 @@ jobs:
       - run: cmake -S core -B build/regression -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/regression --parallel
       - run: ctest --test-dir build/regression --output-on-failure --no-tests=error
-      - run: sh -n setup.sh mobile/fetch-libraw.sh
+      - run: sh -n mobile/fetch-libraw.sh
+      - run: ruby -c app/platform/configure.rb
