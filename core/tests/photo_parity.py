@@ -190,15 +190,21 @@ def mesh_refinement_test(lib):
     np.testing.assert_allclose(mesh_color,base_color,atol=1)
     np.testing.assert_array_equal(mesh_mask,base_mask)
 
-    nodes[0::2]=3.0
-    nodes[1::2]=-2.0
+    for ry in range(rows):
+        for rx in range(cols):
+            index=(ry*cols+rx)*2
+            nodes[index]=2.0+.01*min(rx*step,proxy_w-1)
+            nodes[index+1]=-1.0+.005*min(ry*step,proxy_h-1)
     for first in range(0,h,37):
         count=min(37,h-first)
         assert lib.hdrer_mesh_warp_rows(
             ptr(source,U8),w,h,w*3,C.byref(field),None,
             w,h,first,count,ptr(mesh_color[first:],U8),ptr(mesh_mask[first:],U8))==0
     yy,xx=np.mgrid[:h,:w].astype(np.float32)
-    expected=cv.remap(source,xx+3.0/scale,yy-2.0/scale,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
+    # A linear displacement field should survive bilinear interpolation
+    # between nodes, including well away from the top-left grid cells.
+    expected=cv.remap(source,xx*1.01+2.0/scale,yy*1.005-1.0/scale,
+                      cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
     np.testing.assert_allclose(mesh_color[40:-40,40:-40],expected[40:-40,40:-40],atol=1)
     assert mesh_mask[100:-100,100:-100].mean()>.95
 
