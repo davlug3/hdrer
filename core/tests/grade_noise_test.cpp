@@ -42,9 +42,9 @@ int main() {
 
     const double error_ratio = after / before;
     const double edge_contrast = (right - left) / 64;
-    std::cout << error_ratio << " " << edge_contrast << '\\n';
+    std::cout << error_ratio << " " << edge_contrast << '\n';
     if (!(error_ratio < .6 && edge_contrast > .49)) {
-        std::cerr << "Grade noise regression failed\\n";
+        std::cerr << "Grade noise regression failed\n";
         return 1;
     }
     return 0;
