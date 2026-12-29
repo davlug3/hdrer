@@ -47,6 +47,21 @@ void main() {
     expect(capabilities.session.kind, 'still-raw');
     expect(capabilities.session.captureWidth, 4000);
     expect(capabilities.session.maxFrames, 7);
+    expect(capabilities.lens, isNull);
+  });
+
+  test('retains metadata for the selected physical or logical lens', () {
+    final lens = {
+      'id': 'rear-tele',
+      'label': 'Telephoto',
+      'focalLengthsMm': [6.0],
+      'apertures': [2.8],
+      'pixelWidth': 4000,
+      'pixelHeight': 3000,
+    };
+    final capabilities = CameraCapabilities.fromMap(sample(), lens: lens);
+    expect(capabilities.lens?['id'], 'rear-tele');
+    expect(capabilities.lens?['pixelWidth'], 4000);
   });
 
   test('accepts iOS JPEG session profile', () {
