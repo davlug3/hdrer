@@ -59,7 +59,9 @@ struct RawProfile {
     for (int i = 0; i < 4; ++i) {
       sensor.black_level[i] = float(d.color.black + d.color.cblack[i]);
       const unsigned channel_white =
-          d.color.linear_max[i] && d.color.linear_max[i] < white
+          d.color.linear_max[i] &&
+                  d.color.linear_max[i] > sensor.black_level[i] &&
+                  d.color.linear_max[i] < white
               ? d.color.linear_max[i] : white;
       sensor.white_level[i] = float(channel_white);
     }
