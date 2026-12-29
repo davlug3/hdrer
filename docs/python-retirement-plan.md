@@ -49,6 +49,13 @@ Every existing supported processing capability must have a native implementation
 - Memory ceilings, cancellation, scratch cleanup and thermal behavior are tested on target devices.
 - No feature is removed as a shortcut. Do not tag a release until all gates pass.
 
+## Platform validation status
+
+- Android CI and Android ARM64 native cross-compilation remain active.
+- iOS CI is temporarily deferred: the Flutter iOS workflow is manual-dispatch only, and the iOS ARM64 native cross-compile job is paused. The workflow remains available for an explicit validation run when iOS work resumes.
+- macOS portable-core parity remains active; it is a host-platform C++ test, not iOS validation.
+- This is a scheduling deferral, not a reduction in supported platforms or a waiver of the iOS exit gate. iOS builds and device qualification remain required before Python retirement or release.
+
 ## Current known gap
 
 `core/README.md` explicitly describes the native module as not feature-equivalent to the Python reference. It identifies remaining work in RAW/project workflows, rotational projection, graph-cut/multiband composition, diagnostics and advanced registration/refinement. These are migration tasks, not approved feature removals.
