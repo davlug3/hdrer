@@ -614,6 +614,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             info = manager.getCameraCharacteristics(id)
             val physicalId = requestedPhysicalCameraId
             if (physicalId != null) {
+                require(captureFormat == ImageFormat.JPEG) { "Physical-lens routing currently supports JPEG only; use the logical camera for RAW DNG." }
                 require(Build.VERSION.SDK_INT >= 28) { "Physical lens routing requires Android 9 or newer." }
                 require(physicalId in info.physicalCameraIds) { "Selected physical lens is not part of this logical camera." }
                 manager.getCameraCharacteristics(physicalId)
