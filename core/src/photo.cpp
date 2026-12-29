@@ -442,7 +442,7 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
                 double fx_d=std::min(double(rx)*step,double(ga.cols-1));
                 size_t idx=size_t(ry)*cols*2+rx*2;
                 // Sample flow in a 5x5 neighborhood around (fx_d, fy_d) in proxy space.
-                int px=int(std::round(fx_d/scale)),py=int(std::round(fy_d/scale));
+                int px=int(std::round(fx_d)),py=int(std::round(fy_d));
                 if(px<0||px>=ga.cols||py<0||py>=ga.rows){nodes[idx]=0;nodes[idx+1]=0;continue;}
                 std::vector<float> dxs,dys;
                 for(int dy=-2;dy<=2;++dy)for(int dx=-2;dx<=2;++dx){
