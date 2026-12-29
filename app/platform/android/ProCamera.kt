@@ -189,6 +189,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var analysisEnabled = false
     private var analysisW = 0
     private var analysisH = 0
+    @Volatile private var analysisMeanLuma = 0.0
+    @Volatile private var analysisHistogram = IntArray(16)
     private var surface: Surface? = null
     private var pending: MethodChannel.Result? = null
     private val ioThread = HandlerThread("HDRer capture I/O", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
@@ -370,7 +372,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         "analysisStream" to mapOf(
                             "enabled" to analysisEnabled,
                             "width" to analysisW,
-                            "height" to analysisH
+                            "height" to analysisH,
+                            "meanLuma" to analysisMeanLuma,
+                            "lumaHistogram" to analysisHistogram.toList()
                         )
                     ))
                 }
@@ -635,7 +639,37 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     ImageFormat.YUV_420_888, 2).also { analysis ->
                     analysis.setOnImageAvailableListener({ source ->
                         if (!closed) try {
-                            source.acquireLatestImage()?.close()
+                            val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                            frame.use { image ->
+                                val plane = image.planes.firstOrNull() ?: return@use
+                                val buffer = plane.buffer
+                                val rowStride = plane.rowStride
+                                val pixelStride = plane.pixelStride
+                                val stepX = maxOf(1, image.width / 128)
+                                val stepY = maxOf(1, image.height / 96)
+                                val histogram = IntArray(16)
+                                var total = 0L
+                                var count = 0
+                                var y = 0
+                                while (y < image.height) {
+                                    var x = 0
+                                    while (x < image.width) {
+                                        val index = y * rowStride + x * pixelStride
+                                        if (index < buffer.limit()) {
+                                            val value = buffer.get(index).toInt() and 0xff
+                                            histogram[value / 16]++
+                                            total += value
+                                            count++
+                                        }
+                                        x += stepX
+                                    }
+                                    y += stepY
+                                }
+                                if (count > 0) {
+                                    analysisMeanLuma = total.toDouble() / count
+                                    analysisHistogram = histogram
+                                }
+                            }
                         } catch (_: Exception) { /* Analysis is optional; capture remains independent. */ }
                     }, worker)
                 }
