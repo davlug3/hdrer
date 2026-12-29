@@ -763,6 +763,10 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     final lens = cameraCapabilities?.lens;
     if (lens == null) return null;
     final details = <String>[];
+    final physicalIds = lens['physicalCameraIds'];
+    if (physicalIds is List && physicalIds.isNotEmpty) {
+      details.add('${physicalIds.length} physical modules');
+    }
     final type = lens['deviceType'];
     if (type is String && type.isNotEmpty) {
       final label = type.split('.').last
