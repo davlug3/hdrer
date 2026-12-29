@@ -80,8 +80,7 @@ Run `sh mobile/fetch-libraw.sh` from the repository root before configuring eith
 
 For desktop testing use CMake options `-DHDRER_SHARED=ON -DHDRER_WITH_OPENCV=ON -DHDRER_WITH_LIBRAW=ON -DHDRER_BUNDLED_LIBRAW=ON`. Omit the bundled option to use pkg-config libraw_r. Keep OpenCV 5.1.
 
-- Run `python core/tests/raw_project.py /path/to/libhdrer_core.so` for synthetic DNG brackets, masks, rotation, stacks, cancellation, integrity and a two-angle panorama.
-- Run `python core/tests/raw_camera.py /path/to/libhdrer_core.so /path/to/iss030e122639.NEF native/hdrer-raw-decode` with the [rawpy Nikon D3S sample](https://github.com/letmaik/rawpy/blob/main/test/iss030e122639.NEF). This checks development against the Termux reference using a repeated single capture. It does not establish real bracket or panorama quality.
+Run native C++ regression tests with `cmake -S core -B build/core -DHDRER_WITH_OPENCV=ON -DHDRER_WITH_LIBRAW=ON -DHDRER_BUNDLED_LIBRAW=ON`, then `cmake --build build/core --parallel` and `ctest --test-dir build/core --output-on-failure`. The historical Python RAW fixtures are not part of the supported test workflow; equivalent native end-to-end RAW fixture coverage remains in progress.
 
 For the additional camera checks, substitute the matching original from [raw.pixls.us](https://raw.pixls.us/) using the sample ID above. Sony ILCE-7S sample 1582 lacks aperture data and tests rejection. The test verifies the file SHA-256 before decoding. It checks dimensions, decoder selection and the 95th percentile of absolute channel error on sampled midtones after daylight gain normalization. The threshold is 0.002 on a 0–1 scale. Samples remain outside the repository.
 
