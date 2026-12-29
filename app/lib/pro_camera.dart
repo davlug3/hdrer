@@ -865,7 +865,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 final modules = (camerasAvailable.cast<Map>().firstWhere(
                   (lens) => lens['id'] == s.cameraId,
                   orElse: () => <Object?, Object?>{},
-                )['physicalCameras'] as List).whereType<Map>().toList();
+                )['physicalCameras'] as List).whereType<Map>()
+                    .where((module) => module['supportsManualControls'] == true).toList();
                 return DropdownButton<String?>(
                   isExpanded: true,
                   value: s.physicalCameraId,
