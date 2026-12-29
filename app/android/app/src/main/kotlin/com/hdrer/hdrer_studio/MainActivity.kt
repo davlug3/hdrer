@@ -619,6 +619,22 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 require(Build.VERSION.SDK_INT >= 28) { "Physical lens routing requires Android 9 or newer." }
                 require(physicalId in logicalInfo.physicalCameraIds) { "Selected physical lens is not part of this logical camera." }
                 info = manager.getCameraCharacteristics(physicalId)
+                val physicalCaps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+                require(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in physicalCaps) {
+                    "Selected physical lens does not expose manual sensor controls."
+                }
+                val physicalKeys = info.availableCaptureRequestKeys ?: emptyList()
+                val requiredKeys = listOf(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    CaptureRequest.SENSOR_EXPOSURE_TIME,
+                    CaptureRequest.SENSOR_SENSITIVITY,
+                    CaptureRequest.SENSOR_FRAME_DURATION,
+                    CaptureRequest.CONTROL_AWB_MODE,
+                    CaptureRequest.CONTROL_AF_MODE
+                )
+                require(requiredKeys.all { it in physicalKeys }) {
+                    "Selected physical lens does not expose the required manual camera controls."
+                }
             }
             val streamInfo = info
             sensorAngle = streamInfo.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
@@ -803,6 +819,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         val physicalId = requestedPhysicalCameraId
         if (physicalId != null) {
             require(Build.VERSION.SDK_INT >= 28) { "Physical camera controls require Android 9 or newer." }
+            require(key in (info.availableCaptureRequestKeys ?: emptyList())) {
+                "Selected physical lens does not support ${key.name}."
+            }
             builder.setPhysicalCameraKey(key, value, physicalId)
         } else {
             builder.set(key, value)
