@@ -305,7 +305,25 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             else -> "External"
         }
         val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString("/") ?: "?"
-        mapOf("id" to id, "label" to "$facing · $focal mm · camera $id")
+        val sensor = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val pixels = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        val apertures = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList() ?: emptyList()
+        val focusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+        val focalLengths = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList() ?: emptyList()
+        val physicalIds = if (Build.VERSION.SDK_INT >= 28) c.physicalCameraIds.sorted() else emptyList()
+        mapOf(
+            "id" to id,
+            "label" to "$facing · $focal mm · camera $id",
+            "facing" to facing.lowercase(),
+            "focalLengthsMm" to focalLengths,
+            "apertures" to apertures,
+            "sensorWidthMm" to (sensor?.width ?: 0f),
+            "sensorHeightMm" to (sensor?.height ?: 0f),
+            "pixelWidth" to (pixels?.width ?: 0),
+            "pixelHeight" to (pixels?.height ?: 0),
+            "minimumFocusDiopters" to focusDistance,
+            "physicalCameraIds" to physicalIds
+        )
     }
     private fun validateExposure(gain: Int, time: Long) {
         val isos = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
