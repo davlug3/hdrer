@@ -611,15 +611,16 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 ids.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
                 else null
             if (id == null) return fail("Selected camera cannot capture the requested manual format.")
-            info = manager.getCameraCharacteristics(id)
+            val logicalInfo = manager.getCameraCharacteristics(id)
+            info = logicalInfo
             val physicalId = requestedPhysicalCameraId
             if (physicalId != null) {
                 require(captureFormat == ImageFormat.JPEG) { "Physical-lens routing currently supports JPEG only; use the logical camera for RAW DNG." }
                 require(Build.VERSION.SDK_INT >= 28) { "Physical lens routing requires Android 9 or newer." }
-                require(physicalId in info.physicalCameraIds) { "Selected physical lens is not part of this logical camera." }
-                manager.getCameraCharacteristics(physicalId)
+                require(physicalId in logicalInfo.physicalCameraIds) { "Selected physical lens is not part of this logical camera." }
+                info = manager.getCameraCharacteristics(physicalId)
             }
-            val streamInfo = requestedPhysicalCameraId?.let { manager.getCameraCharacteristics(it) } ?: info
+            val streamInfo = info
             sensorAngle = streamInfo.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             minFocus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
             val map = streamInfo.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
@@ -798,6 +799,16 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         } catch (e: Exception) { fail(e.message ?: "Camera unavailable.") }
     }
 
+    private fun <T> setCameraKey(builder: CaptureRequest.Builder, key: CaptureRequest.Key<T>, value: T) {
+        val physicalId = requestedPhysicalCameraId
+        if (physicalId != null) {
+            require(Build.VERSION.SDK_INT >= 28) { "Physical camera controls require Android 9 or newer." }
+            builder.setPhysicalCameraKey(key, value, physicalId)
+        } else {
+            builder.set(key, value)
+        }
+    }
+
     private fun request(time: Long, still: Boolean, gain: Int = iso, index: Int? = null,
                         trigger: Int = CaptureRequest.CONTROL_AF_TRIGGER_IDLE): CaptureRequest {
         val kind = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
@@ -809,36 +820,36 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 set(CaptureRequest.JPEG_ORIENTATION,when (orientation) { 6 -> 90; 3 -> 180; 8 -> 270; else -> 0 })
             }
             if (autoExposure) {
-                set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON)
-                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,evIndex)
+                setCameraKey(this, CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON)
+                setCameraKey(this, CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,evIndex)
             } else {
-                set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF)
-                set(CaptureRequest.SENSOR_EXPOSURE_TIME,time)
-                set(CaptureRequest.SENSOR_SENSITIVITY,gain)
+                setCameraKey(this, CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF)
+                setCameraKey(this, CaptureRequest.SENSOR_EXPOSURE_TIME,time)
+                setCameraKey(this, CaptureRequest.SENSOR_SENSITIVITY,gain)
                 val maxDuration = info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!
-                set(CaptureRequest.SENSOR_FRAME_DURATION,minOf(maxDuration,maxOf(time,33333333L)))
+                setCameraKey(this, CaptureRequest.SENSOR_FRAME_DURATION,minOf(maxDuration,maxOf(time,33333333L)))
             }
-            set(CaptureRequest.CONTROL_AWB_MODE,awbMode)
-            if (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) set(CaptureRequest.CONTROL_AWB_LOCK,awbLock)
-            aperture?.let { set(CaptureRequest.LENS_APERTURE,it) }
+            setCameraKey(this, CaptureRequest.CONTROL_AWB_MODE,awbMode)
+            if (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) setCameraKey(this, CaptureRequest.CONTROL_AWB_LOCK,awbLock)
+            aperture?.let { setCameraKey(this, CaptureRequest.LENS_APERTURE,it) }
             // EIS is separate from OIS. Disable EIS even on RAW lenses
             // without optical stabilization, when the control is advertised.
             if (canDisableVideoStabilization())
-                set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                setCameraKey(this, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
             if (CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF in
                 (info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()) &&
                 info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE) == true)
-                set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,if (ois) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                setCameraKey(this, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,if (ois) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
             if (captureFormat == ImageFormat.JPEG && zoom > 1f) {
                 val active = requireNotNull(info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
                 val w = (active.width()/zoom).toInt().coerceAtLeast(2)
                 val h = (active.height()/zoom).toInt().coerceAtLeast(2)
                 val left = active.left + (active.width()-w)/2
                 val top = active.top + (active.height()-h)/2
-                set(CaptureRequest.SCALER_CROP_REGION,Rect(left,top,left+w,top+h))
+                setCameraKey(this, CaptureRequest.SCALER_CROP_REGION,Rect(left,top,left+w,top+h))
             }
             if (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
-                set(CaptureRequest.FLASH_MODE,if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                setCameraKey(this, CaptureRequest.FLASH_MODE,if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
             if (focus == null) {
                 val modes = info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
                 val af = when {
@@ -846,12 +857,12 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     CaptureRequest.CONTROL_AF_MODE_AUTO in modes -> CaptureRequest.CONTROL_AF_MODE_AUTO
                     else -> CaptureRequest.CONTROL_AF_MODE_OFF
                 }
-                set(CaptureRequest.CONTROL_AF_MODE, af)
-                if (af != CaptureRequest.CONTROL_AF_MODE_OFF) set(CaptureRequest.CONTROL_AF_TRIGGER, trigger)
+                setCameraKey(this, CaptureRequest.CONTROL_AF_MODE, af)
+                if (af != CaptureRequest.CONTROL_AF_MODE_OFF) setCameraKey(this, CaptureRequest.CONTROL_AF_TRIGGER, trigger)
             }
             focus?.let {
-                set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF)
-                set(CaptureRequest.LENS_FOCUS_DISTANCE,it)
+                setCameraKey(this, CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF)
+                setCameraKey(this, CaptureRequest.LENS_FOCUS_DISTANCE,it)
             }
         }.build()
     }
