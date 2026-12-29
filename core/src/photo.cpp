@@ -417,14 +417,18 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
     try{
         // proxy() already returns CLAHE-normalized single-channel grayscale.
         cv::Mat sa,sb,ga=proxy(view(source,sw,sh,ss),sa),gb=proxy(view(target,tw,th,ts),sb);
+        // A step-spaced grid must cover the complete proxy. Reject undersized
+        // caller buffers rather than silently applying local correction to only
+        // the top-left portion of the frame.
+        if(!field->nodes ||
+           double(cols-1)*step+1e-6 < ga.cols-1 ||
+           double(rows-1)*step+1e-6 < ga.rows-1)return HDRER_INVALID_ARGUMENT;
         cv::Mat flow;
         cv::calcOpticalFlowFarneback(ga,gb,flow,0.5,3,21,4,7,1.5,0);
         // Flow goes from target (gb) coordinates to source (ga) sampling coords.
-        // Build node grid over the full-resolution image, mapped to proxy space.
-        // The proxy is uniformly scaled to a longest edge of at most 1400px.
-        // Store proxy pixels per full-resolution pixel for mesh sampling.
+        // Nodes are placed on a step-spaced proxy grid starting at the origin.
+        // The final row/column may extend past the proxy and is edge-clamped.
         const double scale=std::min(1.,1400./std::max(sw,sh));
-        if(!field->nodes)return HDRER_INVALID_ARGUMENT;
         field->cols=cols;field->rows=rows;field->scale=scale;field->step=step;
         // Caller owns cols*rows*2 writable floats for (dx,dy) proxy offsets.
         float* nodes=const_cast<float*>(field->nodes);
@@ -485,6 +489,23 @@ extern "C" hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,u
         uint32_t top=first?first-1:0,bottom=std::min(th,first+rows+1);
         cv::Mat color,valid(int(bottom-top),int(tw),CV_8U);
         cv::Mat inv=H.inv();
+        auto sample_mesh=[&](double px,double py,float& dx,float& dy){
+            double gx=std::max(0.,std::min(double(field->cols-1),px/field->step));
+            double gy=std::max(0.,std::min(double(field->rows-1),py/field->step));
+            uint32_t x0=uint32_t(std::floor(gx)),y0=uint32_t(std::floor(gy));
+            uint32_t x1=std::min(field->cols-1,x0+1),y1=std::min(field->rows-1,y0+1);
+            double tx=gx-x0,ty=gy-y0;
+            auto node=[&](uint32_t x,uint32_t y,int component){
+                float v=field->nodes[(size_t(y)*field->cols+x)*2+component];
+                return std::isfinite(v)?double(v):0.;
+            };
+            for(int component=0;component<2;++component){
+                double a=node(x0,y0,component)*(1-tx)+node(x1,y0,component)*tx;
+                double b=node(x0,y1,component)*(1-tx)+node(x1,y1,component)*tx;
+                double value=a*(1-ty)+b*ty;
+                if(component==0)dx=float(value);else dy=float(value);
+            }
+        };
         for(uint32_t y=0;y<bottom-top;++y){
             uint32_t fy=top+y;
             auto* p=valid.ptr<uint8_t>(int(y));
@@ -496,12 +517,8 @@ extern "C" hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,u
                 if(!std::isfinite(xx)||!std::isfinite(yy)){p[x]=0;continue;}
                 // Sample mesh at proxy location.
                 double px=xx*field->scale, py=yy*field->scale;
-                int nx=int(std::round(px/field->step)),ny=int(std::round(py/field->step));
                 float dx=0,dy=0;
-                if(nx>=0&&nx<int(field->cols)&&ny>=0&&ny<int(field->rows)){
-                    size_t idx=size_t(ny)*field->cols*2+nx*2;
-                    dx=field->nodes[idx];dy=field->nodes[idx+1];
-                }
+                sample_mesh(px,py,dx,dy);
                 // Apply mesh displacement in full-resolution coordinates.
                 xx+=double(dx)/field->scale; yy+=double(dy)/field->scale;
                 if(xx>=-.5&&yy>=-.5&&xx<double(sw)-.5&&yy<double(sh)-.5)p[x]=255;
@@ -521,12 +538,8 @@ extern "C" hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,u
                 double xx=(Hinv.at<double>(0,0)*x+Hinv.at<double>(0,1)*fy+Hinv.at<double>(0,2))/z;
                 double yy=(Hinv.at<double>(1,0)*x+Hinv.at<double>(1,1)*fy+Hinv.at<double>(1,2))/z;
                 double px=xx*field->scale,py=yy*field->scale;
-                int nx=int(std::round(px/field->step)),ny=int(std::round(py/field->step));
                 float dx=0,dy=0;
-                if(nx>=0&&nx<int(field->cols)&&ny>=0&&ny<int(field->rows)){
-                    size_t idx=size_t(ny)*field->cols*2+nx*2;
-                    dx=field->nodes[idx];dy=field->nodes[idx+1];
-                }
+                sample_mesh(px,py,dx,dy);
                 xx+=double(dx)/field->scale;yy+=double(dy)/field->scale;
                 pmx[x]=float(xx);pmy[x]=float(yy);
             }
