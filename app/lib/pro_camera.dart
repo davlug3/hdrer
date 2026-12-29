@@ -104,6 +104,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         generation++;
         channel = null;
         sensor = null;
+        cameraCapabilities = null;
         busy = false;
         focusReticle = null;
         status = 'Opening camera…';
@@ -119,7 +120,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   String isoCustom = '100, 200, 400';
   String focusCustom = '0.1, 0.5, 0.9';
 
-  double get maxZoom => (capabilities['maxZoom'] as num?)?.toDouble() ?? 1;
+  double get maxZoom => cameraCapabilities?.maxZoom ??
+      (capabilities['maxZoom'] as num?)?.toDouble() ?? 1;
   List<int> get awbModes => (capabilities['awbModes'] as List? ?? const [])
       .whereType<num>()
       .map((v) => v.toInt())
@@ -131,7 +133,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   int get evMin => (capabilities['evMin'] as num?)?.toInt() ?? 0;
   int get evMax => (capabilities['evMax'] as num?)?.toInt() ?? 0;
   double get evStep => (capabilities['evStep'] as num?)?.toDouble() ?? 0;
-  bool supports(String key) => capabilities[key] == true;
+  bool supports(String key) =>
+      cameraCapabilities?.supports(key) ?? capabilities[key] == true;
 
   CameraSettings get s => widget.settings;
   bool busy = false, closed = false;
