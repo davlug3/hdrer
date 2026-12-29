@@ -56,11 +56,16 @@ private final class Finder: UIView {
     }
 }
 
-private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCaptureDelegate {
+private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCaptureDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let finder: Finder
     private let channel: FlutterMethodChannel
     private let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
+    private let analysisOutput = AVCaptureVideoDataOutput()
+    private let analysisQueue = DispatchQueue(label: "hdrer.camera.analysis", qos: .userInitiated)
+    private let analysisLock = NSLock()
+    private var analysisStats: [String: Any] = [:]
+    private var analysisEnabled = false
     private let queue = DispatchQueue(label: "hdrer.camera")
     private var camera: AVCaptureDevice?
     private var raw: OSType?
@@ -94,7 +99,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             }
             let rotation = self.finder.rotation
             switch call.method {
-            case "monitor": result(previewMonitorTelemetry())
+            case "monitor": result(previewMonitorTelemetry().merging(self.analysisTelemetry()) { _, new in new })
             case "cameras":
                 let format = (call.arguments as? [String: Any])?["format"] as? String ?? "dng"
                 self.queue.async {
@@ -164,6 +169,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     private func stop() {
         closed = true
         if let reply = completion { completion = nil; error(reply, "Capture interrupted.") }
+        analysisOutput.setSampleBufferDelegate(nil, queue: nil)
         if session.isRunning { session.stopRunning() }
     }
     private func start(_ selected: String?, _ reply: @escaping FlutterResult) {
@@ -178,6 +184,20 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         guard session.canAddOutput(output) else { error(reply, "Photo output unavailable."); return }
         session.addOutput(output)
         let format = device.activeFormat
+        // Ask AVFoundation to add a low-latency YUV analysis output to this
+        // exact still-capture session. Keep photo capture available if the
+        // device rejects the additional stream.
+        analysisOutput.alwaysDiscardsLateVideoFrames = true
+        analysisOutput.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        ]
+        if session.canAddOutput(analysisOutput) {
+            session.addOutput(analysisOutput)
+            analysisOutput.setSampleBufferDelegate(self, queue: analysisQueue)
+            analysisEnabled = true
+        } else {
+            analysisEnabled = false
+        }
         if #available(iOS 16.0, *) {
             if let largest = format.supportedMaxPhotoDimensions.max(by: {
                 Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height)
@@ -207,7 +227,12 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                 "previewHeight": Int(dimensions.height),
                 "captureWidth": Int(dimensions.width),
                 "captureHeight": Int(dimensions.height),
-                "maxFrames": min(7, output.maxBracketedCapturePhotoCount)
+                "maxFrames": min(7, output.maxBracketedCapturePhotoCount),
+                "analysis": [
+                    "enabled": analysisEnabled,
+                    "width": analysisEnabled ? Int(dimensions.width) : 0,
+                    "height": analysisEnabled ? Int(dimensions.height) : 0
+                ]
             ],
             "minIso": Int(ceil(format.minISO)), "maxIso": Int(floor(format.maxISO)),
             "minNs": Int64(ceil(format.minExposureDuration.seconds * 1e9)),
@@ -349,6 +374,55 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         files.removeAll()
         folder = target
         output.capturePhoto(with: settings, delegate: self)
+    }
+
+    private func analysisTelemetry() -> [String: Any] {
+        analysisLock.lock()
+        defer { analysisLock.unlock() }
+        return ["analysisStream": [
+            "enabled": analysisEnabled,
+            "width": analysisStats["width"] ?? 0,
+            "height": analysisStats["height"] ?? 0,
+            "meanLuma": analysisStats["meanLuma"] ?? 0,
+            "lumaHistogram": analysisStats["lumaHistogram"] ?? [Int](repeating: 0, count: 16)
+        ]]
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        guard output === analysisOutput,
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return }
+        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        let stepX = max(1, width / 128)
+        let stepY = max(1, height / 96)
+        var histogram = [Int](repeating: 0, count: 16)
+        var total = 0
+        var count = 0
+        var y = 0
+        while y < height {
+            var x = 0
+            while x < width {
+                let value = Int(bytes[y * stride + x])
+                histogram[min(15, value / 16)] += 1
+                total += value
+                count += 1
+                x += stepX
+            }
+            y += stepY
+        }
+        analysisLock.lock()
+        analysisStats = [
+            "width": width, "height": height,
+            "meanLuma": count == 0 ? 0 : Double(total) / Double(count),
+            "lumaHistogram": histogram
+        ]
+        analysisLock.unlock()
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
