@@ -16,6 +16,7 @@ class CameraCapabilities {
     required this.maxZoom,
     required this.features,
     required this.session,
+    this.lens,
   });
 
   final int schemaVersion;
@@ -30,10 +31,13 @@ class CameraCapabilities {
   final double maxZoom;
   final Map<String, bool> features;
   final CameraSessionProfile session;
+  final Map<Object?, Object?>? lens;
 
   bool supports(String feature) => features[feature] == true;
 
-  factory CameraCapabilities.fromMap(Map<Object?, Object?> data) {
+  factory CameraCapabilities.fromMap(
+    Map<Object?, Object?> data, {Map<Object?, Object?>? lens}
+  ) {
     int integer(String key) {
       final value = data[key];
       if (value is! num || !value.isFinite) {
@@ -103,6 +107,7 @@ class CameraCapabilities {
       maxZoom: maxZoom,
       features: Map.unmodifiable(features),
       session: CameraSessionProfile.fromMap(rawSession),
+      lens: lens == null ? null : Map.unmodifiable(lens),
     );
   }
 }
