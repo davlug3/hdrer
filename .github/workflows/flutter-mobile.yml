@@ -19,8 +19,11 @@ jobs:
           cache: gradle
           cache-dependency-path: |
             app/pubspec.lock
-            app/platform/configure.py
+            app/platform/configure.rb
             .github/workflows/flutter-mobile.yml
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -51,7 +54,7 @@ jobs:
           HDRER_ANDROID_RELEASE: ${{ steps.signing.outputs.available == 'true' && '1' || '0' }}
         run: |
           flutter create --empty --platforms=android --org com.hdrer --project-name hdrer_studio --no-pub .
-          python platform/configure.py android
+          ruby platform/configure.rb android
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
