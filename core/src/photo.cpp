@@ -423,17 +423,12 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
         cv::calcOpticalFlowFarneback(ga,gb,flow,0.5,3,21,4,7,1.5,0);
         // Flow goes from target (gb) coordinates to source (ga) sampling coords.
         // Build node grid over the full-resolution image, mapped to proxy space.
-        double scale=double(std::max(ga.rows,ga.cols))/1400.; // proxy/full ratio
-        field->cols=cols;field->rows=rows;field->scale=scale;field->step=step;
-        size_t nnodes=size_t(cols)*rows;
-        // nodes: cols*rows * 2 floats (dx, dy in proxy coords)
-        field->nodes=nullptr; // caller provides buffer; we fill via field pointer
-        // Actually field->nodes is caller-owned const pointer; we can't write to it.
-        // Return error: caller must pre-allocate nodes buffer.
-        // Instead, fill via a temporary and require caller buffer size.
-        // Simplest: require field->nodes to point to caller-allocated buffer of
-        // at least nnodes*2 floats.
+        // The proxy is uniformly scaled to a longest edge of at most 1400px.
+        // Store proxy pixels per full-resolution pixel for mesh sampling.
+        const double scale=std::min(1.,1400./std::max(sw,sh));
         if(!field->nodes)return HDRER_INVALID_ARGUMENT;
+        field->cols=cols;field->rows=rows;field->scale=scale;field->step=step;
+        // Caller owns cols*rows*2 writable floats for (dx,dy) proxy offsets.
         float* nodes=const_cast<float*>(field->nodes);
         size_t trusted=0;
         float total_mag=0;
