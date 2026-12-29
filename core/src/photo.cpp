@@ -492,9 +492,9 @@ extern "C" hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,u
             auto* p=valid.ptr<uint8_t>(int(y));
             for(uint32_t x=0;x<tw;++x){
                 // Map output pixel to source via inverse global transform.
-                double z=inv.at<double>(2,0)*x+inv.at<double>(2,1)*y+inv.at<double>(2,2);
-                double xx=(inv.at<double>(0,0)*x+inv.at<double>(0,1)*y+inv.at<double>(0,2))/z;
-                double yy=(inv.at<double>(1,0)*x+inv.at<double>(1,1)*y+inv.at<double>(1,2))/z;
+                double z=inv.at<double>(2,0)*x+inv.at<double>(2,1)*fy+inv.at<double>(2,2);
+                double xx=(inv.at<double>(0,0)*x+inv.at<double>(0,1)*fy+inv.at<double>(0,2))/z;
+                double yy=(inv.at<double>(1,0)*x+inv.at<double>(1,1)*fy+inv.at<double>(1,2))/z;
                 if(!std::isfinite(xx)||!std::isfinite(yy)){p[x]=0;continue;}
                 // Sample mesh at proxy location.
                 double px=xx*field->scale, py=yy*field->scale;
@@ -519,9 +519,9 @@ extern "C" hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,u
             uint32_t fy=first+y;
             auto* pmx=mx.ptr<float>(int(y));auto* pmy=my.ptr<float>(int(y));
             for(uint32_t x=0;x<tw;++x){
-                double z=Hinv.at<double>(2,0)*x+Hinv.at<double>(2,1)*y+Hinv.at<double>(2,2);
-                double xx=(Hinv.at<double>(0,0)*x+Hinv.at<double>(0,1)*y+Hinv.at<double>(0,2))/z;
-                double yy=(Hinv.at<double>(1,0)*x+Hinv.at<double>(1,1)*y+Hinv.at<double>(1,2))/z;
+                double z=Hinv.at<double>(2,0)*x+Hinv.at<double>(2,1)*fy+Hinv.at<double>(2,2);
+                double xx=(Hinv.at<double>(0,0)*x+Hinv.at<double>(0,1)*fy+Hinv.at<double>(0,2))/z;
+                double yy=(Hinv.at<double>(1,0)*x+Hinv.at<double>(1,1)*fy+Hinv.at<double>(1,2))/z;
                 double px=xx*field->scale,py=yy*field->scale;
                 int nx=int(std::round(px/field->step)),ny=int(std::round(py/field->step));
                 float dx=0,dy=0;
@@ -536,7 +536,7 @@ extern "C" hdrer_status hdrer_mesh_warp_rows(const uint8_t* source,uint32_t sw,u
         cv::remap(view(source,sw,sh,ss),color,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
         for(uint32_t y=0;y<rows;++y){
             std::memcpy(bgr+size_t(y)*tw*3,color.ptr(y),size_t(tw)*3);
-            std::memcpy(mask+size_t(y)*tw,valid.ptr(y),tw);
+            std::memcpy(mask+size_t(y)*tw,valid.ptr(int(first-top+y)),tw);
         }
         return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
