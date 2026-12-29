@@ -85,7 +85,7 @@ when "android"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DOpenCV_DIR=${android.rootProject.projectDir.parentFile.parentFile}/mobile/vendor/android/OpenCV-android-sdk/sdk/native/jni", "-DANDROID_STL=c++_shared")
+                arguments += listOf("-DOpenCV_DIR=${rootProject.projectDir.parentFile.parentFile}/mobile/vendor/android/OpenCV-android-sdk/sdk/native/jni", "-DANDROID_STL=c++_shared")
             }
         }})
     s.sub!("minSdk = flutter.minSdkVersion", "minSdk = 26")
@@ -148,7 +148,7 @@ when "ios"
     s.sub!(target, target + "\n  pod 'HDRerCore', :path => '../..'")
   end
   s.gsub!(/^#?\s*platform :ios,.*$/, "platform :ios, '16.0'")
-  s = "platform :ios, '16.0'\n" unless s.include?("platform :ios,")
+  s = "platform :ios, '16.0'\n"  + s unless s.include?("platform :ios,")
   write(podfile, s)
 
   symbols = %w[
