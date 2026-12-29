@@ -100,14 +100,16 @@ hdrer_status hdrer_register_auto(const uint8_t* source,uint32_t sw,uint32_t sh,s
 
 /* Mesh-based local displacement field.
  * Computes dense optical flow between source and target on reduced proxies,
- * then aggregates into a grid of float2 displacement vectors (dx, dy) in
- * proxy-coordinate space. The field is caller-owned and must remain valid
- * for all hdrer_mesh_warp_rows calls.
+ * then aggregates into a caller-owned float2 grid (dx,dy) in proxy pixels.
+ * Grid nodes start at proxy origin and are spaced by step; cols/rows must
+ * cover the complete proxy (ceil((dimension-1)/step)+1 nodes per axis).
+ * The final node may lie beyond the proxy edge and is edge-clamped.
+ * The field must remain valid for all hdrer_mesh_warp_rows calls.
  *
- * cols,rows: grid dimensions (must be >= 2). step: node spacing in proxy
- * pixels (default 24). scale: proxy scale relative to full resolution.
- * Returns info->model=6 (optical flow), info->inliers=number of trusted
- * nodes, info->median_error_proxy_px=median flow magnitude.
+ * scale: proxy scale relative to full resolution. Warping bilinearly
+ * interpolates the step-spaced grid; unsupported nodes contribute zero.
+ * Returns info->model=6, info->inliers=trusted node count, and
+ * info->median_error_proxy_px=mean trusted flow magnitude (legacy field name).
  */
 typedef struct hdrer_mesh_field {
     uint32_t cols, rows;
