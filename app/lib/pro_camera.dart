@@ -278,7 +278,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       );
       if (closed || !mounted) return;
       if (data == null) throw StateError('Camera did not report capabilities.');
-      final negotiated = CameraCapabilities.fromMap(data);
+      final selectedLens = options.cast<Map>().firstWhere(
+        (option) => option['id'] == selected,
+        orElse: () => <Object?, Object?>{},
+      );
+      final negotiated = CameraCapabilities.fromMap(
+        data,
+        lens: selectedLens.isEmpty ? null : selectedLens.cast<Object?, Object?>(),
+      );
       final limits = SensorLimits.fromMap(data);
       cameraCapabilities = negotiated;
       capabilities = data;
