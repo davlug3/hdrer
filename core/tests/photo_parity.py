@@ -166,6 +166,11 @@ def mesh_refinement_test(lib):
     assert info.model==6 and info.inliers>0
     assert np.isfinite(nodes).all()
     assert np.max(np.abs(nodes))<100
+    # Mesh estimation and interpolation must share step-spaced coordinates.
+    # A pure translation should remain spatially coherent across the grid.
+    vectors=nodes.reshape(rows,cols,2)
+    interior=vectors[1:-1,1:-1]
+    assert np.max(np.std(interior,axis=(0,1)))<1.25, np.std(interior,axis=(0,1))
 
     # Zero local offsets must match the global transform for every strip.
     # Then a constant non-zero field must move pixels across the entire frame,
