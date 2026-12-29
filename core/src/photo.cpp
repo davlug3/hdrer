@@ -424,7 +424,7 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
            double(cols-1)*step+1e-6 < ga.cols-1 ||
            double(rows-1)*step+1e-6 < ga.rows-1)return HDRER_INVALID_ARGUMENT;
         cv::Mat flow;
-        cv::calcOpticalFlowFarneback(ga,gb,flow,0.5,3,21,4,7,1.5,0);
+        cv::calcOpticalFlowFarneback(gb,ga,flow,0.5,3,21,4,7,1.5,0);
         // Flow goes from target (gb) coordinates to source (ga) sampling coords.
         // Nodes are placed on a step-spaced proxy grid starting at the origin.
         // The final row/column may extend past the proxy and is edge-clamped.
