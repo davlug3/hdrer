@@ -260,6 +260,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         return;
       }
       s.format = format;
+      if (format != 'jpg') s.physicalCameraId = null;
       final cameras = await GlobalActivity.track(
             'Discovering cameras',
             () => bridge.invokeListMethod<Object?>('cameras', {'format': format}),
