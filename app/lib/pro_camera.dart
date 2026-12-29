@@ -860,7 +860,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             if (s.format == 'jpg' && (camerasAvailable.cast<Map>().firstWhere(
               (lens) => lens['id'] == s.cameraId,
               orElse: () => <Object?, Object?>{},
-            )['physicalCameras'] as List? ?? const []).isNotEmpty)
+            )['physicalCameras'] as List? ?? const [])
+                .whereType<Map>().any((module) => module['supportsManualControls'] == true))
               Builder(builder: (context) {
                 final modules = (camerasAvailable.cast<Map>().firstWhere(
                   (lens) => lens['id'] == s.cameraId,
