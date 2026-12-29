@@ -619,9 +619,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 require(physicalId in info.physicalCameraIds) { "Selected physical lens is not part of this logical camera." }
                 manager.getCameraCharacteristics(physicalId)
             }
-            sensorAngle = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            val streamInfo = requestedPhysicalCameraId?.let { manager.getCameraCharacteristics(it) } ?: info
+            sensorAngle = streamInfo.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             minFocus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-            val map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+            val map = streamInfo.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
             val size = map.getOutputSizes(captureFormat).maxByOrNull { it.width.toLong()*it.height }!!
             val outputs = map.getOutputSizes(SurfaceTexture::class.java)
             val previewSize = outputs.filter { it.width <= 1920 && it.height <= 1080 }
