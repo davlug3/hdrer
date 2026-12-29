@@ -716,6 +716,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                     override fun onConfigured(s: CameraCaptureSession) {
                                         if (closed) { s.close(); return }
                                         session = s
+                                         activePhysicalCameraId = requestedPhysicalCameraId
                                         analysisEnabled = includeAnalysis
                                         try {
                                         val gain = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
