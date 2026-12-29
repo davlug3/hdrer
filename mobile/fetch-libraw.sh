@@ -16,9 +16,9 @@ tar -xzf "$archive" -C libraw-src --strip-components=1
 cd libraw-src
 # Use upstream compilation units, excluding samples and included fragments.
 ruby -rdigest -e '
-  make = File.read("Makefile.am").gsub(/\\\\\\s*\\n/, " ")
-  match = make.match(/^lib_libraw_a_SOURCES\\s*=([^\\n]+)/) or abort "Missing libraw source list"
+  make = File.read("Makefile.am").gsub(/\\\s*\n/, " ")
+  match = make.match(/^lib_libraw_a_SOURCES\s*=([^\n]+)/) or abort "Missing LibRaw source list"
   sources = match[1].split
   abort "Invalid LibRaw source list" if sources.empty? || sources.any? { |s| !s.start_with?("src/") || !s.end_with?(".cpp") || !File.file?(s) }
-  File.write("sources.txt", sources.join("\\n") + "\\n")
+  File.write("sources.txt", sources.join("\n") + "\n")
 '
