@@ -156,8 +156,8 @@ class Grade {
     }
     final links = <int>[];
     final remaining = source.length - cursor;
-    // Tail layouts: [] | links[n] | wheels[13] (marker 11 + 9 + film 2) |
-    // links[n] + wheels[13]. The marker+count disambiguates wheels-only
+    // Tail layouts: [] | links[n] | wheels[12] (marker 11 + 9 + film 2) |
+    // links[n] + wheels[12]. The marker+count disambiguates wheels-only
     // from links-only encodings.
     List<double>? wheels;
     List<double>? film;
@@ -174,9 +174,9 @@ class Grade {
       wheels = [for (var j = 0; j < 9; j++) take(-1, 1)];
       film = [take(0, 1), take(0, 1)];
     }
-    if (remaining == 13) {
+    if (remaining == 12) {
       readWheels();
-    } else if (remaining == n + 13) {
+    } else if (remaining == n + 12) {
       readLinks();
       readWheels();
     } else if (remaining == n && n > 0) {
@@ -189,7 +189,7 @@ class Grade {
     return wheels == null ? base : base.withWheels(wheels!, film![0], film![1]);
   }
   Grade change(int i, double value) =>
-      Grade._(Grade.parse([...values]..[i] = value).values, lines, layers, maskLinks);
+      Grade._(Grade.parse([...values]..[i] = value).values, lines, layers, maskLinks, wheels, film);
   bool get active {
     if (extended) return true;
     if (wheelsActive) return true;
