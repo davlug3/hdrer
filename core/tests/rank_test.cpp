@@ -1,5 +1,6 @@
 #include "../../mobile/compute/dispatch.h"
 #include <vector>
+#include <algorithm>
 #include "../src/photo_edits.h"
 #include <limits>
 #include <cstdio>
@@ -122,7 +123,8 @@ int main(){
             expected.no_coherent_pixels+=row.no_coherent_pixels;
         }
         if(hdrer::merge_edited(bracket,3,W,H,0,H,lut,1,.4f,gpuHDR.data(),gpuMask.data(),&actual,nullptr,false,2)!=HDRER_OK){ std::fprintf(stderr,"rank_test fail 14\n"); return 14; }
-        if(cpuMask!=gpuMask||expected.covered_pixels!=actual.covered_pixels||expected.missing_channels!=actual.missing_channels||expected.no_coherent_pixels!=actual.no_coherent_pixels||actual.motion_pixels){ std::fprintf(stderr,"rank_test fail 15\n"); return 15; }
+        size_t mask_mismatch=0; for(size_t i=0;i<cpuMask.size();++i) if(cpuMask[i]!=gpuMask[i]) ++mask_mismatch;
+        if(cpuMask!=gpuMask||expected.covered_pixels!=actual.covered_pixels||expected.missing_channels!=actual.missing_channels||expected.no_coherent_pixels!=actual.no_coherent_pixels||actual.motion_pixels){ std::fprintf(stderr,"rank_test fail 15 maskdiff=%zu exp{ cov=%llu miss=%llu coh=%llu } act{ cov=%llu miss=%llu coh=%llu motion=%llu }\n", mask_mismatch, (unsigned long long)expected.covered_pixels,(unsigned long long)expected.missing_channels,(unsigned long long)expected.no_coherent_pixels,(unsigned long long)actual.covered_pixels,(unsigned long long)actual.missing_channels,(unsigned long long)actual.no_coherent_pixels,(unsigned long long)actual.motion_pixels); return 15; }
         for(unsigned i=0;i<3*N;++i)if(std::abs(cpuHDR[i]-gpuHDR[i])>1e-5f*std::max(1.f,cpuHDR[i])){ std::fprintf(stderr,"rank_test fail 16\n"); return 16; }
     }
     // Motion-aware strip parity including halo boundaries and feathering.

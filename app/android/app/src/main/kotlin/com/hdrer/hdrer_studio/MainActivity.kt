@@ -10,6 +10,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -224,20 +225,19 @@ private fun buildDngWire(
     val black = FloatArray(4) { i ->
         when {
             dynamicBlack != null && dynamicBlack.size >= 4 -> dynamicBlack[i]
-            staticBlack != null && staticBlack.size >= 4 -> staticBlack[i].toFloat()
+            staticBlack != null -> staticBlack.getOffsetForIndex(i % 2, i / 2).toFloat()
             else -> 0f
         }
     }
     val whiteLevels = FloatArray(4) { white.toFloat() }
 
-    fun rationalMatrix(key: CameraCharacteristics.Key<Array<android.util.Rational>>): FloatArray? {
+    fun rationalMatrix(key: CameraCharacteristics.Key<ColorSpaceTransform>): FloatArray? {
         val value = info.get(key) ?: return null
-        if (value.size != 9) return null
         val out = FloatArray(9)
-        for (i in 0 until 9) {
-            val r = value[i]
+        for (row in 0 until 3) for (col in 0 until 3) {
+            val r = value.getElement(col, row)
             if (r.denominator == 0) return null
-            out[i] = r.numerator.toFloat() / r.denominator.toFloat()
+            out[row * 3 + col] = r.numerator.toFloat() / r.denominator.toFloat()
         }
         return out
     }
@@ -1432,7 +1432,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                             "zeroShutterLag" to false,
                                             "rawSizeReduced" to reconstructed,
                                             "rollingShutterSkewNs" to (if (Build.VERSION.SDK_INT >= 28)
-                                                info.get(CameraCharacteristics.SENSOR_INFO_ROLLING_SHUTTER_SKEW) else null),
+                                                info.get(CameraCharacteristics.Key<Long>("android.sensor.rollingShutterSkew", Long::class.java)) else null),
                                             "hardwareLevel" to info.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL),
                                             "autoExposure" to (CaptureRequest.CONTROL_AE_MODE_ON in (info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf())),
                                             "evMin" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.lower ?: 0),
@@ -1838,7 +1838,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             val focusOk = focusPositions?.let { focusMatches(result, (1f - it[index]) * minFocus) }
             val timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP)
             val skewNs = if (Build.VERSION.SDK_INT >= 28)
-                info.get(CameraCharacteristics.SENSOR_INFO_ROLLING_SHUTTER_SKEW) else null
+                result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) else null
             val gyroStart = (timestampNs ?: 0L) - 5_000_000L
             val gyroEnd = (timestampNs ?: 0L) + (skewNs ?: 0L).toLong() + 5_000_000L
             val noise = result.get(CaptureResult.SENSOR_NOISE_PROFILE)
@@ -1849,7 +1849,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             val faces = result.get(CaptureResult.STATISTICS_FACES)
             val shadingMap = result.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)
             val shadingJson = shadingMap?.let { map ->
-                val gains = map.gainMap
+                val gains = FloatArray(map.gainFactorCount)
+                map.copyGainFactors(gains, 0)
                 val arr = JSONArray()
                 for (v in gains) arr.put(v.toDouble())
                 JSONObject()
@@ -1890,8 +1891,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("dynamicBlackLevel", dynamicBlack?.let { array ->
                     JSONArray().also { arr -> for (v in array) arr.put(v.toDouble()) }
                 } ?: JSONObject.NULL)
-                .put("blackLevelPattern", staticBlack?.let { array ->
-                    JSONArray().also { arr -> for (v in array) arr.put(v) }
+                .put("blackLevelPattern", staticBlack?.let { pattern ->
+                    JSONArray().also { arr ->
+                        for (i in 0 until 4) arr.put(pattern.getOffsetForIndex(i % 2, i / 2))
+                    }
                 } ?: JSONObject.NULL)
                 .putNullable("whiteLevel", info.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL))
                 .putNullable("lensShadingMapMode", result.get(CaptureResult.STATISTICS_LENS_SHADING_MAP_MODE))
