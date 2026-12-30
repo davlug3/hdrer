@@ -227,6 +227,13 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
             auto value=[](uint32_t u){float v; std::memcpy(&v,&u,4); return v;};
             for(unsigned base=0;base<total_pixels&&success;base+=rank_tile){
                 unsigned n=std::min(rank_tile,total_pixels-base);
+                // CPU coverage requires a fallback-eligible sample (valid,
+                // all channels <250); the shader weights "good" samples
+                // (channels 4..250). A pixel whose only good samples sit
+                // exactly at 250 is covered by the shader but not the CPU,
+                // so track eligibility here and defer those pixels to the
+                // CPU reconstruct below to keep GPU/CPU coverage identical.
+                std::vector<uint8_t> fallback_ok(n,0);
                 for(size_t k=0;k<count;++k){
                     size_t f=k==0?reference:k<=reference?k-1:k;
                     for(unsigned i=0;i<n;++i){
@@ -236,6 +243,10 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
                         for(unsigned c=0;c<3;++c)dst[c]=bits(o.value[c]);
                         float w=float(o.well)/127.f;
                         dst[3]=bits(o.good?w*w:0.f);
+                        if(o.valid){
+                            const auto* bp=frames[f].bgr+size_t(y)*frames[f].bgr_stride+size_t(x)*3;
+                            if(bp[0]<250&&bp[1]<250&&bp[2]<250)fallback_ok[i]=1;
+                        }
                     }
                 }
                 if(!compute_hdr_tile(words.data(),n,unsigned(count))){success=false;break;}
@@ -243,7 +254,7 @@ hdrer_status hdrer::merge_edited(const hdrer_frame* frames,size_t count,
                 for(unsigned i=0;i<n;++i){
                     unsigned x=(base+i)%width,y=first+(base+i)/width;
                     size_t dst=base+i;
-                    if(value(result[8*i+3])>0){
+                    if(value(result[8*i+3])>0&&fallback_ok[i]){
                         for(unsigned c=0;c<3;++c)output[3*dst+c]=value(result[8*i+c]);
                         coverage[dst]=1;
                         ++total.covered_pixels;
