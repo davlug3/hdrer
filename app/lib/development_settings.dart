@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'display_settings.dart';
@@ -301,3 +302,65 @@ class DevelopmentSettings {
     return await marker.exists() && await marker.readAsString() == nativeRecipe;
   }
 }
+
+/// A named snapshot of a photo/project development state (settings plus
+/// optional single-photo base adjustments and radiance gain). Copies are
+/// scoped by the caller's draft key and stored as JSON in preferences.
+class VirtualCopy {
+  const VirtualCopy(this.name, this.settings, {this.base, this.gain});
+  final String name;
+  final DevelopmentSettings settings;
+  final List<double>? base;
+  final double? gain;
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'settings': settings.toJson(),
+        if (base != null) 'base': base,
+        if (gain != null) 'gain': gain,
+      };
+
+  static VirtualCopy? tryParse(Object? source) {
+    if (source is! Map) return null;
+    final name = source['name'];
+    if (name is! String || name.trim().isEmpty) return null;
+    final DevelopmentSettings settings;
+    try {
+      settings = DevelopmentSettings.fromJson(source['settings']);
+    } catch (_) {
+      return null;
+    }
+    List<double>? base;
+    final rawBase = source['base'];
+    if (rawBase != null) {
+      if (rawBase is! List) return null;
+      base = [];
+      for (final v in rawBase) {
+        if (v is! num || !v.isFinite) return null;
+        base.add(v.toDouble());
+      }
+    }
+    double? gain;
+    final rawGain = source['gain'];
+    if (rawGain != null) {
+      if (rawGain is! num || !rawGain.isFinite) return null;
+      gain = rawGain.toDouble();
+    }
+    return VirtualCopy(name, settings, base: base, gain: gain);
+  }
+}
+
+/// Decodes a stored copies list. Malformed entries are skipped (storage
+/// must never block opening the editor); later duplicates win by name.
+List<VirtualCopy> decodeVirtualCopies(Object? source) {
+  if (source is! List) return const [];
+  final byName = <String, VirtualCopy>{};
+  for (final entry in source) {
+    final copy = VirtualCopy.tryParse(entry);
+    if (copy != null) byName[copy.name] = copy;
+  }
+  return byName.values.toList();
+}
+
+String encodeVirtualCopies(List<VirtualCopy> copies) =>
+    jsonEncode([for (final c in copies) c.toJson()]);

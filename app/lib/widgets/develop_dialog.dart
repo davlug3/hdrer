@@ -231,6 +231,116 @@ class _DevelopDialogState extends State<DevelopDialog> {
 
   final ranges = <String, (double, double)>{};
 
+  String get _copiesKey => '${widget.draftKey}.copies.v1';
+
+  List<VirtualCopy> _loadCopies() {
+    final raw = widget.prefs?.getString(_copiesKey);
+    if (raw == null) return const [];
+    try {
+      return decodeVirtualCopies(jsonDecode(raw));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<bool> _saveCopies(List<VirtualCopy> copies) async {
+    final prefs = widget.prefs;
+    if (prefs == null) return false;
+    return prefs.setString(_copiesKey, encodeVirtualCopies(copies));
+  }
+
+  Future<void> openCopies() async {
+    var copies = _loadCopies();
+    var error = '';
+    var writing = false;
+    final chosen = await showDialog<VirtualCopy>(context: context, builder: (dialog) =>
+      StatefulBuilder(builder: (context, refresh) {
+        Future<void> persist(List<VirtualCopy> next) async {
+          refresh(() => writing = true);
+          final ok = await _saveCopies(next);
+          if (!context.mounted) return;
+          refresh(() {
+            writing = false;
+            if (ok) {
+              copies = next;
+            } else {
+              error = 'Could not save copies';
+            }
+          });
+        }
+        Future<String?> promptName(String title, String initial) => showDialog<String>(
+          context: context,
+          builder: (c) {
+            var text = initial;
+            return AlertDialog(
+              title: Text(title),
+              content: TextFormField(initialValue: initial, autofocus: true, maxLength: 60,
+                onChanged: (v) => text = v.trim()),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+                FilledButton(onPressed: () => Navigator.pop(c, text), child: const Text('Save')),
+              ]);
+          });
+        return AlertDialog(scrollable: true, title: const Text('Virtual copies'),
+          content: SizedBox(width: 330, child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Named snapshots of this photo/project settings. The saved result is unchanged until you apply and save a copy.',
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8),
+              child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+            FilledButton.icon(
+              onPressed: writing ? null : () async {
+                final name = await promptName('Save virtual copy', 'Copy ${copies.length + 1}');
+                if (!context.mounted || name == null || name.isEmpty) return;
+                if (copies.any((c) => c.name == name)) {
+                  refresh(() => error = 'A copy named “$name” already exists');
+                  return;
+                }
+                await persist([...copies, VirtualCopy(name, draft,
+                  base: widget.photo != null ? base.values : null,
+                  gain: gain)]);
+              },
+              icon: const Icon(Icons.save_outlined), label: const Text('Save current as copy')),
+            for (final copy in copies)
+              ListTile(contentPadding: EdgeInsets.zero, title: Text(copy.name),
+                onTap: writing ? null : () => Navigator.pop(dialog, copy),
+                trailing: PopupMenuButton<String>(enabled: !writing, tooltip: 'Manage ${copy.name}',
+                  itemBuilder: (_) => [for (final a in ['Apply', 'Rename', 'Delete'])
+                    PopupMenuItem(value: a, child: Text(a))],
+                  onSelected: (action) async {
+                    if (action == 'Apply') {
+                      Navigator.pop(dialog, copy);
+                    } else if (action == 'Delete') {
+                      await persist(copies.where((c) => c.name != copy.name).toList());
+                    } else {
+                      final renamed = await promptName('Rename copy', copy.name);
+                      if (!context.mounted || renamed == null || renamed.isEmpty ||
+                          copies.any((c) => c.name == renamed)) {
+                        if (context.mounted) refresh(() => error = 'Choose an unused copy name');
+                        return;
+                      }
+                      await persist([
+                        for (final c in copies)
+                          c.name == copy.name
+                              ? VirtualCopy(renamed, c.settings, base: c.base, gain: c.gain)
+                              : c,
+                      ]);
+                    }
+                  })),
+            if (copies.isEmpty) const Padding(padding: EdgeInsets.only(top: 12),
+              child: Text('No copies yet.')),
+          ])),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Close'))]);
+      }));
+    if (!mounted || chosen == null) return;
+    checkpoint();
+    if (widget.photo != null && chosen.base != null) {
+      base = PhotoAdjustments.fromValues(chosen.base!.cast<num>());
+    }
+    if (gain != null && chosen.gain != null) gain = chosen.gain;
+    ranges.clear();
+    change(chosen.settings);
+  }
+
   Future<void> openPresets() async {
     final saved = await presets(context, 'development', {
       'recipe': draft.nativeRecipe,
@@ -480,6 +590,8 @@ class _DevelopDialogState extends State<DevelopDialog> {
     child: Scaffold(
     appBar: AppBar(title: Text(widget.title, overflow: TextOverflow.ellipsis), actions: [
       IconButton(tooltip: 'Presets', icon: const Icon(Icons.bookmarks_outlined), onPressed: openPresets),
+      IconButton(tooltip: 'Virtual copies', icon: const Icon(Icons.file_copy_outlined),
+        onPressed: widget.prefs == null ? null : openCopies),
       IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: undo.isEmpty ? null : () => history(undo, redo)),
       IconButton(tooltip: 'Redo', icon: const Icon(Icons.redo), onPressed: redo.isEmpty ? null : () => history(redo, undo)),
       if (hasSource) IconButton(tooltip: 'Compare with saved', isSelected: before,
