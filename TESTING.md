@@ -142,6 +142,12 @@ The dated Python reference test counts and native/Python comparisons in this sec
 - [D] On-device checklist (pending user verification): tap preview center + four corners — sidecar `tapMetering` rect / `tapPoint` should track the tap quadrant and focus should visibly shift; rapid repeated taps must not crash (regression check for the touch-down crash fixed in `ba30923`); enable Bracket tab → Panorama gyro guidance, Reset yaw zero, rotate slowly — yaw readout tracks, step cue advances, overshoot warning fires past the target.
 - Mapping note: Android tap→sensor mapping un-rotates by effective display rotation but approximates preview center-crop; verify corner accuracy on device and calibrate if rects land systematically off.
 
+### Exposure modes (Manual/Av/Tv/Auto) + AE snapshot (2026-12-30)
+
+- [H] Dart mode migration/serialization and CI compilation (Android + iOS) covered by automated tests/builds.
+- [D] On-device checklist: top segmented switch changes mode in Single; Manual + “Meter auto-exposure” fills ISO/shutter close to the metered values; Tv holds the requested shutter while ISO varies between bright/dim scenes (actuals chip shows metered values); Av is offered only with real aperture control, otherwise unavailable; bracket modes force Manual; rapid mode switching/tapping does not crash (regression check for the touch-down crash fix).
+- Note: Android Tv frame-duration is a target on many HALs — verify actual shutter from the metered readout/sidecar rather than assuming CW.
+
 ### Phase 5 preview monitoring
 
 - [H] `app/test/preview_signal_test.dart`: synthetic RGB/luma bins, waveform coordinates, vectorscope density, clipping, zebra, Sobel edge response and payload validation. CI pending at commit time.
