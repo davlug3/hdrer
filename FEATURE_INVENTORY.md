@@ -13,7 +13,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 |---|---|---|
 | §1.1 General — audit, preserve compatibility, offline operation | Partial | Audit done here. Offline core honored (no network in engine). Existing project formats (HDRER1/HDRER2 project.txt, workspace.json) partially preserved. |
 | §1.2 Layering — Flutter / Dart / native / C++ engines | Partial | Layers exist but boundaries are incomplete. C++ core has no Flutter/Dart dependency. Flutter FFI binding is hand-maintained (not ffigen-generated). |
-| §1.3 Engine boundary — versioned C ABI, ffigen, version negotiation, progress/cancellation, buffer/file data | Partial | Versioned C ABI (`HDRER_CORE_ABI_VERSION = 1`; additive status codes appended without bump), ffigen-generated bindings (`app/lib/native/engine_bindings.dart`), startup ABI-version negotiation with mismatch diagnostic. Cancellation: atomic token (`hdrer_project_run_v2`) checked at strip/tile checkpoints, `.flutter-cancel` file as Dart fallback. Still missing: resumable jobs beyond stage checkpointing. |
+| §1.3 Engine boundary — versioned C ABI, ffigen, version negotiation, progress/cancellation, buffer/file data | Partial | Versioned C ABI (`HDRER_CORE_ABI_VERSION = 2`; additive status codes appended), ffigen-generated bindings (`app/lib/native/engine_bindings.dart`), startup ABI-version negotiation with mismatch diagnostic. Cancellation: atomic token (`hdrer_project_run_v2`) checked at strip/tile checkpoints, `.flutter-cancel` file as Dart fallback. Still missing: resumable jobs beyond stage checkpointing. |
 | §1.4 Platform services — camera/codec/library behind common Dart interface | Partial | Camera2 (Android) / AVFoundation (iOS) behind Dart interfaces. Scoped storage partially used. |
 | §1.5 Native build — OpenCV 5.x, LibRaw, Android NDK arm64, iOS xcframework, size budget | Partial | OpenCV 5.1 pinned in CMake. LibRaw 0.22.3 vendored. Cross-compile workflows exist (libraries, not APKs/IPAs). No per-ABI binary size budget or regression check. No DECISIONS.md recording versions/licenses/build flags. |
 | §1.6 Legacy code — Python/Termux as oracle only | Implemented | Python/Termux retained as reference oracle; Flutter app does not depend on it. |
@@ -282,7 +282,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §34 — gain-map HDR (Ultra HDR/ISO 21496-1), merged linear DNG, multi-layer OpenEXR, GPano + 360 viewer + tiled deep-zoom, C2PA, metadata scrub | Partial | Native DNG writer (wire format, exclusive-create) and EXR float/half with `whiteLuminance` implemented; Ultra HDR gain-map computation + ISO-style XMP metadata implemented as a core primitive. MPF/HEIF/AVIF embedding, multi-layer EXR, GPano/360 viewer, C2PA, and metadata scrub remain missing. |
+| §34 — gain-map HDR (Ultra HDR/ISO 21496-1), merged linear DNG, multi-layer OpenEXR, GPano + 360 viewer + tiled deep-zoom, C2PA, metadata scrub | Partial | Native DNG writer (wire format, exclusive-create) and EXR float/half with `whiteLuminance` implemented; Ultra HDR gain-map computation, `hdrgm` XMP, MPF assembly, and project export format 3 implemented (reader/device compatibility unverified). HEIF/AVIF pairing, multi-layer EXR, GPano/360 viewer, C2PA, and metadata scrub remain missing. |
 
 ---
 

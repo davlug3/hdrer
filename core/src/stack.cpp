@@ -4,6 +4,8 @@
 #include "hdrer/stack.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <thread>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -37,7 +39,11 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
             if(std::abs(double(a[c])-b[c])>tolerance) return false;
         return true;
     };
-    for(uint32_t y=0;y<rows;++y) for(uint32_t x=0;x<width;++x) {
+    // Rows are independent (each output row depends only on input rows at
+    // the same y), so large strips run on a bounded worker set with
+    // deterministic output regardless of scheduling.
+    auto process_range=[&](uint32_t y_begin,uint32_t y_end)->bool{
+    for(uint32_t y=y_begin;y<y_end;++y) for(uint32_t x=0;x<width;++x) {
         const float *samples[64]={};
         size_t valid=0;
         for(size_t i=0;i<count;++i) {
@@ -46,7 +52,7 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
             if(!f.mask[row*f.mask_stride+x]) continue;
             const float *p=f.bgr+row*f.bgr_stride+size_t(x)*3;
             for(int c=0;c<3;++c)
-                if(!std::isfinite(p[c]) || p[c]<0) return HDRER_NUMERIC_ERROR;
+                if(!std::isfinite(p[c]) || p[c]<0) return false;
             samples[i]=p; ++valid;
         }
         size_t dst=size_t(y)*width+x;
@@ -173,9 +179,44 @@ extern "C" hdrer_status hdrer_stack_rows(const hdrer_stack_frame *frames, size_t
             for(int c=0;c<3;++c) sum[c]+=samples[i][c];
         for(int c=0;c<3;++c){
             const double v=mode==HDRER_STACK_ADD?sum[c]:sum[c]/valid;
-            if(!std::isfinite(v)||v>std::numeric_limits<float>::max())return HDRER_NUMERIC_ERROR;
+            if(!std::isfinite(v)||v>std::numeric_limits<float>::max())return false;
             out[c]=float(v);
         }
     }
-    return HDRER_OK;
+    return true;
+    };
+    const uint64_t pixels=uint64_t(width)*rows;
+    unsigned workers=1;
+    if(pixels>=65536&&rows>=4){
+        const unsigned hw=std::thread::hardware_concurrency();
+        workers=std::min({4u,rows,hw?hw:1u});
+    }
+    if(workers<=1)
+        return process_range(0,rows)?HDRER_OK:HDRER_NUMERIC_ERROR;
+    std::atomic<bool> failed{false};
+    std::vector<std::thread> pool;
+    std::vector<std::pair<uint32_t,uint32_t>> ranges;
+    for(unsigned t=0;t<workers;++t){
+        const uint32_t begin=rows*t/workers, end=rows*(t+1)/workers;
+        if(begin<end) ranges.emplace_back(begin,end);
+    }
+    size_t spawned=0;
+    try{
+        for(;spawned<ranges.size();++spawned){
+            const auto [begin,end]=ranges[spawned];
+            pool.emplace_back([&,begin,end]{
+                try{ if(!process_range(begin,end)) failed.store(true); }
+                catch(...){ failed.store(true); }
+            });
+        }
+    }catch(...){
+        // Thread creation failed partway: join what started, finish the
+        // remaining ranges sequentially below.
+    }
+    for(auto& th:pool) if(th.joinable()) th.join();
+    for(size_t i=spawned;i<ranges.size();++i){
+        try{ if(!process_range(ranges[i].first,ranges[i].second)) failed.store(true); }
+        catch(...){ failed.store(true); }
+    }
+    return failed.load()?HDRER_NUMERIC_ERROR:HDRER_OK;
 }

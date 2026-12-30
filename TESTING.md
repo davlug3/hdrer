@@ -14,7 +14,7 @@ Per §36, each feature has at least one automated host test or a documented manu
 
 | Layer | Tooling | Examples |
 |---|---|---|
-| C++ engine | CTest (`core/tests/`) | smoke.c, stack_smoke.c, rotation_smoke.c, handheld_motion.cpp, sensor_profile_test.cpp, display_smoke.cpp, dng_writer_test.cpp, gyro_test.cpp, gyro_register_test.cpp, merge_noise_test.cpp, sharpness_test.cpp, sensor_ingest_test.cpp, codec_metadata_test.cpp, cancel_token_test.cpp, ultra_hdr_semantic_test.cpp (19 suites total) |
+| C++ engine | CTest (`core/tests/`) | smoke.c, stack_smoke.c, rotation_smoke.c, handheld_motion.cpp, sensor_profile_test.cpp, display_smoke.cpp, dng_writer_test.cpp, gyro_test.cpp, gyro_register_test.cpp, merge_noise_test.cpp, sharpness_test.cpp, sensor_ingest_test.cpp, codec_metadata_test.cpp, cancel_token_test.cpp, ultra_hdr_semantic_test.cpp, golden_master_test.cpp (20 suites total) |
 | Dart (Flutter) | `flutter_test` | `app/test/` — capture plan, diagnostic log, lens profile, merge settings, raw formats, studio processing, studio theme, studio widget, video plan |
 | Device | Physical Android + iOS | Capture, export, memory/elapsed-time, monitoring overlays, scoped storage |
 
@@ -130,11 +130,11 @@ The dated Python reference test counts and native/Python comparisons in this sec
 
 ### Scorecard modernization M0–M5 (2026-12-30, commit `375c73a`)
 
-- [H] Native suite: **19/19 C++ tests pass under C++20** on Termux ARM64 (local harness builds `libhdrer_core.so` from all `core/src/*.cpp` and runs every `core/tests/*.cpp`): cancel_token, codec_metadata, display_smoke, dng_writer, grade_noise, gyro, gyro_register, handheld_motion, merge_noise, photo_edits_smoke, photo_mesh, rank, sensor_ingest, sensor_profile, sharpness, ultra_hdr_semantic, rotation_smoke, smoke, stack_smoke.
+- [H] Native suite: **20/20 C++ tests pass under C++20** on Termux ARM64 (local harness builds `libhdrer_core.so` from all `core/src/*.cpp` and runs every `core/tests/*.cpp`): cancel_token, codec_metadata, display_smoke, dng_writer, golden_master, grade_noise, gyro, gyro_register, handheld_motion, merge_noise, photo_edits_smoke, photo_mesh, rank, sensor_ingest, sensor_profile, sharpness, ultra_hdr_semantic, rotation_smoke, smoke, stack_smoke. Golden master: 52.35 dB PSNR vs known radiance, exact masks, HDR headroom retained.
 - [H] Python RAW pipeline (`core/tests/raw_project.py`) passes end to end on device except its hard-link assertions, which cannot hold where the Android sandbox denies hard links (verified: `ln` fails with EPERM on both `/data/data/com.termux/files/usr/tmp` and `$HOME`); the core correctly falls back to copies. A sandbox-relaxed copy was used for verification only; the repo test is unchanged.
 - [D] Per-stage `telemetry.json` measured on real Termux hardware (synthetic 640×480 DNG bracket): register 2.2–2.5 s, calibrate ~2 ms, merge 45–59 ms, master 24–27 ms, preview 71–73 ms, peak RSS ~184 MiB. Synthetic small-frame numbers only — not a full-resolution camera claim.
-- [H] Known baseline failure, **not** a modernization regression: `core/tests/photo_parity.py` `mesh_refinement_test` fails identically (96.4% mismatched elements, same first indices) against a library rebuilt from audit baseline `69d6a3f`. Root cause not yet identified (OpenCV 5 mesh-warp behavior suspected).
-- [D] Still unverified: Flutter analyze/tests and Kotlin/Swift compilation in this environment (no Dart/Kotlin/Swift toolchains on Termux), iOS runtime behavior, camera capture latency/buffer-loss on physical cameras, and any GPU/NEON performance claim (none made).
+- [H] `core/tests/photo_parity.py` now passes in full. Its baseline failure was root-caused: the test's equality check is stated for a zero field but ran with computed full flow (now zeroed explicitly, with a separate computed-field alignment assertion), and the overlap coherence gate counted strong zero-displacement matches as rejected tiles (controls were being zeroed on mostly-aligned pairs; fixed).
+- [D] Cancel latency measured on device (`core/tests/cancel_latency_test.py`, synthetic RAW registration stage): **16.2 ms** from token cancel to run return (`HDRER_CANCELLED`, no checkpoint published). Still unverified: Flutter analyze/tests and Kotlin/Swift compilation in this environment (no Dart/Kotlin/Swift toolchains on Termux), iOS runtime behavior, camera capture latency/buffer-loss on physical cameras, Ultra HDR reader compatibility, and GPU performance (no claim made). NEON/thread-worker paths are covered by ordering/determinism tests, not timing claims.
 
 ### Phase 5 preview monitoring
 

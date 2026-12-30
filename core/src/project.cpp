@@ -6,10 +6,12 @@
 #include "gpu_proof.h"
 #include "tile_overlap.h"
 #include "display_color.h"
+#include "camera_color.h"
 #include "grade.h"
 #include "icc_matrix.h"
 #include "hdrer/photo.h"
 #include "hdrer/codec.h"
+#include "hdrer/ultra_hdr.h"
 #include "hdrer/sharpness.h"
 #include "hdrer/panorama.h"
 #include "hdrer/rotation_solve.h"
@@ -1714,8 +1716,9 @@ extern "C" hdrer_status hdrer_project_gpu_proof_v1(const char* root,const char* 
 }
 extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* path,int format,int crop,
     int space,int transfer,int tone,float ev,const char* lut,const char* icc){
-    if(!root||!path||format<0||format>2||crop<0||crop>1||space<0||space>5||transfer<0||transfer>5||tone<0||tone>7||!std::isfinite(ev)||std::abs(ev)>8)return HDRER_INVALID_ARGUMENT;
+    if(!root||!path||format<0||format>3||crop<0||crop>1||space<0||space>5||transfer<0||transfer>5||tone<0||tone>7||!std::isfinite(ev)||std::abs(ev)>8)return HDRER_INVALID_ARGUMENT;
     if((format==0||format==2)&&(transfer!=5||(lut&&*lut)||(icc&&*icc)||ev!=0))return HDRER_INVALID_ARGUMENT;
+    if(format==3&&((lut&&*lut)||(icc&&*icc)))return HDRER_INVALID_ARGUMENT;
     if(format==1&&(transfer==3||transfer==4)&&(space!=4||(icc&&*icc)))return HDRER_INVALID_ARGUMENT;
     bool created=false;
     try{
@@ -1728,6 +1731,58 @@ extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* pat
         require(fd>=0);created=true;close(fd);
         std::ofstream out(dest,std::ios::binary|std::ios::trunc);require(bool(out));
         if(format==0||format==2)write_exr(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,region,space,format==2);
+        else if(format==3){
+            // Ultra HDR: display-rendered SDR JPEG base (project development)
+            // plus a 4x-downsampled gain map from the linear master, joined
+            // into one MPF file. The linear master is never modified.
+            const auto d=read_development(r,c.preview_ev);
+            DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,c.stack_mode<0&&!c.direct&&!c.composite,tone,space,transfer,ev+d.ev,nullptr,nullptr,d);
+            const auto conv=hdrer::display::conversion(0,space);
+            const uint32_t gw=(region.w+3)/4,gh=(region.h+3)/4;
+            std::vector<uint8_t> gainmap(size_t(gw)*gh,0);
+            cv::Mat sdr_bgr(int(region.h),int(region.w),CV_8UC3);
+            const float* master=data.ptr<float>();
+            const uint8_t* coverage=mask.ptr<uint8_t>();
+            for(uint32_t by=0;by<region.h;){
+                uint32_t chunk=std::min<uint32_t>(256,region.h-by);
+                if(by+chunk<region.h)chunk=(chunk+3)&~3u;
+                std::vector<float> mb(size_t(region.w)*chunk*3),sb(size_t(region.w)*chunk*3);
+                std::vector<uint8_t> kb(size_t(region.w)*chunk,0);
+                for(uint32_t y=0;y<chunk;++y)for(uint32_t x=0;x<region.w;++x){
+                    const uint32_t px=region.x+x,py=region.y+y;
+                    const size_t idx=size_t(py)*s.w+px;
+                    const auto enc=render.pixel(px,py);
+                    auto* dst=sdr_bgr.ptr<uint8_t>(int(y))+size_t(x)*3;
+                    for(int c=0;c<3;++c)dst[c]=cv::saturate_cast<uint8_t>(hdrer::display::clamp(enc[2-c])*255.);
+                    hdrer::display::RGB mr{master[idx*3+2],master[idx*3+1],master[idx*3]};
+                    if(space!=0)mr=hdrer::display::mul(conv,mr);
+                    const size_t o=(size_t(y)*region.w+x)*3;
+                    mb[o]=float(mr[2]);mb[o+1]=float(mr[1]);mb[o+2]=float(mr[0]);
+                    for(int c=0;c<3;++c){
+                        double lin=hdrer::display::decode(enc[c],transfer);
+                        if(transfer==4)lin*=10.;
+                        sb[o+2-c]=float(lin);
+                    }
+                    kb[size_t(y)*region.w+x]=coverage[idx];
+                }
+                std::vector<uint8_t> band(size_t(gw)*((chunk+3)/4),0);
+                uint32_t gbw=0,gbh=0;hdrer_gainmap_report grep{};
+                check(hdrer_ultra_hdr_gainmap_v1(mb.data(),size_t(region.w)*3,sb.data(),size_t(region.w)*3,
+                    kb.data(),region.w,region.w,chunk,4.0,4,band.data(),&gbw,&gbh,&grep));
+                require(gbw==gw);
+                std::memcpy(gainmap.data()+size_t(by/4)*gw,band.data(),size_t(gbw)*gbh);
+                by+=chunk;
+            }
+            std::vector<uint8_t> sdr_jpeg,gain_jpeg;
+            require(cv::imencode(".jpg",sdr_bgr,sdr_jpeg,{cv::IMWRITE_JPEG_QUALITY,95}));
+            cv::Mat gain_mat(int(gh),int(gw),CV_8UC1,gainmap.data());
+            require(cv::imencode(".jpg",gain_mat,gain_jpeg,{cv::IMWRITE_JPEG_QUALITY,95}));
+            size_t need=0;
+            check(hdrer_ultra_hdr_assemble_v1(sdr_jpeg.data(),sdr_jpeg.size(),gain_jpeg.data(),gain_jpeg.size(),4.0,4,nullptr,0,&need));
+            std::vector<uint8_t> assembled(need);
+            check(hdrer_ultra_hdr_assemble_v1(sdr_jpeg.data(),sdr_jpeg.size(),gain_jpeg.data(),gain_jpeg.size(),4.0,4,assembled.data(),assembled.size(),&need));
+            out.write(reinterpret_cast<const char*>(assembled.data()),std::streamsize(assembled.size()));require(bool(out));
+        }
         else{
             const auto d=read_development(r,c.preview_ev);
             DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,c.stack_mode<0&&!c.direct&&!c.composite,tone,space,transfer,ev+d.ev,lut,icc,d);

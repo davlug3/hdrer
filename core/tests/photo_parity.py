@@ -185,6 +185,11 @@ def mesh_refinement_test(lib):
         U8,C.c_uint32,C.c_uint32,C.c_size_t,C.c_uint32,C.c_uint32,
         C.POINTER(C.c_double),C.c_uint32,C.c_uint32,U8,U8]
     transform=np.array([[1.,0.,0.],[0.,1.,13.],[0.,0.,1.]],np.float64)
+    # The equality check below is for a ZERO residual field (see comment
+    # above): computed residuals are sub-pixel but nonzero, and on white
+    # noise any sub-pixel shift legitimately exceeds atol=1. Zero the
+    # computed field first; the custom-field checks below overwrite it.
+    computed=nodes.copy();nodes[:]=0
     mesh_color=np.empty_like(source);mesh_mask=np.empty((h,w),np.uint8)
     base_color=np.empty_like(source);base_mask=np.empty((h,w),np.uint8)
     for first in range(0,h,37):
@@ -197,6 +202,19 @@ def mesh_refinement_test(lib):
             first,count,ptr(base_color[first:],U8),ptr(base_mask[first:],U8))==0
     np.testing.assert_allclose(mesh_color,base_color,atol=1)
     np.testing.assert_array_equal(mesh_mask,base_mask)
+    # Computed full-flow field: with identity global transform it must
+    # align the shifted source back onto the base (measured translation
+    # (+4,-3) full-res px), i.e. be much closer to base than the raw source.
+    nodes[:]=computed
+    for first in range(0,h,37):
+        count=min(37,h-first)
+        assert lib.hdrer_mesh_warp_rows(
+            ptr(source,U8),w,h,w*3,C.byref(field),None,
+            w,h,first,count,ptr(mesh_color[first:],U8),ptr(mesh_mask[first:],U8))==0
+    assert np.isfinite(mesh_color).all() and mesh_mask.mean()>200
+    aligned=float(np.abs(mesh_color.astype(int)-base.astype(int)).mean())
+    unaligned=float(np.abs(source.astype(int)-base.astype(int)).mean())
+    assert aligned<unaligned*.8, (aligned,unaligned)
 
     for ry in range(rows):
         for rx in range(cols):

@@ -43,6 +43,26 @@ hdrer_status hdrer_ultra_hdr_gainmap_v1(
 hdrer_status hdrer_ultra_hdr_xmp_v1(char* buffer, size_t capacity,
     size_t* written, double headroom_stops, uint32_t downsample);
 
+/* Standard hdrgm XMP (Adobe gain-map namespace) including the embedded
+ * gain-map JPEG length, for use inside an MPF Ultra HDR file. */
+hdrer_status hdrer_ultra_hdr_xmp_v2(char* buffer, size_t capacity,
+    size_t* written, double headroom_stops, uint32_t downsample,
+    size_t gain_jpeg_length);
+
+/* Assemble a primary SDR JPEG + gain-map JPEG into one MPF file:
+ * SOI + APP1 XMP (hdrgm) + APP2 MPF + primary JPEG body + gain-map JPEG.
+ * Both inputs must be complete JPEG byte streams (SOI..EOI); they are
+ * never modified. MPF entry offsets follow the usual convention: entry 0
+ * offset 0 with size = primary JPEG length, entry 1 offset relative to
+ * the start of the APP2 MPF segment. When out is NULL or capacity is too
+ * small, *out_len (if non-null) receives the required total length and
+ * HDRER_OK / HDRER_INVALID_ARGUMENT is returned respectively. */
+hdrer_status hdrer_ultra_hdr_assemble_v1(
+    const uint8_t* sdr_jpeg, size_t sdr_len,
+    const uint8_t* gain_jpeg, size_t gain_len,
+    double headroom_stops, uint32_t downsample,
+    uint8_t* out, size_t capacity, size_t* out_len);
+
 #ifdef __cplusplus
 }
 #endif

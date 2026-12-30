@@ -298,7 +298,7 @@ when "ios"
     hdrer_project_run_v2 hdrer_cancel_token_create hdrer_cancel_token_cancel
     hdrer_cancel_token_cancelled hdrer_cancel_token_destroy
     hdrer_rgbe_writer_open_v2 hdrer_rgbe_reader_metadata
-    hdrer_ultra_hdr_gainmap_v1 hdrer_ultra_hdr_xmp_v1 hdrer_semantic_proxy_v1
+    hdrer_ultra_hdr_gainmap_v1 hdrer_ultra_hdr_xmp_v1 hdrer_ultra_hdr_xmp_v2 hdrer_ultra_hdr_assemble_v1 hdrer_semantic_proxy_v1
     hdrer_dng_write_wire hdrer_gyro_prior_v1 hdrer_register_pair_gyro_v1
   ]
   flags = symbols.map { |symbol| "-Wl,-u,_#{symbol} -Wl,-exported_symbol,_#{symbol}" }.join(" ")

@@ -2821,7 +2821,7 @@ final class hdrer_analysis extends ffi.Struct {
   external int suggestion;
 }
 
-const int HDRER_CORE_ABI_VERSION = 1;
+const int HDRER_CORE_ABI_VERSION = 2; // manually synced with core.h (ffigen regen pending)
 
 const int HDRER_EXIF_SHUTTER = 1;
 

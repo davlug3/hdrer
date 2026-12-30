@@ -15,7 +15,7 @@ Native C++ processing engine used by the Flutter Android/iOS application. Python
 - Gyro module (`gyro.h`): sidecar schema-v2 parsing, integration, rolling-shutter unwarp, rotation prior with image-based verification; divergent gyro is reported and never forced.
 - Native DNG writer (`dng.h`, wire format, exclusive-create), EXR half-precision output with `whiteLuminance`, and RGBE v2 metadata (`EXPOSURE`/`PRIMARIES`/`WHITE-POINT`) with deterministic caller-chosen exposure scaling.
 - Atomic cancel token (`hdrer_project_run_v2`, `HDRER_CANCELLED`) and per-stage `telemetry.json` (elapsed + peak RSS). Core language standard is C++20; no `-ffast-math`.
-- Primitives not yet wired into production paths: Ultra HDR gain-map computation + XMP (`ultra_hdr.h`; MPF embedding is platform work), CCT-interpolated camera color (`src/camera_color.h`; LibRaw still owns RAW color), deterministic semantic proxy stub (`semantic.h`, default off).
+- Ultra HDR: gain-map computation, `hdrgm` XMP, and MPF assembly (`ultra_hdr.h`) used by project export format 3; external-reader compatibility unverified. CCT camera color (`src/camera_color.h`) is recorded per RAW project (`raw-camera-color.txt`) while LibRaw still owns RAW color. Semantic proxy (`semantic.h`) is a deterministic heuristic wired only into chroma NR scaling.
 - Desktop CMake build plus Android/iOS ARM64 cross-compilation workflow. These are libraries, not APKs or IPAs.
 
 ## Build and verify

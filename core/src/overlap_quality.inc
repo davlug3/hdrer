@@ -72,6 +72,10 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
     std::vector<uint8_t> good(f.nodes.size());
     constexpr int radius=10,search=4,r=radius+search;
     unsigned tried=0;
+    // Strong matches peaking at zero displacement are consistent tiles, not
+    // rejections: they need no local correction. Counting them as rejected
+    // would declare any mostly-aligned pair unverifiable.
+    unsigned zero_consistent=0;
     for(unsigned y=1;y+1<f.rows;++y)for(unsigned x=1;x+1<f.cols;++x){
         int cx=int(x*24),cy=int(y*24);
         if(cx-r<0||cy-r<0||cx+r>=a.gray.cols||cy+r>=a.gray.rows)continue;
@@ -86,6 +90,7 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
             return hdrer::reliable_peak(pos.x,pos.y,search,value,
                 [&](int row,int col){return map.at<float>(row,col);});
         };
+        if(peak.x==search&&peak.y==search&&score>=.6f){++zero_consistent;continue;}
         if(score-base<.045||!reliable(corr,peak,score))continue;
         // Reject one-way matches and fit the NCC maximum to subpixel accuracy.
         cv::Rect shifted=patch+cv::Point(peak.x-search,peak.y-search);
@@ -113,7 +118,10 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
         if(support<1)accepted[j]=0;else ++count;
     }
     if(attempted)*attempted=tried;
-    if(rejected)*rejected=tried>uint32_t(count)?tried-uint32_t(count):0u;
+    if(rejected){
+        const unsigned accounted=uint32_t(count)+zero_consistent;
+        *rejected=tried>accounted?tried-accounted:0u;
+    }
     if(count<3){f.nodes.clear();return f;}
     // Estimate a row-dependent affine residual when support spans a broad
     // portion of the image. This can regularize small rolling-shutter-like

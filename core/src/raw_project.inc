@@ -2,6 +2,7 @@
 #ifdef HDRER_WITH_LIBRAW
 struct RawProfile {
   float wb[4]{}, rgb[3][4]{};
+  std::string camera_color;
   unsigned white = 0, limit = 0;
   hdrer::RawSensorProfile sensor;
   std::string format;
@@ -90,6 +91,34 @@ struct RawProfile {
       require(std::isfinite(sum) && sum > 0 && sum < 100);
     }
     wb[3] = camera_wb && std::isfinite(d.color.cam_mul[3]) && d.color.cam_mul[3]>0 ? d.color.cam_mul[3]/d.color.cam_mul[1] : wb[1];
+    // CCT camera-color record derived from LibRaw's calibrated
+    // camera->sRGB matrix: XYZ->camera reference matrix (D65 illuminant)
+    // plus white-balance gains at 6500 K. Stored per project and verified
+    // across frames; rendered pixels are unchanged (LibRaw still owns
+    // development color conversion).
+    camera_color = "unavailable";
+    try {
+      hdrer::display::Mat cam_to_srgb{};
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) cam_to_srgb[i][j] = rgb[i][j];
+      const auto cam_to_xyz =
+          hdrer::display::mul(hdrer::display::xyz(hdrer::display::spaces[0]), cam_to_srgb);
+      hdrer::camera_color::Profile prof;
+      prof.color_matrix1 = hdrer::display::inverse(cam_to_xyz);
+      prof.has_matrix1 = true;
+      prof.illuminant1_xy = {0.3127, 0.3290};
+      hdrer::display::RGB gains{};
+      if (hdrer::camera_color::white_balance_gains(prof, 6500.0, gains)) {
+        std::ostringstream out;
+        out << std::setprecision(9);
+        for (const auto& row : prof.color_matrix1)
+          for (double v : row) out << v << " ";
+        out << "| " << gains[0] << " " << gains[1] << " " << gains[2];
+        camera_color = out.str();
+      }
+    } catch (...) {
+      camera_color = "unavailable";
+    }
   }
   std::string key_prefix(bool legacy = false) const {
     std::ostringstream out;
@@ -193,6 +222,7 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info,
     save(path, profile.key());
     save(root / "raw-wb.txt", profile.white_balance());
     save(root / "raw-sensor-profile.v2", profile.sensor_key());
+    save(root / "raw-camera-color.txt", profile.camera_color);
     fs::remove(root / "raw-sensor-profile.v1");
   } else {
     std::ifstream in(path);
@@ -204,6 +234,9 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info,
     std::ifstream sensor_in(sensor_path);
     if (!std::getline(sensor_in, line) || !profile.matches_sensor_key(line))
       throw Failure("RAW black/white calibration differs from frame 1");
+    std::ifstream color_in(root / "raw-camera-color.txt");
+    if (!std::getline(color_in, line) || line != profile.camera_color)
+      throw Failure("RAW camera color differs from frame 1");
   }
 }
 // Keep camera channels in 16 bits until after demosaicing. Every frame

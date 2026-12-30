@@ -2,6 +2,10 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#if defined(__ARM_NEON__) || defined(__ARM_NEON)
+#include <arm_neon.h>
+#define HDRER_HAS_NEON 1
+#endif
 
 namespace {
 inline float luma(const float* p) {
@@ -24,17 +28,38 @@ extern "C" hdrer_status hdrer_sharpness_score_v1(
         std::vector<float> lum(size_t(rw) * rh, 0.f);
         std::vector<uint8_t> ok(size_t(rw) * rh, 0);
         for (uint32_t y = 0; y < rh; ++y) {
-            for (uint32_t x = 0; x < rw; ++x) {
-                const size_t i = size_t(y) * rw + x;
-                const bool m = !mask ||
-                    mask[size_t(y0 + y) * mask_stride + x0 + x] != 0;
+            float* lum_row = lum.data() + size_t(y) * rw;
+            uint32_t x = 0;
+#if defined(HDRER_HAS_NEON)
+            // NEON luma for full groups of 4 pixels (groups of BGR triplets
+            // loaded as three contiguous float4s and deinterleaved by lane).
+            // Arithmetic mirrors the scalar mul/add order; only validity
+            // (mask/finite/non-negative) is decided scalar-side below.
+            const float32x4_t wb = vdupq_n_f32(.0722f), wg = vdupq_n_f32(.7152f),
+                              wr = vdupq_n_f32(.2126f);
+            for (; x + 4 <= rw; x += 4) {
+                const float* p = bgr + size_t(y0 + y) * stride_floats +
+                    size_t(x0 + x) * 3;
+                const float32x4_t v0 = vld1q_f32(p), v1 = vld1q_f32(p + 4),
+                                  v2 = vld1q_f32(p + 8);
+                const float32x4_t lv = vaddq_f32(
+                    vaddq_f32(vmulq_f32(v0, wb), vmulq_f32(v1, wg)),
+                    vmulq_f32(v2, wr));
+                vst1q_f32(lum_row + x, lv);
+            }
+#endif
+            for (; x < rw; ++x) {
                 const float* p = bgr +
                     size_t(y0 + y) * stride_floats + size_t(x0 + x) * 3;
-                const float l = luma(p);
-                if (m && std::isfinite(l) && l >= 0.f) {
-                    lum[i] = l;
-                    ok[i] = 1;
-                }
+                lum_row[x] = luma(p);
+            }
+            for (uint32_t xx = 0; xx < rw; ++xx) {
+                const size_t i = size_t(y) * rw + xx;
+                const bool m = !mask ||
+                    mask[size_t(y0 + y) * mask_stride + x0 + xx] != 0;
+                const float l = lum[i];
+                if (!m || !std::isfinite(l) || l < 0.f) lum[i] = 0.f;
+                else ok[i] = 1;
             }
         }
         constexpr float eps = 1e-5f;

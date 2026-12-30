@@ -29,7 +29,7 @@ def ptr(a,t):return a.ctypes.data_as(t)
 def run(path):
     lib=C.CDLL(str(Path(path).resolve()))
     lib.hdrer_core_abi_version.restype=C.c_uint32
-    assert lib.hdrer_core_abi_version()==1
+    assert lib.hdrer_core_abi_version()==2
     merge=lib.hdrer_merge_rows
     merge.argtypes=[C.POINTER(Frame),C.c_size_t,C.c_uint32,C.c_uint32,
                     C.c_uint32,C.c_uint32,F32,C.c_size_t,C.c_float,F32,U8,C.POINTER(Stats)]

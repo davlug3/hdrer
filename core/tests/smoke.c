@@ -11,7 +11,7 @@ int main(void) {
     uint8_t coverage[2];
     uint16_t preview[6];
     hdrer_merge_stats stats;
-    CHECK(hdrer_core_abi_version()==1);
+    CHECK(hdrer_core_abi_version()==2);
     CHECK(hdrer_merge_rows(frames,2,2,1,0,1,lut,0,.4f,hdr,coverage,&stats)==HDRER_OK);
     CHECK(fabsf(hdr[0]-128.f/255.f)<1e-5f);
     CHECK(coverage[0]==1&&coverage[1]==0&&hdr[3]==0);

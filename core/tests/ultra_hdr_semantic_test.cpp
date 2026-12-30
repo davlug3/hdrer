@@ -62,6 +62,50 @@ int main() {
     expect(hdrer_ultra_hdr_xmp_v1(xmp, 8, &written, 2.0, 4) == HDRER_INVALID_ARGUMENT,
            "xmp small buffer rejected not truncated");
 
+    // --- MPF assembly: SOI + APP1 XMP + APP2 MPF + primary body + gain JPEG.
+    const uint8_t fake_sdr[] = {0xFF,0xD8,0xFF,0xE0,0x00,0x04,0x41,0x42,0xFF,0xD9};
+    const uint8_t fake_gain[] = {0xFF,0xD8,0xFF,0xDB,0x00,0x04,0x43,0x44,0xFF,0xD9};
+    size_t need = 0;
+    expect(hdrer_ultra_hdr_assemble_v1(fake_sdr, sizeof(fake_sdr), fake_gain,
+           sizeof(fake_gain), 2.0, 4, nullptr, 0, &need) == HDRER_OK && need > 0,
+           "mpf size query");
+    std::vector<uint8_t> assembled(need, 0);
+    expect(hdrer_ultra_hdr_assemble_v1(fake_sdr, sizeof(fake_sdr), fake_gain,
+           sizeof(fake_gain), 2.0, 4, assembled.data(), assembled.size(),
+           &need) == HDRER_OK, "mpf assemble");
+    expect(assembled[0] == 0xFF && assembled[1] == 0xD8, "mpf SOI preserved");
+    auto find_seg = [&](uint8_t marker) -> size_t {
+        for (size_t i = 2; i + 3 < assembled.size(); ++i)
+            if (assembled[i] == 0xFF && assembled[i + 1] == marker) return i;
+        return size_t(-1);
+    };
+    const size_t mpf_at = find_seg(0xE2);
+    expect(mpf_at != size_t(-1) && std::memcmp(&assembled[mpf_at + 4], "MPF", 3) == 0,
+           "mpf APP2 present");
+    auto be32 = [&](size_t at) {
+        return (uint32_t(assembled[at]) << 24) | (uint32_t(assembled[at + 1]) << 16) |
+               (uint32_t(assembled[at + 2]) << 8) | assembled[at + 3];
+    };
+    const size_t entries = mpf_at + 4 + 4 + 4 + 4;
+    const uint32_t primary_size = be32(entries + 4);
+    const uint32_t gain_size = be32(entries + 16 + 4);
+    const uint32_t gain_off = be32(entries + 16 + 8);
+    expect(gain_size == sizeof(fake_gain), "mpf gain size entry");
+    expect(primary_size + gain_size == assembled.size(), "mpf sizes sum to file");
+    const size_t gain_at = mpf_at + gain_off;
+    expect(gain_at + gain_size == assembled.size() &&
+           std::memcmp(&assembled[gain_at], fake_gain, gain_size) == 0,
+           "mpf gain JPEG recoverable at entry offset");
+    std::string text(assembled.begin(), assembled.end());
+    expect(text.find("hdrgm:gainMapMax") != std::string::npos &&
+           text.find("hdrgm:Length") != std::string::npos, "mpf XMP hdrgm tags");
+    expect(hdrer_ultra_hdr_assemble_v1(fake_sdr, sizeof(fake_sdr), fake_gain,
+           sizeof(fake_gain), 2.0, 4, assembled.data(), 8, &need) == HDRER_INVALID_ARGUMENT,
+           "mpf small buffer rejected with size reported");
+    expect(hdrer_ultra_hdr_assemble_v1(fake_sdr, 2, fake_gain, sizeof(fake_gain),
+           2.0, 4, assembled.data(), assembled.size(), &need) == HDRER_INVALID_ARGUMENT,
+           "mpf truncated JPEG rejected");
+
     // --- Semantic proxy rules on channel ratios.
     const float px[5][3] = {{0.2f, 0.3f, 0.5f},   // R dominant, B low -> skin
                             {0.5f, 0.3f, 0.2f},   // B dominant -> sky

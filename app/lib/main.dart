@@ -1396,17 +1396,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(path == null) throw StateError('No active result.');
     final folder = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose export folder');
     if(folder == null) return;
-    final target = File('$folder/${targetName ?? (format == 0 ? "linear.exr" : format == 2 ? "linear-half.exr" : "image16.tiff")}');
+    final target = File('$folder/${targetName ?? (format == 0 ? "linear.exr" : format == 2 ? "linear-half.exr" : format == 3 ? "ultra-hdr.jpg" : "image16.tiff")}');
     if(await target.exists()) throw StateError('Destination exists. Choose another folder.');
     final scratch = await Directory.systemTemp.createTemp('hdrer-export-');
     try {
       final file = File('${scratch.path}/export');
       DiagnosticLog.event('export', 'High bit depth format=$format crop=$cropExport');
       final exr = format == 0 || format == 2;
+      final ultraHdr = format == 3;
       await Engine.exportColor(path, file.path, format, cropExport, outputSpace,
         exr ? OutputTransfer.linear : outputIcc != null ? OutputTransfer.srgb : outputTransfer,
         exr ? ToneOperator.reinhard : DevelopmentSettings.readOrLegacy(path).tone,
-        0, exr ? null : outputLut, exr ? null : outputIcc);
+        0, (exr || ultraHdr) ? null : outputLut, (exr || ultraHdr) ? null : outputIcc);
       await target.create(exclusive: true);
       try { await file.openRead().pipe(target.openWrite()); }
       catch (_) { await target.delete(); rethrow; }
@@ -1797,6 +1798,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         Card(child: ListTile(title: const Text('OpenEXR · 32-bit float'),
           subtitle: const Text('Selected linear primaries, coverage alpha. No tone mapping or LUT.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(0), child: const Text('Export')))),
+        Card(child: ListTile(title: const Text('Ultra HDR JPEG'),
+          subtitle: const Text('SDR base with 4× gain map (4-stop headroom) from the linear master. No LUT/ICC.'),
+          trailing: FilledButton(onPressed: busy ? null : () => exportQuality(3), child: const Text('Export')))),
         Card(child: ListTile(title: const Text('OpenEXR · 16-bit half'),
           subtitle: const Text('Half-precision linear master with whiteLuminance attribute; rejects out-of-range values.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(2), child: const Text('Export')))),

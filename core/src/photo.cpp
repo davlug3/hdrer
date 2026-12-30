@@ -630,6 +630,10 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
         float* nodes=const_cast<float*>(field->nodes);
         size_t trusted=0;
         float total_mag=0;
+        // Nodes store the measured flow displacement (proxy pixels):
+        // mesh_warp_rows adds them to the caller global-transform mapping.
+        // Callers wanting residual-only refinement subtract their global
+        // component themselves (e.g. by zeroing or fitting).
         for(uint32_t ry=0;ry<rows;++ry){
             // Match sample_mesh() in the warp path: node (rx, ry) is
             // located at (rx * step, ry * step), clamped to the proxy edge.
@@ -662,6 +666,7 @@ extern "C" hdrer_status hdrer_mesh_compute(const uint8_t* source,uint32_t sw,uin
             }
         }
         hdrer_registration_info chosen{6,uint32_t(trusted),trusted?total_mag/float(trusted):0.f,0.f};
+
         if(info)*info=chosen;
         return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}

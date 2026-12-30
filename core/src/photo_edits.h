@@ -217,9 +217,21 @@ struct PhotoEdit {
             const double fy=luma(fine),by=luma(broad);
             const double detail=(sharpness*.8+texture*.5)*(cy-fy)+
                 clarity*.7*(cy-by)-std::max(0.,luminanceNr)*(cy-fy);
+            // Semantic proxy (hdrer_semantic_proxy_v1 rules, replicated on
+            // the center pixel): suppress chroma NR on skin, halve on
+            // foliage, full strength elsewhere. Neutral/other unchanged.
+            double semantic_scale=1.;
+            {
+                const double sum=center[0]+center[1]+center[2];
+                if(sum>0&&std::isfinite(sum)){
+                    const double rn=center[2]/sum,gn=center[1]/sum,bn=center[0]/sum;
+                    if(rn>gn&&gn>bn&&rn>.38&&rn<.70&&bn<.32)semantic_scale=.25;
+                    else if(gn>rn&&gn>bn&&gn>.42)semantic_scale=.5;
+                }
+            }
             for(int k=0;k<3;++k){
                 const double chroma=(fine[k]-fy)-(center[k]-cy);
-                const double v=center[k]+detail+std::max(0.,chrominanceNr)*chroma;
+                const double v=center[k]+detail+std::max(0.,chrominanceNr)*semantic_scale*chroma;
                 p[k]=T(center[k]>=0?std::max(0.,v):v);
             }
         }

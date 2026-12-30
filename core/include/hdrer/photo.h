@@ -152,6 +152,9 @@ hdrer_status hdrer_register_auto(const uint8_t* source,uint32_t sw,uint32_t sh,s
 /* Mesh-based local displacement field.
  * Computes dense optical flow between source and target on reduced proxies,
  * then aggregates into a caller-owned float2 grid (dx,dy) in proxy pixels.
+ * Stored nodes are the measured flow displacements; hdrer_mesh_warp_rows
+ * adds them (scaled back to full resolution) on top of the caller global
+ * transform mapping. A zero field therefore reproduces the global warp.
  * Grid nodes start at proxy origin and are spaced by step; cols/rows must
  * cover the complete proxy (ceil((dimension-1)/step)+1 nodes per axis).
  * The final node may lie beyond the proxy edge and is edge-clamped.

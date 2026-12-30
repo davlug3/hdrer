@@ -74,13 +74,22 @@ extern "C" hdrer_status hdrer_ultra_hdr_gainmap_v1(
     return HDRER_OK;
 }
 
-extern "C" hdrer_status hdrer_ultra_hdr_xmp_v1(char* buffer, size_t capacity,
-    size_t* written, double headroom_stops, uint32_t downsample) {
-    if (!buffer || !capacity || !std::isfinite(headroom_stops) ||
-        headroom_stops <= 0.0 || headroom_stops > 8.0 || downsample < 1 || downsample > 16)
-        return HDRER_INVALID_ARGUMENT;
-    char tmp[1024];
-    const int n = std::snprintf(tmp, sizeof(tmp),
+namespace {
+int format_xmp(char* tmp, size_t cap, double headroom_stops, uint32_t downsample,
+               size_t gain_jpeg_length, bool standard) {
+    if (standard) {
+        return std::snprintf(tmp, cap,
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+            "<rdf:Description rdf:about=\"\" xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:version=\"1.0\">"
+            "<hdrgm:GainMapMetadata><rdf:Description hdrgm:gainMapMin=\"0\" hdrgm:gainMapMax=\"%.17g\" hdrgm:gamma=\"1\" hdrgm:offsetSdr=\"0\" hdrgm:offsetHhdr=\"0\" hdrgm:hdrCapacityMin=\"0\" hdrgm:hdrCapacityMax=\"%.17g\" hdrgm:baseRenditionIsHDR=\"0\"/></hdrgm:GainMapMetadata>"
+            "<hdrgm:ItemSequence><rdf:Seq><rdf:li rdf:parseType=\"Resource\"><hdrgm:Item><rdf:Description>"
+            "<hdrgm:MIMEType>image/jpeg</hdrgm:MIMEType><hdrgm:Length>%zu</hdrgm:Length><hdrgm:Padding>0</hdrgm:Padding>"
+            "</rdf:Description></hdrgm:Item></rdf:li></rdf:Seq></hdrgm:ItemSequence>"
+            "</rdf:Description></rdf:RDF></x:xmpmeta>",
+            headroom_stops, headroom_stops, gain_jpeg_length);
+    }
+    (void)downsample;
+    return std::snprintf(tmp, cap,
         "<hdrer:gainMapMetadata>"
         "<hdrer:gainMapMin>0</hdrer:gainMapMin>"
         "<hdrer:gainMapMax>%.17g</hdrer:gainMapMax>"
@@ -92,9 +101,101 @@ extern "C" hdrer_status hdrer_ultra_hdr_xmp_v1(char* buffer, size_t capacity,
         "<hdrer:downsample>%u</hdrer:downsample>"
         "</hdrer:gainMapMetadata>",
         headroom_stops, headroom_stops, unsigned(downsample));
+}
+bool valid_params(double headroom_stops, uint32_t downsample) {
+    return std::isfinite(headroom_stops) && headroom_stops > 0.0 &&
+        headroom_stops <= 8.0 && downsample >= 1 && downsample <= 16;
+}
+void put_be16(uint8_t* p, uint16_t v) { p[0] = uint8_t(v >> 8); p[1] = uint8_t(v); }
+void put_be32(uint8_t* p, uint32_t v) {
+    p[0] = uint8_t(v >> 24); p[1] = uint8_t(v >> 16); p[2] = uint8_t(v >> 8); p[3] = uint8_t(v);
+}
+bool is_jpeg(const uint8_t* p, size_t n) {
+    return p && n >= 4 && p[0] == 0xFF && p[1] == 0xD8 &&
+        p[n - 2] == 0xFF && p[n - 1] == 0xD9;
+}
+} // namespace
+
+extern "C" hdrer_status hdrer_ultra_hdr_xmp_v1(char* buffer, size_t capacity,
+    size_t* written, double headroom_stops, uint32_t downsample) {
+    if (!buffer || !capacity || !valid_params(headroom_stops, downsample))
+        return HDRER_INVALID_ARGUMENT;
+    char tmp[1024];
+    const int n = format_xmp(tmp, sizeof(tmp), headroom_stops, downsample, 0, false);
     if (n < 0 || size_t(n) >= sizeof(tmp)) return HDRER_NUMERIC_ERROR;
     if (written) *written = size_t(n);
     if (size_t(n) + 1 > capacity) return HDRER_INVALID_ARGUMENT;
     std::memcpy(buffer, tmp, size_t(n) + 1);
     return HDRER_OK;
+}
+
+extern "C" hdrer_status hdrer_ultra_hdr_xmp_v2(char* buffer, size_t capacity,
+    size_t* written, double headroom_stops, uint32_t downsample,
+    size_t gain_jpeg_length) {
+    if (!buffer || !capacity || !valid_params(headroom_stops, downsample) || !gain_jpeg_length)
+        return HDRER_INVALID_ARGUMENT;
+    char tmp[2048];
+    const int n = format_xmp(tmp, sizeof(tmp), headroom_stops, downsample, gain_jpeg_length, true);
+    if (n < 0 || size_t(n) >= sizeof(tmp)) return HDRER_NUMERIC_ERROR;
+    if (written) *written = size_t(n);
+    if (size_t(n) + 1 > capacity) return HDRER_INVALID_ARGUMENT;
+    std::memcpy(buffer, tmp, size_t(n) + 1);
+    return HDRER_OK;
+}
+
+extern "C" hdrer_status hdrer_ultra_hdr_assemble_v1(
+    const uint8_t* sdr_jpeg, size_t sdr_len,
+    const uint8_t* gain_jpeg, size_t gain_len,
+    double headroom_stops, uint32_t downsample,
+    uint8_t* out, size_t capacity, size_t* out_len) {
+    if (!valid_params(headroom_stops, downsample) ||
+        !is_jpeg(sdr_jpeg, sdr_len) || !is_jpeg(gain_jpeg, gain_len) ||
+        sdr_len > 0xFFFFFFF0ull || gain_len > 0xFFFFFFF0ull)
+        return HDRER_INVALID_ARGUMENT;
+    // APP1 XMP segment: standard XMP identifier + hdrgm packet.
+    char xmp[2048];
+    size_t xmp_len = 0;
+    if (hdrer_ultra_hdr_xmp_v2(xmp, sizeof(xmp), &xmp_len, headroom_stops,
+                               downsample, gain_len) != HDRER_OK)
+        return HDRER_NUMERIC_ERROR;
+    static const char kXmpId[] = "http://ns.adobe.com/xap/1.0/";
+    const size_t xmp_payload = (sizeof(kXmpId) - 1) + 1 + xmp_len; // id + NUL + packet
+    const size_t xmp_segment = 4 + xmp_payload;                    // marker + length + payload
+    const size_t mpf_segment = 4 + 4 + 4 + 4 + 32 + 4;             // marker/len, id, version, count, entries, next-IFD
+    if (xmp_payload + 2 > 0xFFFF) return HDRER_INVALID_ARGUMENT;
+    const size_t primary_len = 2 + xmp_segment + mpf_segment + (sdr_len - 2);
+    const size_t total = primary_len + gain_len;
+    if (primary_len > 0xFFFFFFFFull) return HDRER_INVALID_ARGUMENT;
+    if (out_len) *out_len = total;
+    if (!out) return HDRER_OK;
+    if (capacity < total) return HDRER_INVALID_ARGUMENT;
+    const size_t mpf_offset = 2 + xmp_segment; // file offset of APP2 marker
+    const uint32_t gain_entry_offset = uint32_t(primary_len - mpf_offset);
+    uint8_t* w = out;
+    *w++ = 0xFF; *w++ = 0xD8;
+    // APP1 XMP
+    *w++ = 0xFF; *w++ = 0xE1;
+    put_be16(w, uint16_t(xmp_payload + 2)); w += 2;
+    std::memcpy(w, kXmpId, sizeof(kXmpId) - 1); w += sizeof(kXmpId) - 1;
+    *w++ = 0;
+    std::memcpy(w, xmp, xmp_len); w += xmp_len;
+    // APP2 MPF
+    *w++ = 0xFF; *w++ = 0xE2;
+    put_be16(w, uint16_t(mpf_segment - 2)); w += 2;
+    std::memcpy(w, "MPF\0", 4); w += 4;
+    std::memcpy(w, "0100", 4); w += 4;
+    put_be32(w, 2); w += 4;
+    auto entry=[&](uint32_t attr, uint32_t size, uint32_t off){
+        put_be32(w, attr); w += 4;
+        put_be32(w, size); w += 4;
+        put_be32(w, off); w += 4;
+        put_be32(w, 0); w += 4; // dependent-image entries
+    };
+    entry(0x00030000u, uint32_t(primary_len), 0);
+    entry(0x00010000u, uint32_t(gain_len), gain_entry_offset);
+    put_be32(w, 0); w += 4; // next IFD offset
+    // Primary JPEG body (skip its SOI, already emitted) + gain-map JPEG.
+    std::memcpy(w, sdr_jpeg + 2, sdr_len - 2); w += sdr_len - 2;
+    std::memcpy(w, gain_jpeg, gain_len); w += gain_len;
+    return (size_t)(w - out) == total ? HDRER_OK : HDRER_NUMERIC_ERROR;
 }

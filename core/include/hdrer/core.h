@@ -7,13 +7,16 @@
 extern "C" {
 #endif
 
-/* Version 1: BGR interleaved, row-major, scene-relative linear float32.
+/* Version 2: BGR interleaved, row-major, scene-relative linear float32.
+ * v2 (2026-12-30) formalizes the v1 API plus the appended statuses and
+ * the project cancel-token entry points added during M0-M5; buffer
+ * contracts are unchanged from v1.
  * Input and output buffers are caller-owned, nonoverlapping, and valid for
  * their declared extents. Masks use zero for invalid, nonzero for valid.
  * No retained pointers, I/O, global mutable state, or exceptions across ABI.
  */
-enum { HDRER_CORE_ABI_VERSION = 1 };
-/* Additive statuses appended in ABI v1 (existing values unchanged):
+enum { HDRER_CORE_ABI_VERSION = 2 };
+/* Additive statuses appended after ABI v1 (existing values unchanged):
  * 5 = operation cancelled via token or progress callback,
  * 6 = alignment rejected: majority of coherent tiles rejected,
  * 7 = rotational solve diverged, 8 = thermal limit,

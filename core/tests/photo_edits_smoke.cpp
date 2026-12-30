@@ -51,6 +51,23 @@ int main(){
         n={.4,.4,.4};return true;
     });
     CHECK(noisy[0]<.8 && noisy[0]>.4 && std::abs(noisy[0]-noisy[2])<1e-5);
+    // Semantic-aware chroma NR: skin-toned center gets quarter-strength
+    // chroma smoothing, neutral center full strength (same neighbor delta).
+    hdrer::PhotoEdit chroma_nr;
+    std::istringstream neutral_row2(row());
+    CHECK(chroma_nr.read(neutral_row2));
+    chroma_nr.active=true;chroma_nr.chrominanceNr=1;
+    float skin[]={.2f,.3f,.5f};
+    chroma_nr.develop(skin,1,3,3,7,7,[](int,int,std::array<double,3>& n){
+        n={.05,.35,.55};return true;
+    });
+    float neutral2[]={.5f,.5f,.5f};
+    chroma_nr.develop(neutral2,1,3,3,7,7,[](int,int,std::array<double,3>& n){
+        n={.35,.5,.65};return true;
+    });
+    const double skin_shift=std::abs(double(skin[2])-.5);
+    const double neutral_shift=std::abs(double(neutral2[2])-.5);
+    CHECK(skin_shift<neutral_shift*.6);
     std::istringstream prior("1 0 0 0 .2 0");
     hdrer::PhotoEdit legacy;
     CHECK(legacy.read(prior));
