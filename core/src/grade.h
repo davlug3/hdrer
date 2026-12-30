@@ -13,6 +13,15 @@ struct Grade {
     std::array<PointCurve,4> points;
     std::vector<LocalGrade> masks;
     std::array<int,12> links{};
+    // Color wheels: lift RGB, gamma RGB, gain RGB (each -1..1), plus film
+    // grain/halation amounts (0..1). Recipe v5 extension block.
+    std::array<double,9> wheels{};
+    double grain=0, halation=0;
+    bool wheelsActive() const {
+        if(grain>0||halation>0)return true;
+        for(double v:wheels)if(v!=0)return true;
+        return false;
+    }
     std::array<std::vector<size_t>,12> children;
     int overlay=-1;
     int rootOf(int i)const{return links[i]<0?i:links[i]/3;}
@@ -33,7 +42,7 @@ struct Grade {
         return w*root.p[9];
     }
     bool matte=false, sampleOnly=false;
-    bool extensions(std::istream& in,bool combined=false){
+    bool extensions(std::istream& in,bool combined=false,bool readWheels=false){
         for(auto& line:points){
             if(!line.read(in))return false;
             if(!line.knots.empty())enabled=curves=true;
@@ -42,19 +51,30 @@ struct Grade {
         if(!(in>>count)||count<0||count>12||count!=int(count))return false;
         masks.resize(int(count));
         for(auto& layer:masks)if(!layer.read(in))return false;
-        if(combined){
+        if(combined||readWheels){
             bool any=false;
             for(size_t i=0;i<masks.size();++i){
                 double link;
+                if(!readWheels&&masks.empty())return false;
                 if(!(in>>link)||!std::isfinite(link)||link<-1||link>=count*3||link!=int(link))return false;
                 links[i]=int(link);any|=link>=0;
             }
-            if(!any)return false;
+            // v5 always carries a links block (all -1 when independent);
+            // v4 combined recipes must contain at least one real link.
+            if(!any&&!readWheels)return false;
             for(size_t i=0;i<masks.size();++i)if(links[i]>=0){
                 const int parent=links[i]/3;
                 if(size_t(parent)==i||links[parent]>=0)return false;
                 children[parent].push_back(i);
             }
+        }
+        if(readWheels){
+            double marker;
+            if(!(in>>marker)||marker!=11)return false;
+            for(double& v:wheels)if(!(in>>v)||!std::isfinite(v)||v<-1||v>1)return false;
+            if(!(in>>grain)||!std::isfinite(grain)||grain<0||grain>1)return false;
+            if(!(in>>halation)||!std::isfinite(halation)||halation<0||halation>1)return false;
+            if(wheelsActive())enabled=true;
         }
         if(count)enabled=true;
         return true;
@@ -186,6 +206,12 @@ struct Grade {
         for(int k=0;k<3;++k){
             double a=l+(c[k]-l)*saturation;
             if(v[12])a=(a-.18)*(1+.65*v[12])+.18;
+            if(wheelsActive()){
+                const double t=display::clamp(a);
+                a+=wheels[k]*.18*(1.-t);
+                a=std::pow(std::max(a,0.),1./(1.+.5*wheels[3+k]));
+                a*=1.+.5*wheels[6+k]*t;
+            }
             if(curves||hsl||v[0]||v[1]!=1||v[2]!=1){
                 a=display::encode(a,0);
                 a=std::pow(display::clamp((a-v[0])/(v[2]-v[0])),1/v[1]);

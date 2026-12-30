@@ -122,6 +122,33 @@ int main(){
         require(image==unchanged&&developed.pixel(0,0)==RGB{0,0,0});
         {std::ofstream f(dir/"develop.v1");f<<"1 25 0 0 0 0 0 0\n";}
         bool bad_recipe=false;try{read_development(dir,0);}catch(...){bad_recipe=true;}require(bad_recipe);
+        // v5 recipe: color wheels (lift R, gain B) + film grain/halation.
+        {
+            std::ostringstream recipe;
+            recipe<<"5 0 0 0 0 0 0 0";
+            for(int i=0;i<56;++i){
+                double v=i==1||i==2?1.:i>=18&&i<38?((i-18)%5)/4.:0.;
+                recipe<<" "<<v;
+            }
+            recipe<<" 0 0 0 0 0";
+            recipe<<" 11 0.9 0 0 0 0 0 0 0 0.9 0.5 0.25";
+            std::ofstream f(dir/"develop.v1");f<<recipe.str();
+        }
+        const auto wdev=read_development(dir,0);
+        require(wdev.grade.wheelsActive()&&wdev.grade.wheels[0]==0.9&&wdev.grade.wheels[8]==0.9&&
+                wdev.grade.grain==0.5&&wdev.grade.halation==0.25);
+        DisplayRender plain(image.data(),mask.data(),w,h,true,0,0,0,0,nullptr,nullptr,Development{});
+        DisplayRender wheeled(image.data(),mask.data(),w,h,true,0,0,0,0,nullptr,nullptr,wdev);
+        require(wheeled.pixel(20,20)[0]>plain.pixel(20,20)[0]);
+        require(wheeled.pixel(30,30)==wheeled.pixel(30,30));
+        bool grain_differs=false;
+        for(uint32_t yy=10;yy<60&&!grain_differs;++yy)for(uint32_t xx=10;xx<100;++xx)
+            if(wheeled.pixel(xx,yy)!=plain.pixel(xx,yy)){grain_differs=true;break;}
+        require(grain_differs);
+        {std::ofstream f(dir/"develop.v1");f<<"5 0 0 0 0 0 0 0";
+         for(int i=0;i<56;++i)f<<" "<<(i==1||i==2?1.:i>=18&&i<38?((i-18)%5)/4.:0.);
+         f<<" 0 0 0 0 0 11 2 0 0 0 0 0 0 0 0 0 0";}
+        bool bad_wheels=false;try{read_development(dir,0);}catch(...){bad_wheels=true;}require(bad_wheels);
         // Real profile/TIFF/EXR writers, not just isolated matrix functions.
         auto be32=[](const Bytes& b,size_t i){return (uint32_t(b.at(i))<<24)|(uint32_t(b.at(i+1))<<16)|(uint32_t(b.at(i+2))<<8)|b.at(i+3);};
         for(int space=0;space<6;++space){

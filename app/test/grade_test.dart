@@ -178,6 +178,28 @@ void main() {
     expect(encodeEdits(groups, [a, b]), isNull);
   });
 
+  test('color wheels and film survive v5 native recipe round trip', () {
+    final graded = Grade.neutral.withWheels(
+        [0.5, 0, -0.25, 0.1, 0, 0, 0, 0.2, 0], 0.4, 0.25);
+    final settings = DevelopmentSettings(grade: graded, ev: 1);
+    expect(settings.nativeRecipe.startsWith('5 '), isTrue);
+    final parsed = DevelopmentSettings.parse(settings.nativeRecipe);
+    expect(parsed.grade.wheels[0], 0.5);
+    expect(parsed.grade.wheels[2], -0.25);
+    expect(parsed.grade.wheels[7], 0.2);
+    expect(parsed.grade.film, [0.4, 0.25]);
+    expect(parsed.nativeRecipe, settings.nativeRecipe);
+    // JSON workspace round trip preserves wheels too.
+    expect(DevelopmentSettings.fromJson(settings.toJson()).grade.film, [0.4, 0.25]);
+    // Out-of-range wheels are rejected, never clamped silently.
+    expect(() => Grade.neutral.withWheels([2, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0),
+        throwsFormatException);
+    expect(() => Grade.neutral.withWheels(List.filled(9, 0.0), 2, 0),
+        throwsFormatException);
+    // Neutral wheels keep the legacy version (no v5 upgrade churn).
+    expect(const DevelopmentSettings().nativeRecipe.startsWith('1 '), isTrue);
+  });
+
   test('grade v2 survives workspace, native serialization and photo copies', () {
     final grade = Grade.neutral.change(1, 1.3).change(25, .35).change(53, -.45);
     final edit = DevelopmentSettings(ev: 1, grade: grade);

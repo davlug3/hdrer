@@ -290,6 +290,10 @@ class _DevelopDialogState extends State<DevelopDialog> {
       reset: Grade.neutral.values[i], factor: factor, unit: unit, index: i);
   }
 
+  List<double> _wheelsNow() => draft.grade.wheels.length == 9
+      ? [...draft.grade.wheels]
+      : List<double>.filled(9, 0.0);
+
   List<Widget> controls() {
     final v = draft.grade.values;
     switch (panel) {
@@ -337,7 +341,32 @@ class _DevelopDialogState extends State<DevelopDialog> {
           const Text('Applies a tone curve to an SDR image. Clipped highlights cannot be recovered.'),
         ] else const Text('Tone mapping uses the linear HDR merge. The master stays unchanged.'),
       ];
-      case 5: return [grade(3,'Temperature'),grade(4,'Tint'),grade(5,'Vibrance'),grade(6,'Saturation')];
+      case 5: return [
+        grade(3,'Temperature'),grade(4,'Tint'),grade(5,'Vibrance'),grade(6,'Saturation'),
+        const Divider(),
+        const Text('Color wheels'),
+        for (var k = 0; k < 9; k++)
+          slider('${['Lift','Gamma','Gain'][k ~/ 3]} ${'RGB'[k % 3]}',
+            _wheelsNow()[k],
+            (value) {
+              final next = _wheelsNow()..[k] = value;
+              final film = draft.grade.film.length == 2 ? draft.grade.film : const [0.0, 0.0];
+              change(draft.copyWith(grade: draft.grade.withWheels(next, film[0], film[1])));
+            },
+            min: -1, max: 1, floor: -1, ceiling: 1, reset: 0, factor: 1, index: 100 + k),
+        const Divider(),
+        const Text('Film'),
+        slider('Grain',
+          draft.grade.film.length == 2 ? draft.grade.film[0] : 0.0,
+          (value) => change(draft.copyWith(grade: draft.grade.withWheels(_wheelsNow(), value,
+              draft.grade.film.length == 2 ? draft.grade.film[1] : 0.0))),
+          min: 0, max: 1, floor: 0, ceiling: 1, reset: 0, index: 200),
+        slider('Halation',
+          draft.grade.film.length == 2 ? draft.grade.film[1] : 0.0,
+          (value) => change(draft.copyWith(grade: draft.grade.withWheels(_wheelsNow(),
+              draft.grade.film.length == 2 ? draft.grade.film[0] : 0.0, value))),
+          min: 0, max: 1, floor: 0, ceiling: 1, reset: 0, index: 201),
+      ];
       case 6: return [
         choices(bands, band, (i) => band = i),
         const SizedBox(height: 12),

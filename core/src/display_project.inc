@@ -18,11 +18,11 @@ struct Development {
 Development parse_development(std::istream& in){
     Development d;int version=0;
     require(bool(in>>version>>d.ev>>d.tone>>d.contrast>>d.highlights>>d.shadows>>d.whites>>d.blacks)
-        &&(version>=1&&version<=4)&&std::isfinite(d.ev)&&std::abs(d.ev)<=24&&d.tone>=0&&d.tone<=7);
+        &&(version>=1&&version<=5)&&std::isfinite(d.ev)&&std::abs(d.ev)<=24&&d.tone>=0&&d.tone<=7);
     for(double v:{d.contrast,d.highlights,d.shadows,d.whites,d.blacks})
         require(std::isfinite(v)&&std::abs(v)<=10);
     if(version>=2)require(d.grade.read(in));
-    if(version>=3)require(d.grade.extensions(in,version==4));
+    if(version>=3)require(d.grade.extensions(in,version==4||version==5,version==5));
     in>>std::ws;require(in.eof());d.saved=true;return d;
 }
 Development read_development(const std::filesystem::path& root,float legacy_ev){
@@ -125,6 +125,30 @@ struct DisplayRender {
         if(grade.enabled){
             rgb=grade.color(rgb,2*(x+.5)/w-1,2*(y+.5)/h-1);
             out=hdrer::display::luma(rgb);
+        }
+        if(development.grade.grain>0||development.grade.halation>0){
+            auto& gr=development.grade;
+            if(gr.halation>0){
+                double excess=0;int n=0;
+                for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+                    const int xx=int(x)+dx,yy=int(y)+dy;
+                    if(xx<0||yy<0||xx>=int(w)||yy>=int(h))continue;
+                    const size_t j=size_t(yy)*w+xx;
+                    if(!mask[j])continue;
+                    excess+=std::max(0.,hdrer::display::luma(at(j))-.85);++n;
+                }
+                if(n){excess/=n;rgb[0]+=excess*gr.halation*.6;rgb[1]+=excess*gr.halation*.18;rgb[2]+=excess*gr.halation*.05;}
+            }
+            if(gr.grain>0){
+                for(int c=0;c<3;++c){
+                    uint64_t z=(uint64_t(i)+1)*0x9E3779B97F4A7C15ull^(uint64_t(c+1)*0xBF58476D1CE4E5B9ull);
+                    z=(z^(z>>30))*0xBF58476D1CE4E5B9ull;
+                    z=(z^(z>>27))*0x94D049BB133111EBull;
+                    z^=z>>31;
+                    const double u=double(z>>11)*(1./9007199254740992.)-.5;
+                    rgb[c]=std::max(0.,rgb[c]+u*gr.grain*.08);
+                }
+            }
         }
         rgb=hdrer::display::gamut(hdrer::display::mul(matrix,rgb),out);
         for(int i=0;i<3;++i)rgb[i]=custom?custom->encode(rgb[i],i):

@@ -4,7 +4,12 @@ import 'display_settings.dart';
 
 /// Positional native recipe v2. Offsets mirror core/src/grade.h.
 class Grade {
-  const Grade._(this.values, [this.lines = const [[], [], [], []], this.layers = const [], this.maskLinks = const []]);
+  const Grade._(this.values, [this.lines = const [[], [], [], []], this.layers = const [], this.maskLinks = const [], this.wheels = const [], this.film = const [0.0, 0.0]]);
+  // Color wheels (lift RGB, gamma RGB, gain RGB, each -1..1) + film
+  // [grain, halation] (0..1). Empty wheels = neutral.
+  final List<double> wheels, film;
+  bool get wheelsActive => wheels.length == 9 &&
+      (wheels.any((v) => v != 0) || film.any((v) => v != 0));
   final List<List<double>> lines, layers;
   // -1 = independent correction; otherwise parent index * 3 + operation.
   // Operations: 0 union, 1 subtract, 2 intersect. Groups are one level deep.
@@ -14,14 +19,15 @@ class Grade {
   bool get combined => maskLinks.any((v) => v >= 0);
   bool hasChildren(int i) => List.generate(layers.length, (j) => j)
       .any((j) => j != i && rootOf(j) == i);
-  bool get extended => layers.isNotEmpty || lines.any((l) => l.isNotEmpty);
+  bool get extended => layers.isNotEmpty || lines.any((l) => l.isNotEmpty) || wheelsActive;
   List<double> get encoded => [
     ...values,
     if (extended) ...[
       for (final line in lines) ...[line.length/2, ...line],
       layers.length.toDouble(),
       for (final layer in layers) ...[...layer.take(17), (layer.length-17)/3, ...layer.skip(17)],
-      if (combined) for (final link in maskLinks) link.toDouble(),
+      if (combined || wheelsActive) for (var i = 0; i < layers.length; i++) link(i).toDouble(),
+      if (wheelsActive) ...[11.0, ...wheels, ...film],
     ],
   ];
   List<double> line(int i) => lines[i].isNotEmpty ? lines[i] : [
@@ -31,7 +37,7 @@ class Grade {
     final next = [...lines]..[i] = List.unmodifiable(points);
     final v = [...values];
     for (var j = 0; j < 5; j++) { v[18+i*5+j] = j/4; }
-    return Grade._(List.unmodifiable(v), List.unmodifiable(next), layers, maskLinks);
+    return Grade._(List.unmodifiable(v), List.unmodifiable(next), layers, maskLinks, wheels, film);
   }
   Grade withLayers(List<List<double>> next, {List<int>? links}) {
     final l = links ?? (next.length == layers.length ? maskLinks : const <int>[]);
@@ -41,8 +47,19 @@ class Grade {
             (l[i] ~/ 3 >= l.length || l[i] ~/ 3 == i || l[l[i] ~/ 3] >= 0))))) {
       throw const FormatException('Invalid mask combination');
     }
-    return Grade._(values, lines, List.unmodifiable(next), List.unmodifiable(l));
+    return Grade._(values, lines, List.unmodifiable(next), List.unmodifiable(l), wheels, film);
   }
+  Grade withWheels(List<double> nextWheels, double grain, double halation) {
+    if (nextWheels.length != 9 ||
+        nextWheels.any((v) => !v.isFinite || v < -1 || v > 1) ||
+        !grain.isFinite || grain < 0 || grain > 1 ||
+        !halation.isFinite || halation < 0 || halation > 1) {
+      throw const FormatException('Invalid color wheels');
+    }
+    return Grade._(values, lines, layers, maskLinks,
+        List.unmodifiable(nextWheels), List.unmodifiable([grain, halation]));
+  }
+
   Grade removeLayer(int index) {
     final next = [...layers]..removeAt(index);
     final links = <int>[];
@@ -138,21 +155,44 @@ class Grade {
       layers.add(List.unmodifiable(a));
     }
     final links = <int>[];
-    if (cursor != source.length) {
+    final remaining = source.length - cursor;
+    // Tail layouts: [] | links[n] | wheels[13] (marker 11 + 9 + film 2) |
+    // links[n] + wheels[13]. The marker+count disambiguates wheels-only
+    // from links-only encodings.
+    List<double>? wheels;
+    List<double>? film;
+    void readLinks() {
       for (var i=0; i<n; i++) {
         final v = take(-1, (n*3-1).toDouble());
         if (v != v.toInt()) throw const FormatException('Invalid mask link');
         links.add(v.toInt());
       }
-      if (!links.any((v) => v >= 0)) throw const FormatException('Empty combination');
     }
-    if (cursor!=source.length) throw const FormatException('Extra mask data');
-    return Grade._(List.unmodifiable(copy),List.unmodifiable(lines)).withLayers(layers, links: links);
+    void readWheels() {
+      final marker = take(11, 11);
+      if (marker != 11) throw const FormatException('Invalid wheels marker');
+      wheels = [for (var j = 0; j < 9; j++) take(-1, 1)];
+      film = [take(0, 1), take(0, 1)];
+    }
+    if (remaining == 13) {
+      readWheels();
+    } else if (remaining == n + 13) {
+      readLinks();
+      readWheels();
+    } else if (remaining == n && n > 0) {
+      readLinks();
+      if (!links.any((v) => v >= 0)) throw const FormatException('Empty combination');
+    } else if (remaining != 0) {
+      throw const FormatException('Extra mask data');
+    }
+    final base = Grade._(List.unmodifiable(copy),List.unmodifiable(lines)).withLayers(layers, links: links);
+    return wheels == null ? base : base.withWheels(wheels!, film![0], film![1]);
   }
   Grade change(int i, double value) =>
       Grade._(Grade.parse([...values]..[i] = value).values, lines, layers, maskLinks);
   bool get active {
     if (extended) return true;
+    if (wheelsActive) return true;
     for (var i = 0; i < values.length; i++) {
       if (values[i] != neutral.values[i]) return true;
     }
@@ -186,7 +226,7 @@ class DevelopmentSettings {
     // the numeric recipe layout. Native readers tokenize on whitespace.
     final separator = grade.values[10] > 0 || grade.values[11] > 0 ? '  ' : ' ';
     final base = '$ev$separator${tone.index} $contrast $highlights $shadows $whites $blacks';
-    if (grade.extended) return '${grade.combined ? 4 : 3} $base ${grade.encoded.join(" ")}\n';
+    if (grade.extended) return '${grade.wheelsActive ? 5 : grade.combined ? 4 : 3} $base ${grade.encoded.join(" ")}\n';
     return grade.active ? '2 $base ${grade.values.join(" ")}\n' : '1 $base\n';
   }
 
@@ -212,7 +252,7 @@ class DevelopmentSettings {
 
   static DevelopmentSettings parse(String source) {
     final fields = source.trim().split(RegExp(r'\s+'));
-    final extended = fields.first == '3' || fields.first == '4';
+    final extended = fields.first == '3' || fields.first == '4' || fields.first == '5';
     final advanced = extended || fields.first == '2';
     if (extended ? fields.length < 69 : advanced ? fields.length != 64 : fields.length != 8 || fields.first != '1') throw const FormatException('Invalid development recipe');
     final values = fields.skip(1).take(7).map(double.parse).toList();
@@ -223,7 +263,8 @@ class DevelopmentSettings {
       throw const FormatException('Invalid development recipe values');
     }
     final grade = advanced ? Grade.parse(fields.skip(8).map(double.parse).toList()) : Grade.neutral;
-    if (grade.combined != (fields.first == '4')) throw const FormatException('Invalid grade version');
+    if (fields.first == '4' && !grade.combined) throw const FormatException('Invalid grade version');
+    if (fields.first != '4' && fields.first != '5' && grade.combined) throw const FormatException('Invalid grade version');
     return DevelopmentSettings(grade: grade,
       ev: values[0], tone: ToneOperator.values[tone.toInt()],
       contrast: values[2], highlights: values[3], shadows: values[4], whites: values[5], blacks: values[6]);
