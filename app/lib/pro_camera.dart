@@ -176,6 +176,11 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   String? error;
   String status = 'Opening rear camera…';
   Timer? debounce;
+  double? tapX, tapY;
+  bool panoramaGuidance = false;
+  int panoramaStepDeg = 30;
+  double gyroYawDeg = 0;
+  Timer? gyroTimer;
   final FocusNode _focusNode = FocusNode();
   bool _focusOptionsOpen = false;
 
@@ -197,6 +202,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     closed = true;
     DiagnosticLog.event('camera', 'Closed');
     debounce?.cancel();
+    gyroTimer?.cancel();
+    gyroTimer = null;
     channel?.setMethodCallHandler(null);
     unawaited(channel?.invokeMethod<void>('close').catchError((Object _) {}));
   }
@@ -393,6 +400,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         'zoom': s.zoom,
         'ois': supports('ois') && s.ois,
         'kelvin': s.kelvin,
+        'tapX': tapX,
+        'tapY': tapY,
         'tint': s.tint,
         'quality': s.quality,
       };
@@ -440,6 +449,42 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     } catch (_) {
       /* Corrupt preference fields must not prevent camera access. */
     }
+  }
+
+  Future<void> _gyroReset() async {
+    try {
+      await channel?.invokeMethod<void>('gyroReset');
+      if (mounted) setState(() => gyroYawDeg = 0);
+    } catch (e) {
+      DiagnosticLog.event('camera', 'Gyro reset unavailable: $e');
+      if (mounted) {
+        setState(() {
+          panoramaGuidance = false;
+          status = 'Panorama guidance unavailable on this device';
+        });
+      }
+    }
+  }
+
+  void _setPanoramaGuidance(bool v) {
+    gyroTimer?.cancel();
+    gyroTimer = null;
+    panoramaGuidance = v;
+    if (!v || channel == null) return;
+    unawaited(_gyroReset());
+    gyroTimer = Timer.periodic(const Duration(milliseconds: 120), (_) async {
+      if (closed || !mounted) return;
+      try {
+        final pose = await channel!.invokeMapMethod<Object?, Object?>('gyro');
+        final yaw = (pose?['yawDeg'] as num?)?.toDouble();
+        if (yaw != null && yaw.isFinite && mounted) {
+          setState(() => gyroYawDeg = yaw);
+        }
+      } catch (_) {
+        // Native gyro poll unsupported/failed; guidance disables itself
+        // on reset failure above and polls stay quiet here.
+      }
+    });
   }
 
   Future<void> adjust() async {
@@ -694,6 +739,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   }
 
   void _resetControls(SensorLimits limits) {
+    tapX = null;
+    tapY = null;
     update(() {
       s.iso = closestStop(exposureStops(limits.minIso, limits.maxIso, iso:true),100);
       s.ns = closestStop(exposureStops(limits.minNs, limits.maxNs, iso:false),8000000);
@@ -1207,6 +1254,23 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             if (mode == 'default' && !widget.stack)
               _choices('Spacing', [1, 2, 3], s.stops, (v) => '$v EV', (v) => s.stops = v),
             _choices('Timer', [0, 2, 5], s.delay, (v) => v == 0 ? 'Off' : '$v s', (v) => s.delay = v),
+            SwitchListTile.adaptive(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Panorama gyro guidance'),
+              subtitle: const Text('Live yaw vs step target while framing a sweep; zero resets the reference angle'),
+              value: panoramaGuidance,
+              onChanged: busy
+                  ? null
+                  : (v) => update(() => _setPanoramaGuidance(v)),
+            ),
+            if (panoramaGuidance) ...[
+              _choices('Step', [15, 30, 45], panoramaStepDeg, (v) => '$v°', (v) => panoramaStepDeg = v),
+              TextButton(
+                onPressed: busy ? null : () => unawaited(_gyroReset()),
+                child: const Text('Reset yaw zero'),
+              ),
+            ],
             if (mode == 'custom')
               TextFormField(
                 initialValue: custom,
@@ -1369,12 +1433,18 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           final ro = context.findRenderObject();
           final box = ro is RenderBox ? ro : null;
           final local = details.localPosition;
-          final normalizedX = (box != null && box.size.width > 0)
-              ? (local.dx / box.size.width).clamp(0.0, 1.0)
-              : 0.5;
+          final tap = box == null
+              ? null
+              : normalizedTap(local.dx, local.dy, box.size.width, box.size.height);
+          if (tap != null) {
+            tapX = tap.$1;
+            tapY = tap.$2;
+          }
           setState(() => focusReticle = local);
-          if (sensor!.focus) {
-            update(() => s.focus = normalizedX.clamp(0.0, 1.0));
+          if (sensor!.focus && tap != null) {
+            update(() => s.focus = tap.$1);
+          } else if (tap != null) {
+            adjust();
           }
         } catch (e) {
           DiagnosticLog.event('camera', 'Tap-to-focus failed: $e');
@@ -1411,6 +1481,34 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                     decoration: BoxDecoration(
                       border: Border.all(color: StudioColors.accentPrimary, width: 1.5),
                       borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ),
+              ),
+            if (panoramaGuidance)
+              Positioned(
+                left: 12,
+                top: 12,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Builder(builder: (context) {
+                        final cue = panoramaCue(gyroYawDeg, panoramaStepDeg.toDouble(), 0);
+                        return Text(
+                          cue.overshoot
+                              ? 'Yaw ${cue.progressDeg.toStringAsFixed(0)}° — passed next step, move back'
+                              : 'Yaw ${cue.progressDeg.toStringAsFixed(0)}° · next in ${cue.toNextDeg.toStringAsFixed(0)}°',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cue.overshoot ? Colors.orangeAccent : Colors.white,
+                          ),
+                        );
+                      }),
                     ),
                   ),
                 ),

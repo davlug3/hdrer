@@ -118,6 +118,37 @@ int effectiveCaptureDelay(int requestedSeconds) {
   return requestedSeconds;
 }
 
+/// Normalized tap position for metering/focus, clamped to [0, 1].
+/// Returns null for degenerate sizes or non-finite input so callers can
+/// fall back instead of sending invalid coordinates to the platform.
+(double, double)? normalizedTap(double dx, double dy, double w, double h) {
+  if (!dx.isFinite || !dy.isFinite || !w.isFinite || !h.isFinite ||
+      w <= 0 || h <= 0) {
+    return null;
+  }
+  return ((dx / w).clamp(0.0, 1.0), (dy / h).clamp(0.0, 1.0));
+}
+
+/// Panorama gyro cue: [progressDeg] is absolute yaw turned since zero,
+/// [toNextDeg] is signed distance to the next uncaptured step
+/// (target = (captured + 1) * step), and [overshoot] flags having passed
+/// that target by more than 40% of a step (likely skipped ideal angle).
+({double progressDeg, double toNextDeg, bool overshoot}) panoramaCue(
+    double yawDeg, double stepDeg, int capturedSteps) {
+  if (!yawDeg.isFinite || !stepDeg.isFinite || stepDeg <= 0 ||
+      capturedSteps < 0) {
+    throw ArgumentError('Invalid panorama cue input.');
+  }
+  final progress = yawDeg.abs();
+  final target = (capturedSteps + 1) * stepDeg;
+  final toNext = target - progress;
+  return (
+    progressDeg: progress,
+    toNextDeg: toNext,
+    overshoot: toNext < -0.4 * stepDeg,
+  );
+}
+
 String shutterLabel(int ns) {
   if (ns >= 1000000000) return '${(ns / 1e9).toStringAsFixed(2)} s';
   if (ns > 250000000) return "${(ns / 1e9).toStringAsFixed(1)} s";

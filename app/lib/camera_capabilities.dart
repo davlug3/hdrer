@@ -88,7 +88,7 @@ class CameraCapabilities {
 
     final features = <String, bool>{};
     for (final key in const [
-      'rawBurst', 'focus', 'focusBracket', 'ois', 'autoExposure', 'zeroShutterLag',
+      'rawBurst', 'focus', 'focusBracket', 'ois', 'autoExposure', 'zeroShutterLag', 'tapMetering',
       'awbLock', 'apertureControl', 'kelvin', 'torch',
     ]) {
       features[key] = data[key] == true;

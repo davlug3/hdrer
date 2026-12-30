@@ -11,6 +11,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.params.ColorSpaceTransform
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -622,6 +623,58 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         return record.put("samples", samples)
     }
 
+    private fun latestGyroNs(): Long = synchronized(gyroLock) {
+        if (gyroSize == 0) SystemClock.elapsedRealtimeNanos()
+        else gyroTimes[(gyroHead - 1 + gyroTimes.size) % gyroTimes.size]
+    }
+
+    private fun gyroPose(): Map<String, Any> {
+        if (gyroSensor == null) return mapOf(
+            "available" to false, "yawDeg" to 0.0, "pitchDeg" to 0.0, "rollDeg" to 0.0)
+        var qw = 1.0; var qx = 0.0; var qy = 0.0; var qz = 0.0
+        val zero = gyroZeroNs
+        synchronized(gyroLock) {
+            if (gyroSize > 0 && zero >= 0) {
+                val capacity = gyroTimes.size
+                val oldest = (gyroHead - gyroSize + capacity) % capacity
+                var prev = zero
+                for (i in 0 until gyroSize) {
+                    val idx = (oldest + i) % capacity
+                    val t = gyroTimes[idx]
+                    if (t < zero) continue
+                    val dt = (t - prev).coerceIn(0L, 100_000_000L) / 1e9
+                    prev = t
+                    if (dt <= 0.0) continue
+                    val wx = gyroValues[idx * 3].toDouble()
+                    val wy = gyroValues[idx * 3 + 1].toDouble()
+                    val wz = gyroValues[idx * 3 + 2].toDouble()
+                    val norm = kotlin.math.sqrt(wx * wx + wy * wy + wz * wz)
+                    if (norm < 1e-12) continue
+                    val half = norm * dt / 2.0
+                    val scale = kotlin.math.sin(half) / norm
+                    val dx = wx * scale; val dy = wy * scale; val dz = wz * scale
+                    val dw = kotlin.math.cos(half)
+                    val nqx = qw * dx + qx * dw + qy * dz - qz * dy
+                    val nqy = qw * dy - qx * dz + qy * dw + qz * dx
+                    val nqz = qw * dz + qx * dy - qy * dx + qz * dw
+                    val nqw = qw * dw - qx * dx - qy * dy - qz * dz
+                    val len = kotlin.math.sqrt(nqw * nqw + nqx * nqx + nqy * nqy + nqz * nqz)
+                    if (len < 1e-12) continue
+                    qw = nqw / len; qx = nqx / len; qy = nqy / len; qz = nqz / len
+                }
+            }
+        }
+        val yaw = kotlin.math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+        val pitch = kotlin.math.asin((2.0 * (qw * qy - qz * qx)).coerceIn(-1.0, 1.0))
+        val roll = kotlin.math.atan2(2.0 * (qw * qx + qy * qz), 1.0 - 2.0 * (qx * qx + qy * qy))
+        val rad2deg = 180.0 / Math.PI
+        return mapOf(
+            "available" to true,
+            "yawDeg" to yaw * rad2deg,
+            "pitchDeg" to pitch * rad2deg,
+            "rollDeg" to roll * rad2deg)
+    }
+
     private val deadline = Runnable {
         if (!closed && pending != null) fail("Camera timed out waiting for a capture or its matching metadata.")
     }
@@ -977,6 +1030,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var lens: Float? = null
     private var iso = 0
     private var focus: Float? = null
+    @Volatile private var tapNorm: Pair<Float, Float>? = null
+    @Volatile private var lastTapRect: Rect? = null
+    @Volatile private var gyroZeroNs = -1L
     private var shutter = 0L
     private var sequence = emptyList<Long>()
     private val saved = sortedMapOf<Int, String>()
@@ -1009,6 +1065,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         "capture" to captureStats()
                     ))
                 }
+                "gyroReset" -> {
+                    gyroZeroNs = latestGyroNs()
+                    result.success(null)
+                }
+                "gyro" -> result.success(gyroPose())
                 "close" -> { shutdown(); result.success(null) }
                 "cameras" -> try {
                     val format = call.argument<String>("format") ?: "dng"
@@ -1046,6 +1107,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             val pos = call.argument<Number>("focus")?.toFloat()
                             require(pos == null || (minFocus > 0f && pos in 0f..1f))
                             focus = pos?.let { (1f-it)*minFocus }
+                            val tapX = call.argument<Number>("tapX")?.toFloat()
+                            val tapY = call.argument<Number>("tapY")?.toFloat()
+                            require((tapX == null) == (tapY == null) &&
+                                (tapX == null || (tapX in 0f..1f && tapY in 0f..1f)))
+                            tapNorm = if (tapX != null && tapY != null) tapX to tapY else null
                             autoExposure = call.argument<Boolean>("autoExposure") ?: false
                             evIndex = call.argument<Number>("evIndex")?.toInt() ?: 0
                             val evRange = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)!!
@@ -1430,6 +1496,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                             "focus" to (minFocus > 0f), "camera" to "${rawSize.width} × ${rawSize.height}",
                                             "sidecarSchema" to 2, "gyro" to (gyroSensor != null),
                                             "zeroShutterLag" to false,
+                                            "tapMetering" to ((info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0 &&
+                                                CaptureRequest.CONTROL_AF_REGIONS in (info.availableCaptureRequestKeys ?: emptyList())),
                                             "rawSizeReduced" to reconstructed,
                                             "rollingShutterSkewNs" to (if (Build.VERSION.SDK_INT >= 28)
                                                 info.get(CameraCharacteristics.Key<Long>("android.sensor.rollingShutterSkew", Long::class.java)) else null),
@@ -1551,11 +1619,48 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     else -> CaptureRequest.CONTROL_AF_MODE_OFF
                 }
                 setCameraKey(this, CaptureRequest.CONTROL_AF_MODE, af)
-                if (af != CaptureRequest.CONTROL_AF_MODE_OFF) setCameraKey(this, CaptureRequest.CONTROL_AF_TRIGGER, trigger)
+                if (af != CaptureRequest.CONTROL_AF_MODE_OFF) {
+                    val effectiveTrigger = if (tapNorm != null &&
+                        trigger == CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+                        CaptureRequest.CONTROL_AF_TRIGGER_START else trigger
+                    setCameraKey(this, CaptureRequest.CONTROL_AF_TRIGGER, effectiveTrigger)
+                }
             }
             focus?.let {
                 setCameraKey(this, CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF)
                 setCameraKey(this, CaptureRequest.LENS_FOCUS_DISTANCE,it)
+            }
+            // Tap metering: map the view-normalized tap into sensor/active
+            // array coordinates (un-rotating by the effective display
+            // rotation) and set AF/AE metering rectangles when the HAL
+            // advertises them. This is an approximation under preview
+            // center-crop; the applied rect is recorded in the sidecar.
+            tapNorm?.let { (tx, ty) ->
+                val active = info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                if (active != null) {
+                    var sx = tx.toDouble(); var sy = ty.toDouble()
+                    when (((rotation() % 360) + 360) % 360) {
+                        90 -> { val t = sx; sx = sy; sy = 1.0 - t }
+                        180 -> { sx = 1.0 - sx; sy = 1.0 - sy }
+                        270 -> { val t = sx; sx = 1.0 - sy; sy = t }
+                    }
+                    val rw = maxOf(100, active.width() / 6)
+                    val rh = maxOf(100, active.height() / 6)
+                    val cx = (active.left + sx * active.width()).toInt()
+                        .coerceIn(active.left + rw / 2, active.right - rw / 2)
+                    val cy = (active.top + sy * active.height()).toInt()
+                        .coerceIn(active.top + rh / 2, active.bottom - rh / 2)
+                    val rect = Rect(cx - rw / 2, cy - rh / 2, cx - rw / 2 + rw, cy - rh / 2 + rh)
+                    lastTapRect = rect
+                    val metering = MeteringRectangle(rect, 1000)
+                    val keys = info.availableCaptureRequestKeys ?: emptyList()
+                    if ((info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0 &&
+                        CaptureRequest.CONTROL_AF_REGIONS in keys)
+                        setCameraKey(this, CaptureRequest.CONTROL_AF_REGIONS, arrayOf(metering))
+                    if ((info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0 &&
+                        CaptureRequest.CONTROL_AE_REGIONS in keys)
+                        setCameraKey(this, CaptureRequest.CONTROL_AE_REGIONS, arrayOf(metering))
+                }
             }
         }.build()
     }
@@ -1903,6 +2008,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     info.get(CameraCharacteristics.SENSOR_INFO_LENS_SHADING_APPLIED) ?: JSONObject.NULL)
                 .put("faceCount", faces?.size ?: 0)
                 .put("gyro", gyroWindow(gyroStart, gyroEnd))
+                .put("tapMetering", lastTapRect?.let { rect ->
+                    JSONObject()
+                        .put("left", rect.left).put("top", rect.top)
+                        .put("right", rect.right).put("bottom", rect.bottom)
+                } ?: JSONObject.NULL)
                 .putNullable("requestedFocusPosition", focusPositions?.get(index)?.toDouble())
                 .putNullable("focusVerified", focusOk)
                 .put("accepted", warnings.length() == 0)

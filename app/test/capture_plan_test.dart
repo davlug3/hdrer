@@ -26,6 +26,30 @@ void main() {
     expect(() => effectiveCaptureDelay(-1), throwsArgumentError);
   });
 
+  test('normalized tap clamps to unit range and rejects degenerate input', () {
+    expect(normalizedTap(50, 25, 100, 100), (0.5, 0.25));
+    expect(normalizedTap(-10, 250, 100, 100), (0.0, 1.0));
+    expect(normalizedTap(10, 10, 0, 100), isNull);
+    expect(normalizedTap(double.nan, 10, 100, 100), isNull);
+    expect(normalizedTap(10, 10, 100, double.infinity), isNull);
+  });
+
+  test('panorama cue reports progress, distance to next step and overshoot', () {
+    var cue = panoramaCue(0, 30, 0);
+    expect(cue.progressDeg, 0);
+    expect(cue.toNextDeg, 30);
+    expect(cue.overshoot, isFalse);
+    cue = panoramaCue(42, 30, 1);
+    expect(cue.toNextDeg, 18);
+    expect(cue.overshoot, isFalse);
+    cue = panoramaCue(-85, 30, 1);
+    expect(cue.progressDeg, 85);
+    expect(cue.toNextDeg, -25);
+    expect(cue.overshoot, isTrue);
+    expect(() => panoramaCue(0, 0, 0), throwsArgumentError);
+    expect(() => panoramaCue(double.nan, 30, 0), throwsArgumentError);
+  });
+
   test('manual RAW bracketing works irrespective of optical stabilization support', () {
     for (final ois in [false, true]) {
       expect(rawBurstCapabilityIssue({'rawBurst': true, 'ois': ois, 'awbLock': true}, 1), isNull);

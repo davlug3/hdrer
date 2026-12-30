@@ -107,6 +107,8 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     private var gyroTimes = [Double](repeating: 0, count: 4096)
     private var gyroRates = [Double](repeating: 0, count: 4096 * 3)
     private var gyroHead = 0
+    private var gyroZeroSec: Double = -1
+    private var tapPoint: CGPoint?
     private var gyroCount = 0
     private var gyroRunning = false
     private func maxZoom(_ device: AVCaptureDevice) -> CGFloat {
@@ -164,6 +166,56 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             "windowEndNs": endNs,
             "samples": samples
         ]
+    }
+
+    private func latestGyroSec() -> Double {
+        gyroLock.lock()
+        defer { gyroLock.unlock() }
+        if gyroCount == 0 { return 0 }
+        let capacity = gyroTimes.count
+        return gyroTimes[(gyroHead - 1 + capacity) % capacity]
+    }
+
+    private func gyroPose() -> [String: Any] {
+        guard motion.isGyroAvailable else {
+            return ["available": false, "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0]
+        }
+        var qw = 1.0, qx = 0.0, qy = 0.0, qz = 0.0
+        let zero = gyroZeroSec
+        gyroLock.lock()
+        if gyroCount > 0 && zero >= 0 {
+            let capacity = gyroTimes.count
+            let oldest = (gyroHead - gyroCount + capacity) % capacity
+            var prev = zero
+            for i in 0..<gyroCount {
+                let idx = (oldest + i) % capacity
+                let t = gyroTimes[idx]
+                if t < zero { continue }
+                let dt = min(max(t - prev, 0), 0.1)
+                prev = t
+                if dt <= 0 { continue }
+                let wx = gyroRates[idx * 3], wy = gyroRates[idx * 3 + 1], wz = gyroRates[idx * 3 + 2]
+                let norm = sqrt(wx * wx + wy * wy + wz * wz)
+                if norm < 1e-12 { continue }
+                let half = norm * dt / 2
+                let scale = sin(half) / norm
+                let dx = wx * scale, dy = wy * scale, dz = wz * scale, dw = cos(half)
+                let nqx = qw * dx + qx * dw + qy * dz - qz * dy
+                let nqy = qw * dy - qx * dz + qy * dw + qz * dx
+                let nqz = qw * dz + qx * dy - qy * dx + qz * dw
+                let nqw = qw * dw - qx * dx - qy * dy - qz * dz
+                let len = sqrt(nqw * nqw + nqx * nqx + nqy * nqy + nqz * nqz)
+                if len < 1e-12 { continue }
+                qw = nqw / len; qx = nqx / len; qy = nqy / len; qz = nqz / len
+            }
+        }
+        gyroLock.unlock()
+        let yaw = atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+        let pitch = asin(min(1.0, max(-1.0, 2.0 * (qw * qy - qz * qx))))
+        let roll = atan2(2.0 * (qw * qx + qy * qz), 1.0 - 2.0 * (qx * qx + qy * qy))
+        let rad2deg = 180.0 / Double.pi
+        return ["available": true, "yawDeg": yaw * rad2deg,
+                "pitchDeg": pitch * rad2deg, "rollDeg": roll * rad2deg]
     }
 
     private func jsonSafe(_ value: Any) -> Any {
@@ -259,6 +311,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                 self.queue.async {
                     self.configure(call, rotation, result)
                 }
+            case "gyroReset":
+                self.gyroZeroSec = self.latestGyroSec()
+                result(nil)
+            case "gyro":
+                result(self.gyroPose())
             case "close":
                 self.queue.async { self.stop(); result(nil) }
             default: result(FlutterMethodNotImplemented)
@@ -359,6 +416,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             "focusBracket": false,
             "rawBurst": pixel != nil && output.maxBracketedCapturePhotoCount >= 2,
             "zeroShutterLag": false,
+            "tapMetering": device.isFocusPointOfInterestSupported,
             "ois": lensStabilizationSupported,
             "gyro": motion.isGyroAvailable,
             "rollingShutterSkewNs": NSNull(),
@@ -448,6 +506,22 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                 device.focusMode = .continuousAutoFocus
             } else if call.method == "capture", device.isFocusModeSupported(.locked) {
                 device.focusMode = .locked
+            }
+            // Tap metering: point-of-interest is in device coordinates with
+            // a bottom-left origin, hence the Y flip from UIKit top-left.
+            if let tapX = args["tapX"] as? NSNumber, let tapY = args["tapY"] as? NSNumber,
+               (0...1).contains(tapX.floatValue), (0...1).contains(tapY.floatValue) {
+                let point = CGPoint(x: CGFloat(tapX.floatValue), y: 1 - CGFloat(tapY.floatValue))
+                tapPoint = point
+                if args["focus"] == nil, device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = point
+                    if device.isFocusModeSupported(.autoFocus) {
+                        device.focusMode = .autoFocus
+                    }
+                }
+                if automatic, device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = point
+                }
             }
             if let g = gains {
                 device.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
@@ -700,6 +774,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                     "sensorTimestampNs": timestampNs.map { $0 as Any } ?? NSNull(),
                     "photoTimestampSeconds": (photo.timestamp.isValid ? photo.timestamp.seconds as Any : NSNull()),
                     "rollingShutterSkewNs": NSNull(),
+                    "tapPoint": self.tapPoint.map { ["x": Double($0.x), "y": Double($0.y)] as Any } ?? NSNull(),
                     "resolvedSettings": resolved,
                     "bracketedSettings": bracketsJson,
                     "gyro": self.gyroWindow(startNs: gyroStart, endNs: gyroEnd)
