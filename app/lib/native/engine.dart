@@ -53,12 +53,25 @@ _EngineHandle get _eng => _engineInstance;
 /// native libraries and for the pre-run cleanup paths.
 bool _cancelled(String root) => File('$root/.flutter-cancel').existsSync();
 
-typedef _TokenCreateFunction = ffi.Pointer<ffi.Void> Function();
-typedef _TokenCancelFunction = ffi.Void Function(ffi.Pointer<ffi.Void>);
-typedef _TokenDestroyFunction = ffi.Void Function(ffi.Pointer<ffi.Void>);
-typedef _ProjectRunV2Function = ffi.Int32 Function(
+typedef _TokenCreateNative = ffi.NativeFunction<ffi.Pointer<ffi.Void> Function()>;
+typedef _TokenCreateDart = ffi.Pointer<ffi.Void> Function();
+typedef _TokenCancelNative =
+    ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>;
+typedef _TokenCancelDart = void Function(ffi.Pointer<ffi.Void>);
+typedef _TokenDestroyNative =
+    ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>;
+typedef _TokenDestroyDart = void Function(ffi.Pointer<ffi.Void>);
+typedef _ProjectRunV2Native = ffi.NativeFunction<
+    ffi.Int32 Function(
+      ffi.Pointer<ffi.Char>,
+      ffi.Uint32,
+      ffi.Pointer<ffi.NativeFunction<hdrer_project_progressFunction>>,
+      ffi.Pointer<ffi.Void>,
+      ffi.Pointer<ffi.Void>,
+    )>;
+typedef _ProjectRunV2Dart = int Function(
   ffi.Pointer<ffi.Char>,
-  ffi.Uint32,
+  int,
   ffi.Pointer<ffi.NativeFunction<hdrer_project_progressFunction>>,
   ffi.Pointer<ffi.Void>,
   ffi.Pointer<ffi.Void>,
@@ -74,8 +87,7 @@ bool _tokenApiAvailable() =>
 
 int _createCancelToken(String root) {
   if (!_tokenApiAvailable()) return 0;
-  final create = _eng.dylib.lookupFunction<_TokenCreateFunction,
-      _TokenCreateFunction>('hdrer_cancel_token_create')();
+  final create = _eng.dylib.lookupFunction<_TokenCreateNative, _TokenCreateDart>('hdrer_cancel_token_create')();
   final address = create.address;
   if (address != 0) _cancelTokenAddresses[root] = address;
   return address;
@@ -86,7 +98,7 @@ void _destroyCancelToken(String root, int address) {
   if (address == 0) return;
   try {
     _eng.dylib
-        .lookupFunction<_TokenDestroyFunction, _TokenDestroyFunction>(
+        .lookupFunction<_TokenDestroyNative, _TokenDestroyDart>(
             'hdrer_cancel_token_destroy')(
         ffi.Pointer<ffi.Void>.fromAddress(address));
   } catch (_) {
@@ -524,8 +536,7 @@ class Engine {
     final address = _cancelTokenAddresses[root];
     if (address != null && address != 0) {
       try {
-        _eng.dylib.lookupFunction<_TokenCancelFunction,
-            _TokenCancelFunction>('hdrer_cancel_token_cancel')(
+        _eng.dylib.lookupFunction<_TokenCancelNative, _TokenCancelDart>('hdrer_cancel_token_cancel')(
             ffi.Pointer<ffi.Void>.fromAddress(address));
       } catch (_) {
         // Fall through to the file flag below.
@@ -616,8 +627,7 @@ class Engine {
         final int code;
         if (tokenAddress != 0 &&
             _eng.dylib.providesSymbol('hdrer_project_run_v2')) {
-          final runV2 = _eng.dylib.lookupFunction<_ProjectRunV2Function,
-              _ProjectRunV2Function>('hdrer_project_run_v2');
+          final runV2 = _eng.dylib.lookupFunction<_ProjectRunV2Native, _ProjectRunV2Dart>('hdrer_project_run_v2');
           code = runV2(
             rootPtr,
             stage,
