@@ -800,6 +800,21 @@ void stack_png(const fs::path& root,const fs::path& out,Size s,bool thumbnail,hd
         cv::Mat im(int(s.h),int(s.w),CV_16UC3,scratch.data);
         note("Encoding full-resolution PNG (native encoder)");
         require(cv::imwrite((out/(thumbnail?"preview.png":direct?"panorama.png":"stack.png")).string(),im));
+        if(direct&&!thumbnail){
+            // Stamp equirectangular GPano XMP into the panorama PNG.
+            const fs::path pano=out/"panorama.png";
+            std::ifstream pin(pano,std::ios::binary);require(bool(pin));
+            std::vector<uint8_t> pbytes((std::istreambuf_iterator<char>(pin)),std::istreambuf_iterator<char>());
+            char xmp[1024];size_t xn=0;
+            check(hdrer_gpano_xmp_v1(xmp,sizeof(xmp),&xn,s.w,s.h,s.w,s.h,0,0));
+            size_t need=0;
+            check(hdrer_png_insert_xmp_v1(pbytes.data(),pbytes.size(),xmp,xn,nullptr,0,&need));
+            std::vector<uint8_t> withxmp(need);
+            check(hdrer_png_insert_xmp_v1(pbytes.data(),pbytes.size(),xmp,xn,withxmp.data(),withxmp.size(),&need));
+            const fs::path tmp=out/"panorama.png.gpano.tmp";
+            {std::ofstream o(tmp,std::ios::binary);o.write(reinterpret_cast<const char*>(withxmp.data()),std::streamsize(withxmp.size()));require(bool(o));}
+            fs::rename(tmp,pano);
+        }
         if(thumbnail){
             double scale=std::min(1.,1280./std::max(s.w,s.h));cv::Mat small,thumb;
             cv::resize(im,small,cv::Size(std::max(1,int(s.w*scale)),std::max(1,int(s.h*scale))),0,0,cv::INTER_AREA);
@@ -1994,6 +2009,32 @@ extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,cons
                 }
             }
             input.release();valid.release();strip.release();
+            // Heal/clone spots (offset sampling from the same editor image):
+            // each spot copies source-circle pixels to the destination
+            // circle. Source values are snapshotted per spot first.
+            {
+                const hdrer::Grade& hg=inputRecipe?edit.grade:d.grade;
+                for(const auto& spot:hg.heal){
+                    const double dcx=spot[0]*w,dcy=spot[1]*h;
+                    const double radius=spot[2]*std::min(w,h);
+                    const double offx=(spot[3]-spot[0])*w,offy=(spot[4]-spot[1])*h;
+                    const int x0=std::max(0,int(std::floor(dcx-radius))),x1=std::min(w-1,int(std::ceil(dcx+radius)));
+                    const int y0=std::max(0,int(std::floor(dcy-radius))),y1=std::min(h-1,int(std::ceil(dcy+radius)));
+                    std::vector<float> pending;
+                    std::vector<size_t> targets;
+                    for(int yy=y0;yy<=y1;++yy)for(int xx=x0;xx<=x1;++xx){
+                        const double ddx=xx+.5-dcx,ddy=yy+.5-dcy;
+                        if(ddx*ddx+ddy*ddy>radius*radius)continue;
+                        const int sx=int(std::floor(xx+.5+offx)),sy=int(std::floor(yy+.5+offy));
+                        if(sx<0||sy<0||sx>=w||sy>=h)continue;
+                        const size_t src=(size_t(sy)*w+sx)*3;
+                        pending.insert(pending.end(),{pixels[src],pixels[src+1],pixels[src+2]});
+                        targets.push_back((size_t(yy)*w+xx)*3);
+                    }
+                    for(size_t i=0;i<targets.size();++i)
+                        for(int c=0;c<3;++c)pixels[targets[i]+c]=pending[i*3+c];
+                }
+            }
             render(pixels,coverage.data(),w,h,false);
         }
         return HDRER_OK;

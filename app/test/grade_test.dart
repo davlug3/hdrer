@@ -200,6 +200,32 @@ void main() {
     expect(const DevelopmentSettings().nativeRecipe.startsWith('1 '), isTrue);
   });
 
+  test('heal spots survive v6 native recipe round trip', () {
+    final graded = Grade.neutral.withHealSpots([
+      [0.75, 0.5, 0.1, 0.25, 0.5],
+      [0.2, 0.8, 0.05, 0.6, 0.3],
+    ]);
+    final settings = DevelopmentSettings(grade: graded, ev: 1);
+    expect(settings.nativeRecipe.startsWith('6 '), isTrue);
+    final parsed = DevelopmentSettings.parse(settings.nativeRecipe);
+    expect(parsed.grade.healSpots.length, 2);
+    expect(parsed.grade.healSpots[0], [0.75, 0.5, 0.1, 0.25, 0.5]);
+    expect(parsed.grade.healSpots[1], [0.2, 0.8, 0.05, 0.6, 0.3]);
+    expect(parsed.nativeRecipe, settings.nativeRecipe);
+    // Wheels + heal together also round trip (v6 carries both blocks).
+    final both = graded.withWheels([0.5, 0, 0, 0, 0, 0, 0, 0, 0], 0.3, 0);
+    final parsedBoth = DevelopmentSettings.parse(
+        DevelopmentSettings(grade: both).nativeRecipe);
+    expect(parsedBoth.grade.wheels[0], 0.5);
+    expect(parsedBoth.grade.healSpots.length, 2);
+    expect(() => Grade.neutral.withHealSpots([
+          [0.5, 0.5, 0.001, 0.5, 0.5]
+        ]), throwsFormatException);
+    expect(() => Grade.neutral.withHealSpots([
+          [1.5, 0.5, 0.1, 0.5, 0.5]
+        ]), throwsFormatException);
+  });
+
   test('grade v2 survives workspace, native serialization and photo copies', () {
     final grade = Grade.neutral.change(1, 1.3).change(25, .35).change(53, -.45);
     final edit = DevelopmentSettings(ev: 1, grade: grade);

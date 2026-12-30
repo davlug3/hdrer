@@ -112,7 +112,7 @@ extension _LocalTools on _DevelopDialogState {
     final bytes=image!;
     final data=ByteData.sublistView(bytes);
     final aspect=data.getUint32(16)/data.getUint32(20);
-    final active=picking || (panel==10 && !before && layers.isNotEmpty && editingMask &&
+    final active=picking || healMode || (panel==10 && !before && layers.isNotEmpty && editingMask &&
         ([0,1,4].contains(layers[layer][0].toInt()) || (layers[layer][0]==5 && layers[layer][20]!=0)));
     return InteractiveViewer(transformationController:zoom,maxScale:12,
       panEnabled:!active,scaleEnabled:!active,
@@ -122,6 +122,23 @@ extension _LocalTools on _DevelopDialogState {
         if(picking){
           return GestureDetector(behavior:HitTestBehavior.opaque,
             onTapUp:(d)=>sampleKey(d.localPosition,box.biggest),child:photo);
+        }
+        if(healMode){
+          return GestureDetector(behavior:HitTestBehavior.opaque,
+            onTapUp:(d){
+              final nx=(d.localPosition.dx/box.biggest.width).clamp(0.0,1.0).toDouble();
+              final ny=(d.localPosition.dy/box.biggest.height).clamp(0.0,1.0).toDouble();
+              checkpoint();
+              if(healSource==null){
+                healSource=Offset(nx,ny);
+                redraw((){});
+              }else{
+                final spot=[nx,ny,healRadius,healSource!.dx,healSource!.dy];
+                healSource=null;
+                change(draft.copyWith(grade: draft.grade.withHealSpots(
+                  [...draft.grade.healSpots, spot])));
+              }
+            },child:photo);
         }
         final a=layers[layer];
         void begin(Offset p){ checkpoint();drawAt(p,box.biggest,start:true); }

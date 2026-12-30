@@ -57,6 +57,9 @@ class _DevelopDialogState extends State<DevelopDialog> {
   final undo = <DevelopResult>[], redo = <DevelopResult>[];
   int knot=0, layer=0;
   bool editingMask=true, erase=false;
+  bool healMode = false;
+  double healRadius = .06;
+  Offset? healSource;
   int maskView=1, picker=0, renderedMode=0;
   bool get picking => picker!=0 && panel==10 && !before && layers.isNotEmpty && layers[layer][0]==5;
   void redraw(VoidCallback f) => setState(f);
@@ -486,6 +489,31 @@ class _DevelopDialogState extends State<DevelopDialog> {
       case 7: return [
         grade(7,'Clarity'),grade(8,'Texture'),grade(9,'Sharpening'),
         grade(10,'Luminance noise reduction'),grade(11,'Color noise reduction'),
+        const Divider(),
+        SwitchListTile.adaptive(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Heal / clone spot'),
+          subtitle: Text(healMode
+              ? (healSource == null
+                  ? 'Tap the source area on the photo, then tap the destination.'
+                  : 'Source marked. Tap the destination to place the spot.')
+              : 'Clone a source area onto a destination spot (single photos).'),
+          value: healMode,
+          onChanged: busy ? null : (v) => update(() { healMode = v; healSource = null; }),
+        ),
+        if (healMode)
+          slider('Heal radius', healRadius, (v) => update(() => healRadius = v),
+            min: .002, max: .25, floor: .002, ceiling: .25, reset: .06, index: 400),
+        if (draft.grade.healSpots.isNotEmpty) ...[
+          Text('${draft.grade.healSpots.length} heal spot(s)'),
+          TextButton(
+            onPressed: busy ? null : () {
+              checkpoint();
+              change(draft.copyWith(grade: draft.grade.withHealSpots(const [])));
+            },
+            child: const Text('Clear heal spots')),
+        ],
       ];
       case 9: return [
         slider('Rotation', base.rotate, (a) { base.rotate = a; change(draft); },

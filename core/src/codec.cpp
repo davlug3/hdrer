@@ -252,3 +252,157 @@ extern "C" hdrer_status hdrer_rgbe_writer_finish(hdrer_rgbe_writer* w){
     return w&&!w->failed&&w->row==w->height?HDRER_OK:HDRER_INVALID_ARGUMENT;
 }
 extern "C" void hdrer_rgbe_writer_close(hdrer_rgbe_writer* w){delete w;}
+
+namespace {
+uint32_t be32v(const uint8_t* p) {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+}
+void put32(uint8_t* p, uint32_t v) {
+    p[0] = uint8_t(v >> 24); p[1] = uint8_t(v >> 16); p[2] = uint8_t(v >> 8); p[3] = uint8_t(v);
+}
+uint32_t png_crc(const uint8_t* p, size_t n) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; ++k)
+            crc = (crc >> 1) ^ (0xEDB88320u & uint32_t(-int(crc & 1)));
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+bool jpeg_ok(const uint8_t* p, size_t n) {
+    return p && n >= 4 && p[0] == 0xFF && p[1] == 0xD8 && p[n - 2] == 0xFF && p[n - 1] == 0xD9;
+}
+// Walks JPEG segments; returns offset just past SOS header (entropy data
+// start) or len when no SOS. Segment at *pos must be a length segment.
+bool jpeg_segment(const uint8_t* p, size_t n, size_t& pos, uint8_t& marker, size_t& seg_len) {
+    if (pos + 4 > n || p[pos] != 0xFF) return false;
+    marker = p[pos + 1];
+    if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD9)) {
+        seg_len = 2;
+        pos += 2;
+        return true;
+    }
+    const size_t length = (size_t(p[pos + 2]) << 8) | p[pos + 3];
+    if (length < 2) return false;
+    seg_len = length + 2; // marker bytes plus length field and payload
+    if (pos + seg_len > n) return false;
+    pos += seg_len;
+    return true;
+}
+} // namespace
+
+extern "C" hdrer_status hdrer_jpeg_scrub_v1(const uint8_t* jpeg, size_t len,
+    uint8_t* out, size_t capacity, size_t* out_len) {
+    if (!jpeg_ok(jpeg, len)) return HDRER_INVALID_ARGUMENT;
+    size_t total = len;
+    size_t pos = 2;
+    while (pos < len) {
+        const size_t seg_start = pos;
+        uint8_t marker = 0;
+        size_t seg_len = 0;
+        size_t next = pos;
+        if (!jpeg_segment(jpeg, len, next, marker, seg_len)) return HDRER_INVALID_ARGUMENT;
+        if (marker == 0xDA) break; // SOS: entropy data copied verbatim below
+        const bool scrub = marker == 0xE1 || marker == 0xED || marker == 0xFE;
+        if (scrub) total -= seg_len;
+        pos = next;
+        (void)seg_start;
+    }
+    if (out_len) *out_len = total;
+    if (!out) return HDRER_OK;
+    if (capacity < total) return HDRER_INVALID_ARGUMENT;
+    uint8_t* w = out;
+    std::memcpy(w, jpeg, 2); w += 2;
+    pos = 2;
+    while (pos < len) {
+        const size_t seg_start = pos;
+        uint8_t marker = 0;
+        size_t seg_len = 0;
+        size_t next = pos;
+        if (!jpeg_segment(jpeg, len, next, marker, seg_len)) return HDRER_INVALID_ARGUMENT;
+        if (marker == 0xDA) break;
+        if (!(marker == 0xE1 || marker == 0xED || marker == 0xFE)) {
+            std::memcpy(w, jpeg + seg_start, seg_len);
+            w += seg_len;
+        }
+        pos = next;
+    }
+    std::memcpy(w, jpeg + pos, len - pos);
+    w += len - pos;
+    return size_t(w - out) == total ? HDRER_OK : HDRER_NUMERIC_ERROR;
+}
+
+extern "C" hdrer_status hdrer_gpano_xmp_v1(char* buffer, size_t capacity, size_t* written,
+    uint32_t full_width, uint32_t full_height,
+    uint32_t crop_width, uint32_t crop_height,
+    uint32_t crop_left, uint32_t crop_top) {
+    if (!buffer || !capacity || !full_width || !full_height || !crop_width || !crop_height ||
+        crop_left + crop_width > full_width || crop_top + crop_height > full_height)
+        return HDRER_INVALID_ARGUMENT;
+    char tmp[1024];
+    const int n = std::snprintf(tmp, sizeof(tmp),
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+        "<rdf:Description rdf:about=\"\" xmlns:GPano=\"http://ns.google.com/photos/1.0/panorama/\" "
+        "GPano:ProjectionType=\"equirectangular\" GPano:FullPanoWidthPixels=\"%u\" "
+        "GPano:FullPanoHeightPixels=\"%u\" GPano:CroppedAreaImageWidthPixels=\"%u\" "
+        "GPano:CroppedAreaImageHeightPixels=\"%u\" GPano:CroppedAreaLeftPixels=\"%u\" "
+        "GPano:CroppedAreaTopPixels=\"%u\"/></rdf:RDF></x:xmpmeta>",
+        full_width, full_height, crop_width, crop_height, crop_left, crop_top);
+    if (n < 0 || size_t(n) >= sizeof(tmp)) return HDRER_NUMERIC_ERROR;
+    if (written) *written = size_t(n);
+    if (size_t(n) + 1 > capacity) return HDRER_INVALID_ARGUMENT;
+    std::memcpy(buffer, tmp, size_t(n) + 1);
+    return HDRER_OK;
+}
+
+extern "C" hdrer_status hdrer_jpeg_insert_xmp_v1(const uint8_t* jpeg, size_t len,
+    const char* xmp, size_t xmp_len, uint8_t* out, size_t capacity, size_t* out_len) {
+    static const char kId[] = "http://ns.adobe.com/xap/1.0/";
+    if (!jpeg_ok(jpeg, len) || !xmp || !xmp_len) return HDRER_INVALID_ARGUMENT;
+    const size_t payload = (sizeof(kId) - 1) + 1 + xmp_len;
+    if (payload + 2 > 0xFFFF) return HDRER_INVALID_ARGUMENT;
+    const size_t total = len + 4 + payload;
+    if (out_len) *out_len = total;
+    if (!out) return HDRER_OK;
+    if (capacity < total) return HDRER_INVALID_ARGUMENT;
+    uint8_t* w = out;
+    *w++ = 0xFF; *w++ = 0xD8;
+    *w++ = 0xFF; *w++ = 0xE1;
+    const uint16_t seg = uint16_t(payload + 2);
+    *w++ = uint8_t(seg >> 8); *w++ = uint8_t(seg);
+    std::memcpy(w, kId, sizeof(kId) - 1); w += sizeof(kId) - 1;
+    *w++ = 0;
+    std::memcpy(w, xmp, xmp_len); w += xmp_len;
+    std::memcpy(w, jpeg + 2, len - 2);
+    return HDRER_OK;
+}
+
+extern "C" hdrer_status hdrer_png_insert_xmp_v1(const uint8_t* png, size_t len,
+    const char* xmp, size_t xmp_len, uint8_t* out, size_t capacity, size_t* out_len) {
+    static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (!png || !xmp || !xmp_len || len < 8 + 12 + 13 ||
+        std::memcmp(png, kSig, 8) != 0 || be32v(png + 8) != 13 ||
+        std::memcmp(png + 12, "IHDR", 4) != 0)
+        return HDRER_INVALID_ARGUMENT;
+    const size_t ihdr_end = 8 + 12 + 13;
+    // iTXt payload: keyword NUL, compression flag 0, compression method 0,
+    // language NUL, translated keyword NUL, text.
+    static const char kKeyword[] = "XML:com.adobe.xmp";
+    const size_t payload = (sizeof(kKeyword) - 1) + 1 + 1 + 1 + 1 + 1 + xmp_len;
+    const size_t chunk_total = 12 + payload;
+    const size_t total = len + chunk_total;
+    if (out_len) *out_len = total;
+    if (!out) return HDRER_OK;
+    if (capacity < total) return HDRER_INVALID_ARGUMENT;
+    std::memcpy(out, png, ihdr_end);
+    uint8_t* w = out + ihdr_end;
+    put32(w, uint32_t(payload)); w += 4;
+    uint8_t* const chunk_start = w;
+    std::memcpy(w, "iTXt", 4); w += 4;
+    std::memcpy(w, kKeyword, sizeof(kKeyword) - 1); w += sizeof(kKeyword) - 1;
+    *w++ = 0; *w++ = 0; *w++ = 0; *w++ = 0; *w++ = 0;
+    std::memcpy(w, xmp, xmp_len); w += xmp_len;
+    put32(w, png_crc(chunk_start, size_t(w - chunk_start))); w += 4;
+    std::memcpy(w, png + ihdr_end, len - ihdr_end);
+    return HDRER_OK;
+}

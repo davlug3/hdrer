@@ -42,7 +42,11 @@ struct Grade {
         return w*root.p[9];
     }
     bool matte=false, sampleOnly=false;
-    bool extensions(std::istream& in,bool combined=false,bool readWheels=false){
+    // Heal/clone spots: [destX, destY, radius, srcX, srcY] normalized.
+    // Applied only by the single-photo editor (offset clone sampling).
+    std::vector<std::array<double,5>> heal;
+    bool healActive() const {return !heal.empty();}
+    bool extensions(std::istream& in,bool combined=false,bool readWheels=false,bool readHeal=false){
         for(auto& line:points){
             if(!line.read(in))return false;
             if(!line.knots.empty())enabled=curves=true;
@@ -51,7 +55,7 @@ struct Grade {
         if(!(in>>count)||count<0||count>12||count!=int(count))return false;
         masks.resize(int(count));
         for(auto& layer:masks)if(!layer.read(in))return false;
-        if(combined||readWheels){
+        if(combined||readWheels||readHeal){
             bool any=false;
             for(size_t i=0;i<masks.size();++i){
                 double link;
@@ -61,7 +65,7 @@ struct Grade {
             }
             // v5 always carries a links block (all -1 when independent);
             // v4 combined recipes must contain at least one real link.
-            if(!any&&!readWheels)return false;
+            if(!any&&!readWheels&&!readHeal)return false;
             for(size_t i=0;i<masks.size();++i)if(links[i]>=0){
                 const int parent=links[i]/3;
                 if(size_t(parent)==i||links[parent]>=0)return false;
@@ -75,6 +79,20 @@ struct Grade {
             if(!(in>>grain)||!std::isfinite(grain)||grain<0||grain>1)return false;
             if(!(in>>halation)||!std::isfinite(halation)||halation<0||halation>1)return false;
             if(wheelsActive())enabled=true;
+        }
+        if(readHeal){
+            double marker,count2;
+            if(!(in>>marker)||marker!=14)return false;
+            if(!(in>>count2)||!std::isfinite(count2)||count2<0||count2>256||count2!=int(count2))return false;
+            heal.clear();
+            for(int i=0;i<int(count2);++i){
+                std::array<double,5> spot{};
+                for(double& v:spot)if(!(in>>v)||!std::isfinite(v))return false;
+                if(spot[2]<.002||spot[2]>.25)return false;
+                for(int k:{0,1,3,4})if(spot[size_t(k)]<0||spot[size_t(k)]>1)return false;
+                heal.push_back(spot);
+            }
+            if(healActive())enabled=true;
         }
         if(count)enabled=true;
         return true;

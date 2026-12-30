@@ -67,6 +67,23 @@ hdrer_status hdrer_rgbe_writer_open_v2(hdrer_write_fn write,void* context,
 /* Validate positive finite response, reject >15% decreasing entries,
  * monotonize each channel like the reference Debevec postprocessing.
  * Buffers contain 768 floats. Input/output may be identical. */
+/* JPEG APP1/APP13/COM metadata scrub: copies the image segments verbatim
+ * minus EXIF/XMP/comment application segments. Entropy-coded data after
+ * SOS is copied untouched. Query sizing via out==NULL like the AVIF API. */
+hdrer_status hdrer_jpeg_scrub_v1(const uint8_t* jpeg, size_t len,
+    uint8_t* out, size_t capacity, size_t* out_len);
+/* Google GPano XMP packet for an equirectangular panorama. */
+hdrer_status hdrer_gpano_xmp_v1(char* buffer, size_t capacity, size_t* written,
+    uint32_t full_width, uint32_t full_height,
+    uint32_t crop_width, uint32_t crop_height,
+    uint32_t crop_left, uint32_t crop_top);
+/* Insert an APP1 XMP segment right after SOI (packet must fit one segment). */
+hdrer_status hdrer_jpeg_insert_xmp_v1(const uint8_t* jpeg, size_t len,
+    const char* xmp, size_t xmp_len, uint8_t* out, size_t capacity, size_t* out_len);
+/* Insert an iTXt XMP chunk after IHDR in a PNG byte stream. */
+hdrer_status hdrer_png_insert_xmp_v1(const uint8_t* png, size_t len,
+    const char* xmp, size_t xmp_len, uint8_t* out, size_t capacity, size_t* out_len);
+
 hdrer_status hdrer_response_validate(const float* input,float* output);
 /* Standard inverse-sRGB approximation. Optional calibrated response
  * sets common geometric-mean code-128 normalization; NULL uses unit scale.
