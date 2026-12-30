@@ -90,3 +90,12 @@ Implements `audit/00-executive-scorecard.md` across capture, core imaging, forma
 - **Semantic wiring:** chroma NR scales by center-pixel proxy label (skin 0.25, foliage 0.5, else 1.0).
 - **Evidence:** golden-master synthetic merge recovers known radiance at 52.35 dB PSNR with exact masks (`golden_master_test`); cancel-token latency measured at 16.2 ms from cancel to stage-0 return on Termux (`cancel_latency_test.py`, synthetic fixture).
 - **Still deferred (not verifiable in this environment):** true ZSL HAL capture, GPU buffer ring, persistent Dart isolate/`TextureRegistry` bridge, LiteRT/CoreML models, HEIF/AVIF gain-map pairing, iOS/Android device validation.
+
+## 2026-12-30 (addendum 3) — Healing, AVIF, GPano, GPU context
+
+- **Heal/clone spots** are Grade recipe v6 (marker 14 block): offset-sampled clone spots applied only by the single-photo editor on its linear buffer. They are not semantic inpainting and do not apply to project HDR merges.
+- **AVIF gain maps** are an optional module (`HDRER_WITH_AVIF`, default OFF) using libavif when present; the stub returns `HDRER_UNSUPPORTED`. Not shipped in Android/iOS builds until libavif + AV1 encoders are vendored. Local Termux round-trip (encode → decode → apply gain map) passes.
+- **GPano**: panorama PNG exports are stamped with equirectangular GPano XMP (`hdrer_png_insert_xmp_v1`); JPEG scrub/insert helpers are in `codec.h`. No 360 viewer yet.
+- **GPU dispatch** already shares one device/buffer via `compute_context` (mutex, one-time parity self-test per mode, CPU fallback on any failure). A multi-buffer ring is deferred: submits are synchronous (wait-for-fence before reading results), so rotation would not overlap work.
+- **Persistent Dart isolate / TextureRegistry** deferred: current per-stage `Isolate.run` + token cancellation is correct and tested; a persistent worker changes concurrency semantics and cannot be validated without a Dart toolchain/device here.
+- **C2PA** not implemented: it requires a signing key/cert chain and trust infrastructure; emitting unsigned C2PA-like boxes would be a false claim. **LiteRT/CoreML** semantic models not implemented: no model artifacts or vendor deps in-repo; the heuristic proxy remains the only semantic path.

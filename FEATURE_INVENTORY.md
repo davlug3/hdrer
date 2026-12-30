@@ -274,7 +274,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §33 — lens profiles, automatic upright, segmentation masks, healing/clone, film emulation, virtual copies/snapshots, optional ML modules | Partial | Lens profiles, presets, local mask layers (radial/linear/luminance/color-range/brush/HSL qualifier with combine operations), film grain/halation, and per-photo virtual copies (named DevelopmentSettings snapshots in Develop) implemented. Manual perspective keystone (vertical/horizontal, input geometry) implemented; automatic upright detection, healing/clone, segmentation masks, and ML modules remain missing. |
+| §33 — lens profiles, automatic upright, segmentation masks, healing/clone, film emulation, virtual copies/snapshots, optional ML modules | Partial | Lens profiles, presets, local mask layers (radial/linear/luminance/color-range/brush/HSL qualifier with combine operations), film grain/halation, and per-photo virtual copies (named DevelopmentSettings snapshots in Develop) implemented. Manual perspective keystone (vertical/horizontal, input geometry) and clone-spot healing (single-photo editor) implemented; automatic upright detection, semantic segmentation masks, and ML modules remain missing. |
 
 ---
 
@@ -282,7 +282,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §34 — gain-map HDR (Ultra HDR/ISO 21496-1), merged linear DNG, multi-layer OpenEXR, GPano + 360 viewer + tiled deep-zoom, C2PA, metadata scrub | Partial | Native DNG writer (wire format, exclusive-create) and EXR float/half with `whiteLuminance` implemented; Ultra HDR gain-map computation, `hdrgm` XMP, MPF assembly, and project export format 3 implemented (reader/device compatibility unverified). HEIF/AVIF pairing, multi-layer EXR, GPano/360 viewer, C2PA, and metadata scrub remain missing. |
+| §34 — gain-map HDR (Ultra HDR/ISO 21496-1), merged linear DNG, multi-layer OpenEXR, GPano + 360 viewer + tiled deep-zoom, C2PA, metadata scrub | Partial | Native DNG writer (wire format, exclusive-create) and EXR float/half with `whiteLuminance` implemented; Ultra HDR gain-map computation, `hdrgm` XMP, MPF assembly, and project export format 3 implemented (reader/device compatibility unverified). HEIF pairing and AVIF app-build vendoring (optional libavif module exists, default off), multi-layer EXR, 360 viewer, and C2PA remain missing; GPano XMP stamping and JPEG metadata scrub helpers are implemented. |
 
 ---
 
