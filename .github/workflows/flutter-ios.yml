@@ -47,7 +47,9 @@ jobs:
         run: |
           set -euo pipefail
           tag="ci-ios-${GITHUB_RUN_NUMBER}"
-          assets=(app/HDRer-Flutter-unsigned.ipa)
+          zip -9 -j app/HDRer-iOS-unsigned.zip app/HDRer-Flutter-unsigned.ipa
+          (cd app && sha256sum HDRer-iOS-unsigned.zip > HDRer-iOS-unsigned.zip.sha256)
+          assets=(app/HDRer-Flutter-unsigned.ipa app/HDRer-iOS-unsigned.zip app/HDRer-iOS-unsigned.zip.sha256)
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --title "HDRer ios build $GITHUB_RUN_NUMBER" --notes "CI build of $GITHUB_SHA. Unsigned IPA; personal signing required." --prerelease
           fi
