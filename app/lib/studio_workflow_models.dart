@@ -41,6 +41,10 @@ class PhotoAdjustments {
   double cropHeight;
   // Rotate: degrees
   double rotate;
+  // Perspective keystone: X = right-edge convergence, Y = top-edge
+  // convergence, each -0.45..0.45 (fraction of dimension, inset per side).
+  double perspectiveX;
+  double perspectiveY;
 
   PhotoAdjustments({
     this.exposureEv = 0.0,
@@ -77,6 +81,8 @@ class PhotoAdjustments {
     this.cropWidth = 1.0,
     this.cropHeight = 1.0,
     this.rotate = 0.0,
+    this.perspectiveX = 0.0,
+    this.perspectiveY = 0.0,
   });
 
   /// Shared native/workspace row format. Keep existing field order stable.
@@ -87,6 +93,7 @@ class PhotoAdjustments {
     warmth, rgbCurveR, rgbCurveG, rgbCurveB, hslHue, hslSaturation,
     hslLightness, levelsBlack, levelsGamma, levelsWhite,
     cropEnabled ? 1.0 : 0.0, cropX, cropY, cropWidth, cropHeight, rotate,
+    perspectiveX, perspectiveY,
   ];
 
   factory PhotoAdjustments.fromValues(List<num> source) {
@@ -113,6 +120,7 @@ class PhotoAdjustments {
       levelsWhite: get(27, 1), cropEnabled: get(28, 0) == 1,
       cropX: get(29, 0), cropY: get(30, 0), cropWidth: get(31, 1),
       cropHeight: get(32, 1), rotate: get(33, 0),
+      perspectiveX: get(34, 0), perspectiveY: get(35, 0),
     );
   }
 
@@ -152,7 +160,9 @@ class PhotoAdjustments {
       cropY.abs() > 0.001 ||
       (cropWidth - 1.0).abs() > 0.001 ||
       (cropHeight - 1.0).abs() > 0.001 ||
-      rotate.abs() > 0.001;
+      rotate.abs() > 0.001 ||
+      perspectiveX.abs() > 0.001 ||
+      perspectiveY.abs() > 0.001;
 
   void reset() {
     exposureEv = 0.0;
@@ -189,6 +199,8 @@ class PhotoAdjustments {
     cropWidth = 1.0;
     cropHeight = 1.0;
     rotate = 0.0;
+    perspectiveX = 0.0;
+    perspectiveY = 0.0;
   }
 }
 

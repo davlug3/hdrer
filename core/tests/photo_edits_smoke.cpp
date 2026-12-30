@@ -68,6 +68,29 @@ int main(){
     const double skin_shift=std::abs(double(skin[2])-.5);
     const double neutral_shift=std::abs(double(neutral2[2])-.5);
     CHECK(skin_shift<neutral_shift*.6);
+    // 36-field rows carry perspective keystone (fields 35-36); legacy
+    // 34-field rows still parse with zero perspective.
+    {
+        std::ostringstream row36;
+        double v[36]={};v[26]=1;v[27]=1;v[28]=0;v[31]=1;v[32]=1;v[34]=.2;v[35]=-.1;
+        for(double x:v)row36<<x<<" ";
+        std::istringstream in36(row36.str());
+        hdrer::PhotoEdit persp;
+        CHECK(persp.read(in36)&&persp.active);
+        CHECK(std::abs(persp.perspectiveX-.2)<1e-12&&std::abs(persp.perspectiveY+.1)<1e-12);
+        std::ostringstream bad36;
+        double b[36]={};b[26]=1;b[27]=1;b[31]=1;b[32]=1;b[34]=.9;
+        for(double x:b)bad36<<x<<" ";
+        std::istringstream bin(bad36.str());
+        hdrer::PhotoEdit rejected;
+        CHECK(!rejected.read(bin));
+        double corners[4][2]{};
+        hdrer::perspective_corners(1000,500,.2,.4,corners);
+        // ky=.4 -> top inset .4*.45*1000=180px each side; kx=.2 -> right inset .2*.45*500=45px.
+        CHECK(std::abs(corners[0][0]-180)<1e-9&&std::abs(corners[1][0]-819)<1e-9);
+        CHECK(std::abs(corners[1][1]-45)<1e-9&&std::abs(corners[2][1]-454)<1e-9);
+        CHECK(corners[3][0]==0&&corners[3][1]==499);
+    }
     std::istringstream prior("1 0 0 0 .2 0");
     hdrer::PhotoEdit legacy;
     CHECK(legacy.read(prior));

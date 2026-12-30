@@ -398,6 +398,22 @@ class _PhotoEditViewState extends State<PhotoEditView> {
               onChanged: (v) => setState(() => _adj.rotate = v),
             ),
             _sliderRow(
+              'Vertical keystone',
+              _adj.perspectiveY,
+              -0.45,
+              0.45,
+              defaultValue: 0.0,
+              onChanged: (v) => setState(() => _adj.perspectiveY = v),
+            ),
+            _sliderRow(
+              'Horizontal keystone',
+              _adj.perspectiveX,
+              -0.45,
+              0.45,
+              defaultValue: 0.0,
+              onChanged: (v) => setState(() => _adj.perspectiveX = v),
+            ),
+            _sliderRow(
               'Crop X',
               _adj.cropX,
               0.0,

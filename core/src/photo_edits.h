@@ -13,6 +13,19 @@
 namespace hdrer {
 // Linear BGR. Keep a single exposure scale across angles. Never change the
 // observations used to detect clipping, estimate response or reject motion.
+// Source corners (TL,TR,BR,BL) sampled for each output corner under
+// keystone correction on a w*h canvas. perspectiveY>0 narrows the top
+// edge; perspectiveX>0 shortens the right edge. Each inset is capped at
+// 45% of its dimension by validation, keeping the quad convex.
+inline void perspective_corners(double w,double h,double kx,double ky,double corners[4][2]){
+    const double topInset=ky*.45*w, sideInset=kx*.45*h;
+    const double W=w-1,H=h-1;
+    corners[0][0]=topInset;       corners[0][1]=0;
+    corners[1][0]=W-topInset;     corners[1][1]=sideInset;
+    corners[2][0]=W;              corners[2][1]=H-sideInset;
+    corners[3][0]=0;              corners[3][1]=H;
+}
+
 struct PhotoEdit {
     // Core exposure/contrast controls (EV units).
     double ev=0, contrast=0, highlights=0, shadows=0, whites=0, blacks=0;
@@ -33,6 +46,9 @@ struct PhotoEdit {
     double levelsBlack=0, levelsGamma=1, levelsWhite=1;
     // Crop (normalized rect) and rotate (degrees).
     double cropX=0, cropY=0, cropWidth=1, cropHeight=1, rotate=0;
+    // Perspective keystone (input geometry, like rotate/crop):
+    // perspectiveY converges the top edge, perspectiveX the right edge.
+    double perspectiveX=0, perspectiveY=0;
     bool cropEnabled=false;
     bool active=false;
     // Optional input development follows the legacy correction row.
@@ -61,7 +77,7 @@ struct PhotoEdit {
         std::istringstream stream(row);
         std::vector<double> values;
         for (double v; stream >> v;) {
-            if (!std::isfinite(v) || values.size() == 34) return false;
+            if (!std::isfinite(v) || values.size() == 36) return false;
             values.push_back(v);
         }
         if (!stream.eof()) return false;
@@ -69,13 +85,13 @@ struct PhotoEdit {
         if(values.size()==6) {
             ev=values[0]; contrast=values[1]; highlights=values[2];
             shadows=values[3]; warmth=values[4]; saturation=values[5];
-        } else if(values.size()==19 || values.size()==34) {
+        } else if(values.size()==19 || values.size()==34 || values.size()==36) {
             double* fields[] = {&ev,&contrast,&highlights,&shadows,&whites,&blacks,
                 &temperature,&tint,&vibrance,&saturation,&clarity,&dehaze,&sharpness,
                 &texture,&luminanceNr,&chrominanceNr,&lensDistortion,&lensVignette,
                 &warmth,&rgbCurveR,&rgbCurveG,&rgbCurveB,&hslHue,&hslSaturation,
                 &hslLightness,&levelsBlack,&levelsGamma,&levelsWhite,&crop,
-                &cropX,&cropY,&cropWidth,&cropHeight,&rotate};
+                &cropX,&cropY,&cropWidth,&cropHeight,&rotate,&perspectiveX,&perspectiveY};
             for(size_t i=0;i<values.size();++i) *fields[i]=values[i];
         } else return false;
         cropEnabled=crop==1;
@@ -95,7 +111,8 @@ struct PhotoEdit {
               cropX>=0 && cropX<=1 && cropY>=0 && cropY<=1 &&
               cropWidth>0 && cropWidth<=1 && cropHeight>0 && cropHeight<=1 &&
               (!cropEnabled || (cropX+cropWidth<=1.000001 && cropY+cropHeight<=1.000001)) &&
-              std::abs(rotate)<=36000)) return false;
+              std::abs(rotate)<=36000 &&
+              std::abs(perspectiveX)<=.45 && std::abs(perspectiveY)<=.45)) return false;
         active=graded||ev||contrast||highlights||shadows||whites||blacks||
               temperature||tint||vibrance||saturation||
               clarity||dehaze||sharpness||texture||
@@ -105,7 +122,7 @@ struct PhotoEdit {
               hslHue||hslSaturation||hslLightness||
               levelsBlack||(levelsGamma-1)||(levelsWhite-1)||
               cropX||cropY||(cropWidth-1)||(cropHeight-1)||
-              rotate;
+              rotate||perspectiveX||perspectiveY;
         // Warmth and tint affect actual linear channels, not only the preview.
         red=std::exp2((temperature+warmth)*.5);
         blue=1/red;

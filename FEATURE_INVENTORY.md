@@ -274,7 +274,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §33 — lens profiles, automatic upright, segmentation masks, healing/clone, film emulation, virtual copies/snapshots, optional ML modules | Partial | Lens profiles, presets, local mask layers (radial/linear/luminance/color-range/brush/HSL qualifier with combine operations), film grain/halation, and per-photo virtual copies (named DevelopmentSettings snapshots in Develop) implemented. Automatic upright/perspective, healing/clone, segmentation masks, and ML modules remain missing. |
+| §33 — lens profiles, automatic upright, segmentation masks, healing/clone, film emulation, virtual copies/snapshots, optional ML modules | Partial | Lens profiles, presets, local mask layers (radial/linear/luminance/color-range/brush/HSL qualifier with combine operations), film grain/halation, and per-photo virtual copies (named DevelopmentSettings snapshots in Develop) implemented. Manual perspective keystone (vertical/horizontal, input geometry) implemented; automatic upright detection, healing/clone, segmentation masks, and ML modules remain missing. |
 
 ---
 

@@ -534,14 +534,33 @@ void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer
 }
 void transform_input(const cv::Mat& src,cv::Mat& dst,const hdrer::PhotoEdit& e,
                      Size s,const cv::Mat& rotation,uint32_t y,uint32_t rows,bool mask){
-    if(e.lensDistortion!=0){
+    const bool perspective=e.perspectiveX!=0||e.perspectiveY!=0;
+    if(e.lensDistortion!=0||perspective){
+        // Remap path: optional keystone homography (output->input) first,
+        // then the existing rotation/distortion sampling around the center.
+        double hom[9]={1,0,0,0,1,0,0,0,1};
+        if(perspective){
+            double corners[4][2]{};
+            hdrer::perspective_corners(double(s.w),double(s.h),e.perspectiveX,e.perspectiveY,corners);
+            const cv::Point2f dst_pts[4]={{0,0},{float(s.w-1),0},{float(s.w-1),float(s.h-1)},{0,float(s.h-1)}};
+            const cv::Point2f src_pts[4]={{float(corners[0][0]),float(corners[0][1])},{float(corners[1][0]),float(corners[1][1])},
+                                           {float(corners[2][0]),float(corners[2][1])},{float(corners[3][0]),float(corners[3][1])}};
+            const cv::Mat H=cv::getPerspectiveTransform(dst_pts,src_pts);
+            for(int i=0;i<9;++i)hom[i]=H.at<double>(i/3,i%3);
+        }
         const double cx=(s.w-1)*.5,cy=(s.h-1)*.5;
         const double norm=std::max(s.w,s.h)*.5;
         const double rad=e.rotate*std::acos(-1.)/180;
         const double co=std::cos(rad),si=std::sin(rad);
         cv::Mat mx(rows,s.w,CV_32F),my(rows,s.w,CV_32F);
         for(uint32_t j=0;j<rows;++j)for(uint32_t x=0;x<s.w;++x){
-            const double xx=x-cx,yy=y+j-cy;
+            double px=x,py=y+j;
+            if(perspective){
+                const double zw=hom[6]*px+hom[7]*py+hom[8];
+                px=(hom[0]*px+hom[1]*py+hom[2])/zw;
+                py=(hom[3]*px+hom[4]*py+hom[5])/zw;
+            }
+            const double xx=px-cx,yy=py-cy;
             const double rx=co*xx-si*yy,ry=si*xx+co*yy;
             const double factor=1+.25*e.lensDistortion*(rx*rx+ry*ry)/(norm*norm);
             mx.at<float>(j,x)=float(cx+rx*factor);
@@ -578,7 +597,7 @@ void apply_registered_geometry(const fs::path& root,const Config& c,
     const size_t area=size_t(s.w)*s.h;
     for(size_t i=0;i<c.count;++i){
         const auto& e=c.edits[i];
-        if(!e.cropEnabled && e.rotate==0 && e.lensDistortion==0) continue;
+        if(!e.cropEnabled && e.rotate==0 && e.lensDistortion==0 && e.perspectiveX==0 && e.perspectiveY==0) continue;
         const auto dir=root/std::to_string(i);
         const auto rotation=cv::getRotationMatrix2D(
             cv::Point2f((s.w-1)*.5f,(s.h-1)*.5f), e.rotate,1.);
@@ -588,7 +607,7 @@ void apply_registered_geometry(const fs::path& root,const Config& c,
             const auto path=dir/item.first;
             if(!fs::exists(path)) continue;
             const bool mask=item.second==CV_8U;
-            if(e.rotate==0 && e.lensDistortion==0 && !mask) continue;
+            if(e.rotate==0 && e.lensDistortion==0 && e.perspectiveX==0 && e.perspectiveY==0 && !mask) continue;
             const auto temp=dir/(std::string(item.first)+".geometry");
             const size_t pixel=CV_ELEM_SIZE(item.second);
             {
@@ -1955,7 +1974,7 @@ extern "C" hdrer_status hdrer_editor_v1(const char* source,const char* path,cons
             Map linear(scratch,n*12);require(fs::remove(scratch));
             auto* pixels=linear.ptr<float>();
             std::vector<uint8_t> coverage(n,255);
-            const bool geometry=edit.rotate||edit.lensDistortion||edit.cropEnabled;
+            const bool geometry=edit.rotate||edit.lensDistortion||edit.cropEnabled||edit.perspectiveX||edit.perspectiveY;
             const Size size{uint32_t(w),uint32_t(h),0};
             const auto rotation=cv::getRotationMatrix2D(cv::Point2f((w-1)*.5f,(h-1)*.5f),edit.rotate,1.);
             cv::Mat valid,strip;

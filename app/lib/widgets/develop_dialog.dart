@@ -491,6 +491,10 @@ class _DevelopDialogState extends State<DevelopDialog> {
         slider('Rotation', base.rotate, (a) { base.rotate = a; change(draft); },
           min: -180, max: 180, floor: -36000, ceiling: 36000, factor: 1, unit: '°'),
         slider('Lens distortion', base.lensDistortion, (a) { base.lensDistortion = a; change(draft); }),
+        slider('Vertical keystone', base.perspectiveY, (a) { base.perspectiveY = a; change(draft); },
+          min: -.45, max: .45, floor: -.45, ceiling: .45, reset: 0, index: 300),
+        slider('Horizontal keystone', base.perspectiveX, (a) { base.perspectiveX = a; change(draft); },
+          min: -.45, max: .45, floor: -.45, ceiling: .45, reset: 0, index: 301),
         SwitchListTile(title: const Text('Crop mask'), value: base.cropEnabled,
           onChanged: (enabled) {
             checkpoint();
