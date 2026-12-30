@@ -500,15 +500,15 @@ class _DevelopDialogState extends State<DevelopDialog> {
                   : 'Source marked. Tap the destination to place the spot.')
               : 'Clone a source area onto a destination spot (single photos).'),
           value: healMode,
-          onChanged: busy ? null : (v) => update(() { healMode = v; healSource = null; }),
+          onChanged: working ? null : (v) => redraw(() { healMode = v; healSource = null; }),
         ),
         if (healMode)
-          slider('Heal radius', healRadius, (v) => update(() => healRadius = v),
+          slider('Heal radius', healRadius, (v) => redraw(() => healRadius = v),
             min: .002, max: .25, floor: .002, ceiling: .25, reset: .06, index: 400),
         if (draft.grade.healSpots.isNotEmpty) ...[
           Text('${draft.grade.healSpots.length} heal spot(s)'),
           TextButton(
-            onPressed: busy ? null : () {
+            onPressed: working ? null : () {
               checkpoint();
               change(draft.copyWith(grade: draft.grade.withHealSpots(const [])));
             },
