@@ -136,6 +136,12 @@ The dated Python reference test counts and native/Python comparisons in this sec
 - [H] `core/tests/photo_parity.py` now passes in full. Its baseline failure was root-caused: the test's equality check is stated for a zero field but ran with computed full flow (now zeroed explicitly, with a separate computed-field alignment assertion), and the overlap coherence gate counted strong zero-displacement matches as rejected tiles (controls were being zeroed on mostly-aligned pairs; fixed).
 - [D] Cancel latency measured on device (`core/tests/cancel_latency_test.py`, synthetic RAW registration stage): **16.2 ms** from token cancel to run return (`HDRER_CANCELLED`, no checkpoint published). Still unverified: Flutter analyze/tests and Kotlin/Swift compilation in this environment (no Dart/Kotlin/Swift toolchains on Termux), iOS runtime behavior, camera capture latency/buffer-loss on physical cameras, Ultra HDR reader compatibility, and GPU performance (no claim made). NEON/thread-worker paths are covered by ordering/determinism tests, not timing claims.
 
+### Camera tap metering + gyro guidance (2026-12-30, commits `0808a1d`/`6e4b245`)
+
+- [H] Dart: `normalizedTap` clamping/rejection and `panoramaCue` progress/overshoot unit tests pass in CI (125 Dart tests). Android + iOS CI builds compile the Kotlin/Swift metering and gyro-poll code.
+- [D] On-device checklist (pending user verification): tap preview center + four corners — sidecar `tapMetering` rect / `tapPoint` should track the tap quadrant and focus should visibly shift; rapid repeated taps must not crash (regression check for the touch-down crash fixed in `ba30923`); enable Bracket tab → Panorama gyro guidance, Reset yaw zero, rotate slowly — yaw readout tracks, step cue advances, overshoot warning fires past the target.
+- Mapping note: Android tap→sensor mapping un-rotates by effective display rotation but approximates preview center-crop; verify corner accuracy on device and calibrate if rects land systematically off.
+
 ### Phase 5 preview monitoring
 
 - [H] `app/test/preview_signal_test.dart`: synthetic RGB/luma bins, waveform coordinates, vectorscope density, clipping, zebra, Sobel edge response and payload validation. CI pending at commit time.
