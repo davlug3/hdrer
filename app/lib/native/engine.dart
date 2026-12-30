@@ -53,22 +53,18 @@ _EngineHandle get _eng => _engineInstance;
 /// native libraries and for the pre-run cleanup paths.
 bool _cancelled(String root) => File('$root/.flutter-cancel').existsSync();
 
-typedef _TokenCreateNative = ffi.NativeFunction<ffi.Pointer<ffi.Void> Function()>;
-typedef _TokenCreateDart = ffi.Pointer<ffi.Void> Function();
-typedef _TokenCancelNative =
-    ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>;
+typedef _TokenCreateFunction = ffi.Pointer<ffi.Void> Function();
+typedef _TokenCancelNative = ffi.Void Function(ffi.Pointer<ffi.Void>);
 typedef _TokenCancelDart = void Function(ffi.Pointer<ffi.Void>);
-typedef _TokenDestroyNative =
-    ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>;
+typedef _TokenDestroyNative = ffi.Void Function(ffi.Pointer<ffi.Void>);
 typedef _TokenDestroyDart = void Function(ffi.Pointer<ffi.Void>);
-typedef _ProjectRunV2Native = ffi.NativeFunction<
-    ffi.Int32 Function(
-      ffi.Pointer<ffi.Char>,
-      ffi.Uint32,
-      ffi.Pointer<ffi.NativeFunction<hdrer_project_progressFunction>>,
-      ffi.Pointer<ffi.Void>,
-      ffi.Pointer<ffi.Void>,
-    )>;
+typedef _ProjectRunV2Native = ffi.Int32 Function(
+  ffi.Pointer<ffi.Char>,
+  ffi.Uint32,
+  ffi.Pointer<ffi.NativeFunction<hdrer_project_progressFunction>>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+);
 typedef _ProjectRunV2Dart = int Function(
   ffi.Pointer<ffi.Char>,
   int,
@@ -87,7 +83,7 @@ bool _tokenApiAvailable() =>
 
 int _createCancelToken(String root) {
   if (!_tokenApiAvailable()) return 0;
-  final create = _eng.dylib.lookupFunction<_TokenCreateNative, _TokenCreateDart>('hdrer_cancel_token_create')();
+  final create = _eng.dylib.lookupFunction<_TokenCreateFunction, _TokenCreateFunction>('hdrer_cancel_token_create')();
   final address = create.address;
   if (address != 0) _cancelTokenAddresses[root] = address;
   return address;
