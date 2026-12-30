@@ -1109,8 +1109,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             focus = pos?.let { (1f-it)*minFocus }
                             val tapX = call.argument<Number>("tapX")?.toFloat()
                             val tapY = call.argument<Number>("tapY")?.toFloat()
-                            require((tapX == null) == (tapY == null) &&
-                                (tapX == null || (tapX in 0f..1f && tapY in 0f..1f)))
+                            require((tapX == null && tapY == null) ||
+                                (tapX != null && tapY != null && tapX in 0f..1f && tapY in 0f..1f))
                             tapNorm = if (tapX != null && tapY != null) tapX to tapY else null
                             autoExposure = call.argument<Boolean>("autoExposure") ?: false
                             evIndex = call.argument<Number>("evIndex")?.toInt() ?: 0
