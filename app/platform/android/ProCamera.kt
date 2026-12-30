@@ -888,6 +888,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var awbLock = false
     private var aperture: Float? = null
     private var autoExposure = false
+    private var exposureMode = "manual"
+    @Volatile private var lastActualExposureNs: Long? = null
+    @Volatile private var lastActualIso: Int? = null
+    @Volatile private var lastAeState: Int? = null
     private var evIndex = 0
     private var sequenceIso = emptyList<Int>()
     private var sequenceFocus: List<Float>? = null
@@ -1065,6 +1069,54 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                         "capture" to captureStats()
                     ))
                 }
+                "aeSnapshot" -> {
+                    worker.post {
+                        if (closed || session == null || pending != null) {
+                            result.error("camera", "Camera unavailable.", null)
+                            return@post
+                        }
+                        val aeModes = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf()
+                        if (CaptureRequest.CONTROL_AE_MODE_ON !in aeModes) {
+                            result.error("camera", "Auto-exposure metering unavailable on this camera.", null)
+                            return@post
+                        }
+                        var attempts = 0
+                        var attempt: ((Int) -> Unit)? = null
+                        attempt = { trigger ->
+                            try {
+                                session!!.capture(request(shutter, false, aeTrigger = trigger),
+                                    object : CameraCaptureSession.CaptureCallback() {
+                                        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
+                                            val actual = runCatching { resultForActiveCamera(data) }.getOrNull()
+                                            val state = actual?.get(CaptureResult.CONTROL_AE_STATE)
+                                            lastActualExposureNs = actual?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                                            lastActualIso = actual?.get(CaptureResult.SENSOR_SENSITIVITY)
+                                            lastAeState = state
+                                            val converged = state == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                                                state == CaptureResult.CONTROL_AE_STATE_LOCKED
+                                            if ((converged || attempts >= 12) && lastActualExposureNs != null && lastActualIso != null) {
+                                                result.success(mapOf(
+                                                    "exposureNs" to lastActualExposureNs!!,
+                                                    "iso" to lastActualIso!!,
+                                                    "converged" to converged))
+                                            } else if (attempts < 12) {
+                                                attempts++
+                                                attempt?.invoke(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE)
+                                            } else {
+                                                result.error("camera", "Auto-exposure did not converge.", null)
+                                            }
+                                        }
+                                        override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                                            result.error("camera", "Exposure metering request failed.", null)
+                                        }
+                                    }, worker)
+                            } catch (e: Exception) {
+                                result.error("camera", e.message ?: "Exposure metering failed.", null)
+                            }
+                        }
+                        attempt?.invoke(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START)
+                    }
+                }
                 "gyroReset" -> {
                     gyroZeroNs = latestGyroNs()
                     result.success(null)
@@ -1112,7 +1164,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             require((tapX == null && tapY == null) ||
                                 (tapX != null && tapY != null && tapX in 0f..1f && tapY in 0f..1f))
                             tapNorm = if (tapX != null && tapY != null) tapX to tapY else null
-                            autoExposure = call.argument<Boolean>("autoExposure") ?: false
+                            val modeArg = call.argument<String>("exposureMode")
+                            require(modeArg == null || modeArg in setOf("manual", "av", "tv", "auto"))
+                            exposureMode = modeArg ?: if (call.argument<Boolean>("autoExposure") == true) "auto" else "manual"
+                            autoExposure = exposureMode != "manual" ||
+                                (modeArg == null && call.argument<Boolean>("autoExposure") == true)
                             evIndex = call.argument<Number>("evIndex")?.toInt() ?: 0
                             val evRange = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)!!
                             require(evRange.contains(evIndex) && (autoExposure || evIndex == 0))
@@ -1583,6 +1639,15 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     setCameraKey(this, CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,comp)
                 if (autoExposure && aeTrigger != CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE)
                     setCameraKey(this, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,aeTrigger)
+                if (exposureMode == "tv" && still &&
+                    info.availableCaptureRequestKeys?.contains(CaptureRequest.SENSOR_FRAME_DURATION) == true) {
+                    // Shutter priority: hold the frame duration at the
+                    // requested shutter; AE varies sensitivity. Many HALs
+                    // treat this as a target, so actuals are reported back
+                    // via the aeSnapshot/preview cache rather than claimed.
+                    val maxDuration = info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!
+                    setCameraKey(this, CaptureRequest.SENSOR_FRAME_DURATION, minOf(maxDuration, maxOf(time, 33333333L)))
+                }
             } else {
                 setCameraKey(this, CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF)
                 setCameraKey(this, CaptureRequest.SENSOR_EXPOSURE_TIME,time)
@@ -1677,7 +1742,11 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         session!!.setRepeatingRequest(request(shutter.coerceAtMost(maxOf(minimum,100000000L)),false),
             object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
-                    lens = runCatching { resultForActiveCamera(data).get(CaptureResult.LENS_FOCUS_DISTANCE) }.getOrNull()
+                    val actual = runCatching { resultForActiveCamera(data) }.getOrNull() ?: return
+                    lens = actual.get(CaptureResult.LENS_FOCUS_DISTANCE)
+                    lastActualExposureNs = actual.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                    lastActualIso = actual.get(CaptureResult.SENSOR_SENSITIVITY)
+                    lastAeState = actual.get(CaptureResult.CONTROL_AE_STATE)
                 }
             },worker)
     }
@@ -1985,6 +2054,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("requestedIso", if (autoExposure) JSONObject.NULL else sequenceIso[index])
                 .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[index])
                 .put("automaticExposure", autoExposure)
+                .put("requestedExposureMode", exposureMode)
                 .put("requestedZoom", zoom.toDouble())
                 .putNullable("actualCropRegion", result.get(CaptureResult.SCALER_CROP_REGION)?.flattenToString())
                 .put("requestedOis", ois)

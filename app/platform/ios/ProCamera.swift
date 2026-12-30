@@ -311,6 +311,17 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                 self.queue.async {
                     self.configure(call, rotation, result)
                 }
+            case "aeSnapshot":
+                self.queue.async {
+                    guard let device = self.camera else {
+                        self.error(result, "Camera unavailable."); return
+                    }
+                    result([
+                        "exposureNs": Int64(device.exposureDuration.seconds * 1_000_000_000.0),
+                        "iso": Int(device.iso.rounded()),
+                        "converged": device.exposureMode == .continuousAutoExposure && !device.isAdjustingExposure,
+                    ])
+                }
             case "gyroReset":
                 self.gyroZeroSec = self.latestGyroSec()
                 result(nil)
@@ -450,7 +461,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             duration(value) <= device.activeFormat.maxExposureDuration
         }
         guard valid(ns) else { error(reply, "Invalid exposure."); return }
-        let automatic = args["autoExposure"] as? Bool ?? false
+        // AVFoundation has no true Av/Tv split: priority modes degrade to
+        // continuous AE with the requested bias (documented limitation).
+        let modeArg = args["exposureMode"] as? String ?? "manual"
+        let automatic = (args["autoExposure"] as? Bool ?? false) ||
+            modeArg == "auto" || modeArg == "av" || modeArg == "tv"
         let biasIndex = (args["evIndex"] as? NSNumber)?.intValue ?? 0
         let bias = Float(biasIndex) / 10
         let wantOis = args["ois"] as? Bool ?? false

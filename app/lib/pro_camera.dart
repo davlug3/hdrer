@@ -30,6 +30,9 @@ class CameraSettings {
   int quality = 100;
   int awbMode = 1;
   bool awbLock = false, torch = false, autoExposure = false;
+  // 'manual' | 'av' | 'tv' | 'auto'. autoExposure mirrors mode != manual
+  // for legacy paths; priority modes are single-shot only (see settings).
+  String exposureMode = 'manual';
   int evIndex = 0;
   double? aperture, kelvin;
   double tint = 0;
@@ -177,6 +180,34 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   String status = 'Opening rear camera…';
   Timer? debounce;
   double? tapX, tapY;
+  String? actualExposure;
+  void _setExposureMode(String m) {
+    s.exposureMode = m;
+    s.autoExposure = m != 'manual';
+  }
+
+  Future<void> _autoExposeSnapshot() async {
+    if (busy || closed || channel == null) return;
+    setState(() => status = 'Metering auto-exposure…');
+    try {
+      final r = await channel!.invokeMapMethod<Object?, Object?>('aeSnapshot');
+      final ns = (r?['exposureNs'] as num?)?.toInt();
+      final iso = (r?['iso'] as num?)?.toInt();
+      final limits = sensor;
+      if (ns == null || iso == null || limits == null) {
+        throw StateError('No metered exposure reported');
+      }
+      final snappedIso = closestStop(exposureStops(limits.minIso, limits.maxIso, iso: true), iso);
+      final snappedNs = closestStop(exposureStops(limits.minNs, limits.maxNs, iso: false), ns);
+      setState(() => actualExposure = '${shutterLabel(snappedNs)} · ISO $snappedIso');
+      DiagnosticLog.event('camera', 'AE snapshot: ${shutterLabel(ns)} · ISO $iso');
+      if (s.exposureMode == 'manual') {
+        update(() { s.iso = snappedIso; s.ns = snappedNs; });
+      }
+    } catch (e) {
+      if (mounted) setState(() => status = 'Auto-exposure metering unavailable: $e');
+    }
+  }
   bool panoramaGuidance = false;
   int panoramaStepDeg = 30;
   double gyroYawDeg = 0;
@@ -336,7 +367,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       mode = 'default';
       s.zoom = 1;
       s.iso = 100; s.ns = 8000000; s.focus = null; s.aperture = null;
-      s.ois = false; s.awbMode = 1; s.awbLock = false; s.autoExposure = false;
+      s.ois = false; s.awbMode = 1; s.awbLock = false; s.autoExposure = false; s.exposureMode = 'manual';
       s.evIndex = 0; s.count = 3; s.delay = 0; s.stops = 1;
       s.tint = 0; s.kelvin = null; s.grid = false; s.quality = 100;
       gridMode = _GridOverlayMode.thirds; showLevel = true;
@@ -361,7 +392,11 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (!supports('kelvin')) s.kelvin = null;
       if (!supports('apertureControl') || !apertures.contains(s.aperture)) s.aperture = null;
       if (mode == 'focus' && !supports('focusBracket')) mode = 'single';
-      s.autoExposure = mode == 'single' && supports('autoExposure') && s.autoExposure;
+      if (!const ['manual', 'av', 'tv', 'auto'].contains(s.exposureMode)) s.exposureMode = 'manual';
+      if (mode != 'single') s.exposureMode = 'manual';
+      if (s.exposureMode == 'av' && !supports('apertureControl')) s.exposureMode = 'manual';
+      if ((s.exposureMode == 'tv' || s.exposureMode == 'auto') && !supports('autoExposure')) s.exposureMode = 'manual';
+      s.autoExposure = s.exposureMode != 'manual';
       s.evIndex = s.evIndex.clamp(evMin, evMax).toInt();
       s.iso = closestStop(exposureStops(limits.minIso, limits.maxIso, iso:true), s.iso);
       s.ns = closestStop(exposureStops(limits.minNs, limits.maxNs, iso:false), s.ns);
@@ -392,6 +427,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         'ns': s.ns,
         'focus': s.focus,
         'autoExposure': mode == 'single' && s.autoExposure,
+        'exposureMode': mode == 'single' ? s.exposureMode : 'manual',
         'evIndex': mode == 'single' && s.autoExposure ? s.evIndex : 0,
         'awbMode': s.awbMode,
         'awbLock': s.awbLock,
@@ -425,7 +461,11 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       s.grid = data['grid'] == true;
       s.ois = data['ois'] == true;
       s.awbLock = data['awbLock'] == true;
-      s.autoExposure = data['autoExposure'] == true;
+      final savedMode = data['exposureMode'];
+      s.exposureMode = const ['manual', 'av', 'tv', 'auto'].contains(savedMode)
+          ? savedMode as String
+          : data['autoExposure'] == true ? 'auto' : 'manual';
+      s.autoExposure = s.exposureMode != 'manual';
       s.evIndex = data['evIndex'] as int? ?? 0;
       s.zoom = (data['zoom'] as num?)?.toDouble() ?? 1;
       showLevel = data['level'] != false;
@@ -746,6 +786,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       s.ns = closestStop(exposureStops(limits.minNs, limits.maxNs, iso:false),8000000);
       s.focus = null;
       s.autoExposure = false;
+      s.exposureMode = 'manual';
       s.evIndex = 0;
       s.awbMode = awbModes.contains(1) || awbModes.isEmpty ? 1 : awbModes.first;
       s.awbLock = false;
@@ -963,16 +1004,35 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             else
               const Text('OIS control unavailable on this lens',
                 style: TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
-            if (mode == 'single' && supports('autoExposure'))
-              SwitchListTile.adaptive(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Automatic exposure'),
-                value: s.autoExposure,
-                onChanged: busy
-                    ? null
-                    : (v) => update(() => s.autoExposure = v),
+            if (mode == 'single') ...[
+              DropdownButtonFormField<String>(
+                key: ValueKey('exposureMode-${s.exposureMode}'),
+                initialValue: s.exposureMode,
+                decoration: const InputDecoration(labelText: 'Exposure mode', isDense: true),
+                items: [
+                  const DropdownMenuItem(value: 'manual', child: Text('Manual')),
+                  if (supports('apertureControl'))
+                    const DropdownMenuItem(value: 'av', child: Text('Aperture priority')),
+                  if (supports('autoExposure')) ...const [
+                    DropdownMenuItem(value: 'tv', child: Text('Shutter priority')),
+                    DropdownMenuItem(value: 'auto', child: Text('Program auto')),
+                  ],
+                ],
+                onChanged: busy ? null : (v) => update(() => _setExposureMode(v!)),
               ),
+              if (s.exposureMode != 'auto')
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: busy ? null : _autoExposeSnapshot,
+                    icon: const Icon(Icons.exposure_outlined),
+                    label: const Text('Meter auto-exposure'),
+                  ),
+                ),
+              if (actualExposure != null)
+                Text('Metered: $actualExposure',
+                  style: const TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
+            ],
             if (mode == 'single' && s.autoExposure) ...[
               if (evMax > evMin && evStep > 0)
                 ResettableSlider(
@@ -1221,7 +1281,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ? null
                   : (v) => update(() {
                         mode = v!;
-                        if (mode != 'single') s.autoExposure = false;
+                        if (mode != 'single') { s.autoExposure = false; s.exposureMode = 'manual'; }
                         if (mode == 'burst' && (s.count < 2 || s.count > allowed)) {
                           s.count = 2;
                         }
@@ -1264,6 +1324,56 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ? null
                   : (v) => update(() => _setPanoramaGuidance(v)),
             ),
+            if (sensor != null)
+              Positioned(
+                top: 8, left: 0, right: 0,
+                child: IgnorePointer(
+                  ignoring: busy,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        textStyle: const TextStyle(fontSize: 11),
+                      ),
+                      segments: [
+                        const ButtonSegment(value: 'manual', label: Text('Manual')),
+                        ButtonSegment(
+                          value: 'av', label: const Text('Av'),
+                          enabled: mode == 'single' && supports('apertureControl')),
+                        ButtonSegment(
+                          value: 'tv', label: const Text('Tv'),
+                          enabled: mode == 'single' && supports('autoExposure')),
+                        ButtonSegment(
+                          value: 'auto', label: const Text('Auto'),
+                          enabled: mode == 'single' && supports('autoExposure')),
+                      ],
+                      selected: {mode == 'single' ? s.exposureMode : 'manual'},
+                      onSelectionChanged: busy
+                          ? null
+                          : (sel) => update(() => _setExposureMode(sel.first)),
+                    ),
+                  ),
+                ),
+              ),
+            if (actualExposure != null)
+              Positioned(
+                left: 8, bottom: 8,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Text('Metered $actualExposure',
+                        style: const TextStyle(fontSize: 12, color: Colors.white)),
+                    ),
+                  ),
+                ),
+              ),
             if (panoramaGuidance) ...[
               _choices('Step', [15, 30, 45], panoramaStepDeg, (v) => '$v°', (v) => panoramaStepDeg = v),
               TextButton(
@@ -1311,7 +1421,11 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 'Check EV values and frame count. Each shutter time must be distinct after clamping.'
             : 'Invalid sequence. Check exposure, spacing, focus, or frame count.'
         : (mode == 'single' && s.autoExposure)
-            ? 'Automatic single exposure'
+            ? (s.exposureMode == 'av'
+                ? 'Aperture priority · auto shutter'
+                : s.exposureMode == 'tv'
+                    ? 'Shutter priority · auto ISO'
+                    : 'Automatic single exposure')
             : List.generate(
                 seq.times!.length,
                 (idx) =>
