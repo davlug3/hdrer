@@ -1,3 +1,4 @@
+#if defined(__ANDROID__)
 #include <jni.h>
 #include "hdrer/dng.h"
 #include <cstdint>
@@ -41,3 +42,5 @@ Java_com_hdrer_hdrer_1studio_NativeDng_nativeWriteDng(
     env->ReleaseStringUTFChars(path, utf);
     return static_cast<jint>(rc);
 }
+
+#endif // __ANDROID__
