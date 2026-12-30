@@ -47,8 +47,52 @@ final _EngineHandle _engineInstance = _openEngine();
 _EngineHandle get _eng => _engineInstance;
 
 /// Cancellations are signalled by the presence of a `.flutter-cancel` file
-/// inside the project root, polled by the engine's progress callback.
+/// inside the project root, polled by the engine's progress callback, and
+/// (when the native token ABI is present) by an atomic cancel token checked
+/// at the same engine checkpoints. The file remains as a fallback for older
+/// native libraries and for the pre-run cleanup paths.
 bool _cancelled(String root) => File('$root/.flutter-cancel').existsSync();
+
+typedef _TokenCreateFunction = ffi.Pointer<ffi.Void> Function();
+typedef _TokenCancelFunction = ffi.Void Function(ffi.Pointer<ffi.Void>);
+typedef _TokenDestroyFunction = ffi.Void Function(ffi.Pointer<ffi.Void>);
+typedef _ProjectRunV2Function = ffi.Int32 Function(
+  ffi.Pointer<ffi.Char>,
+  ffi.Uint32,
+  ffi.Pointer<ffi.NativeFunction<hdrer_project_progressFunction>>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+);
+
+/// Live cancel tokens by project root (native addresses). Created on the UI
+/// isolate, passed by address to the worker isolate, destroyed after the run.
+final Map<String, int> _cancelTokenAddresses = {};
+
+bool _tokenApiAvailable() =>
+    _eng.dylib.providesSymbol('hdrer_cancel_token_create') &&
+    _eng.dylib.providesSymbol('hdrer_project_run_v2');
+
+int _createCancelToken(String root) {
+  if (!_tokenApiAvailable()) return 0;
+  final create = _eng.dylib.lookupFunction<_TokenCreateFunction,
+      _TokenCreateFunction>('hdrer_cancel_token_create')();
+  final address = create.address;
+  if (address != 0) _cancelTokenAddresses[root] = address;
+  return address;
+}
+
+void _destroyCancelToken(String root, int address) {
+  _cancelTokenAddresses.remove(root);
+  if (address == 0) return;
+  try {
+    _eng.dylib
+        .lookupFunction<_TokenDestroyFunction, _TokenDestroyFunction>(
+            'hdrer_cancel_token_destroy')(
+        ffi.Pointer<ffi.Void>.fromAddress(address));
+  } catch (_) {
+    // Token library slice may be absent on older builds; nothing to free.
+  }
+}
 
 class Engine {
   Engine._();
@@ -474,6 +518,24 @@ class Engine {
     }),
   );
 
+  /// Request cancellation of the stage running for [root] via the atomic
+  /// native token when available, plus the `.flutter-cancel` file fallback.
+  static void cancelRun(String root) {
+    final address = _cancelTokenAddresses[root];
+    if (address != null && address != 0) {
+      try {
+        _eng.dylib.lookupFunction<_TokenCancelFunction,
+            _TokenCancelFunction>('hdrer_cancel_token_cancel')(
+            ffi.Pointer<ffi.Void>.fromAddress(address));
+      } catch (_) {
+        // Fall through to the file flag below.
+      }
+    }
+    try {
+      File('$root/.flutter-cancel').writeAsStringSync('cancel');
+    } catch (_) {}
+  }
+
   /// Run a single project stage with progress reporting and cancellation.
   static Future<void> run(
     String root,
@@ -501,14 +563,16 @@ class Engine {
       if (pending != null) return;
       pending = readLatest().whenComplete(() { pending = null; });
     });
+    final tokenAddress = _createCancelToken(root);
     Object? failure;
     StackTrace? trace;
     try {
-      await _runStage(root, stage, send);
+      await _runStage(root, stage, send, tokenAddress);
     } catch (error, stack) {
       failure = error;
       trace = stack;
     } finally {
+      _destroyCancelToken(root, tokenAddress);
       timer?.cancel();
       await pending;
       if (onDetail != null) await readLatest();
@@ -529,6 +593,7 @@ class Engine {
     String root,
     int stage,
     SendPort send,
+    int tokenAddress,
   ) => Isolate.run(() {
     final clock = Stopwatch()..start();
     var lastSent = -1000;
@@ -547,14 +612,29 @@ class Engine {
         }, exceptionalReturn: 1);
     try {
       using((arena) {
-        final code = _eng.api.hdrer_project_run(
-          root.toNativeUtf8(allocator: arena).cast<ffi.Char>(),
-          stage,
-          callback.nativeFunction,
-          ffi.nullptr,
-        );
+        final rootPtr = root.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+        final int code;
+        if (tokenAddress != 0 &&
+            _eng.dylib.providesSymbol('hdrer_project_run_v2')) {
+          final runV2 = _eng.dylib.lookupFunction<_ProjectRunV2Function,
+              _ProjectRunV2Function>('hdrer_project_run_v2');
+          code = runV2(
+            rootPtr,
+            stage,
+            callback.nativeFunction,
+            ffi.nullptr,
+            ffi.Pointer<ffi.Void>.fromAddress(tokenAddress),
+          );
+        } else {
+          code = _eng.api.hdrer_project_run(
+            rootPtr,
+            stage,
+            callback.nativeFunction,
+            ffi.nullptr,
+          );
+        }
         if (code != 0) {
-          if (_cancelled(root)) {
+          if (code == 5 || _cancelled(root)) {
             throw StateError('Cancelled.');
           }
           final hint = switch (stage) {

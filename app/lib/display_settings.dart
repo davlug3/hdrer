@@ -4,7 +4,9 @@ enum ToneOperator {
   durand('Durand-style base/detail'),
   filmic('Filmic (Hable)'),
   aces('ACES-inspired'),
-  local('Local adaptive');
+  local('Local adaptive'),
+  agx('AgX'),
+  acesRrtodt('ACES RRT/ODT');
 
   const ToneOperator(this.label);
   final String label;

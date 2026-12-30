@@ -76,8 +76,11 @@ def run(path):
     times=np.zeros(2,np.float32)
     assert lib.hdrer_photo_exposure_schedule(pair,2,ptr(times,F32))==0
     np.testing.assert_allclose(times,[1/125,1/30])
+    # Mixed ISO is allowed: schedule returns ISO-normalized exposure
+    # (shutter * ISO/100) for scene-linear radiance normalization.
     pair[1].iso=200
-    assert lib.hdrer_photo_exposure_schedule(pair,2,ptr(times,F32))!=0
+    assert lib.hdrer_photo_exposure_schedule(pair,2,ptr(times,F32))==0
+    np.testing.assert_allclose(times,[1/125,(1/30)*2])
     invalid=np.frombuffer(b"\xff\xd8\xff\xe1\xff\xffbad",np.uint8)
     assert lib.hdrer_photo_metadata(ptr(invalid,U8),invalid.size,C.byref(meta))!=0
     photo=handle()

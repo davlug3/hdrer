@@ -6,11 +6,16 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.hardware.camera2.*
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
 import android.os.*
+import android.util.Size
 import android.view.*
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,14 +23,339 @@ import io.flutter.plugin.common.*
 import io.flutter.plugin.platform.*
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.ArrayDeque
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 private const val CAMERA = "hdrer/pro-camera"
 private const val VIDEO = "hdrer/pro-video"
+
+/**
+ * JNI bridge to the portable DNG writer in libhdrer_core.so. Both buffers must
+ * be direct; the wire format is documented in core/include/hdrer/dng.h.
+ */
+private object NativeDng {
+    private val loadError: String? = try {
+        System.loadLibrary("hdrer_core")
+        null
+    } catch (e: Throwable) {
+        e.message ?: e.javaClass.simpleName
+    }
+    @JvmStatic external fun nativeWriteDng(
+        raw: ByteBuffer, rawLength: Int,
+        wire: ByteBuffer, wireLength: Int,
+        path: String
+    ): Int
+    fun write(raw: ByteBuffer, rawLength: Int, wire: ByteBuffer, wireLength: Int, path: String): Int {
+        loadError?.let { throw IllegalStateException("Native DNG writer unavailable: $it") }
+        return nativeWriteDng(raw, rawLength, wire, wireLength, path)
+    }
+}
+
+/** One tightly packed RAW16 frame copied out of the camera Image. */
+private class RawSlot(val capacity: Int) {
+    val buffer: ByteBuffer = ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN)
+    var width = 0
+    var height = 0
+}
+
+/**
+ * Bounded timestamp-paired frame ring used by the zero-shutter-lag capture
+ * path. The oldest entry is evicted on overflow and returned to the caller so
+ * its preallocated RAW slot can be recycled; drop accounting never blocks the
+ * camera callback.
+ */
+internal class ZslRing<T>(val capacity: Int) {
+    init { require(capacity > 0) { "ZslRing capacity must be positive." } }
+    private val order = ArrayDeque<Long>()
+    private val values = HashMap<Long, T>()
+    var evicted = 0L
+        private set
+    val size: Int get() = synchronized(this) { values.size }
+    fun contains(timestamp: Long): Boolean = synchronized(this) { values.containsKey(timestamp) }
+    /** Inserts and returns the evicted oldest value, or null when none was evicted. */
+    fun put(timestamp: Long, value: T): T? = synchronized(this) {
+        require(!values.containsKey(timestamp)) { "Duplicate capture timestamp $timestamp." }
+        var dropped: T? = null
+        while (values.size >= capacity) {
+            val oldest = order.removeFirst()
+            dropped = values.remove(oldest)
+            evicted++
+        }
+        order.addLast(timestamp)
+        values[timestamp] = value
+        dropped
+    }
+    fun remove(timestamp: Long): T? = synchronized(this) {
+        val value = values.remove(timestamp) ?: return null
+        order.remove(timestamp)
+        value
+    }
+    fun removeIf(timestamp: Long, value: T): Boolean = synchronized(this) {
+        if (values[timestamp] !== value) return false
+        values.remove(timestamp)
+        order.remove(timestamp)
+        true
+    }
+    fun clear(): List<T> = synchronized(this) {
+        val all = values.values.toList()
+        order.clear()
+        values.clear()
+        all
+    }
+}
+
+/** One captured frame owned by the I/O writer; raw or jpeg bytes are exclusive. */
+private class FrameCapture(
+    val timestamp: Long,
+    val raw: RawSlot?,
+    val jpeg: ByteArray?,
+    val width: Int,
+    val height: Int
+)
+
+private const val DNG_WIRE_HEADER = 432
+private const val DNG_WIRE_MAGIC = 0x31474E44
+
+/** JSONObject.put drops the key for null; keep explicit JSON nulls in our schema. */
+private fun JSONObject.putNullable(name: String, value: Any?): JSONObject =
+    put(name, value ?: JSONObject.NULL)
+
+/** Build the pointer-free metadata wire buffer for hdrer_dng_write_wire. */
+private fun buildDngWire(
+    frame: FrameCapture,
+    info: CameraCharacteristics,
+    result: CaptureResult,
+    orientationValue: Int
+): ByteBuffer {
+    val header = ByteBuffer.allocate(DNG_WIRE_HEADER).order(ByteOrder.LITTLE_ENDIAN)
+    val blobs = java.io.ByteArrayOutputStream()
+    fun offset(): Int = DNG_WIRE_HEADER + blobs.size()
+    fun putBlob(bytes: ByteArray): Pair<Int, Int> {
+        if (bytes.isEmpty()) return 0 to 0
+        val off = offset()
+        blobs.write(bytes)
+        return off to bytes.size
+    }
+    fun putString(s: String?): Pair<Int, Int> = putBlob(s?.toByteArray(Charsets.UTF_8) ?: ByteArray(0))
+    fun putStringField(offField: Int, s: String?) {
+        val (off, len) = putString(s)
+        header.putInt(offField, off)
+        header.putInt(offField + 4, len)
+    }
+
+    val cfaEnum = info.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+        ?: throw IllegalStateException("Camera does not report a RAW color filter arrangement.")
+    val sensorCfa = when (cfaEnum) {
+        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB -> byteArrayOf(0, 1, 1, 2)
+        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG -> byteArrayOf(1, 0, 2, 1)
+        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG -> byteArrayOf(1, 2, 0, 1)
+        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> byteArrayOf(2, 1, 1, 0)
+        else -> throw IllegalStateException(
+            "Unsupported RAW color filter arrangement $cfaEnum; only Bayer RAW works with the portable CFA DNG.")
+    }
+    val width = frame.width
+    val height = frame.height
+    val pixelArray = info.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        ?: throw IllegalStateException("Pixel array size unavailable.")
+    // Raw buffers are defined relative to the pre-correction active array;
+    // raw metadata (shading maps, distortion fields) uses its top-left as (0,0).
+    val preCorrection = info.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)
+        ?: info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        ?: throw IllegalStateException("Pre-correction active array size unavailable.")
+    val matchesPixelArray = pixelArray.width == width && pixelArray.height == height
+    val matchesPreCorrection = preCorrection.width() == width &&
+        preCorrection.height() == height
+    if (!matchesPixelArray && !matchesPreCorrection) {
+        throw IllegalStateException(
+            "RAW buffer ${width}x$height matches neither pixel array ${pixelArray.width}x${pixelArray.height} " +
+                "nor pre-correction active array ${preCorrection.width()}x${preCorrection.height()}.")
+    }
+    val activeTop: Int
+    val activeLeft: Int
+    val activeBottom: Int
+    val activeRight: Int
+    if (matchesPreCorrection) {
+        activeTop = 0
+        activeLeft = 0
+        activeBottom = height
+        activeRight = width
+    } else {
+        activeTop = preCorrection.top
+        activeLeft = preCorrection.left
+        activeBottom = preCorrection.bottom
+        activeRight = preCorrection.right
+    }
+    if (activeLeft < 0 || activeTop < 0 || activeRight > width ||
+        activeBottom > height || activeLeft >= activeRight || activeTop >= activeBottom) {
+        throw IllegalStateException(
+            "Pre-correction active area [$activeTop,$activeLeft,$activeBottom,$activeRight] " +
+                "is invalid for RAW buffer ${width}x$height.")
+    }
+    // The CFA enum describes the top-left of the pixel array. A buffer that
+    // contains only the pre-correction active array starts at (left, top), so
+    // rotate the 2x2 phase when that offset is odd.
+    val cfa: ByteArray
+    if (matchesPixelArray) {
+        cfa = sensorCfa
+    } else {
+        val dx = activeLeft and 1
+        val dy = activeTop and 1
+        cfa = ByteArray(4)
+        for (y in 0 until 2) for (x in 0 until 2) {
+            cfa[y * 2 + x] = sensorCfa[((y + dy) and 1) * 2 + ((x + dx) and 1)]
+        }
+    }
+    val white = info.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)
+        ?: throw IllegalStateException("Sensor white level unavailable.")
+    val dynamicBlack = result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
+    val staticBlack = info.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
+    val black = FloatArray(4) { i ->
+        when {
+            dynamicBlack != null && dynamicBlack.size >= 4 -> dynamicBlack[i]
+            staticBlack != null && staticBlack.size >= 4 -> staticBlack[i].toFloat()
+            else -> 0f
+        }
+    }
+    val whiteLevels = FloatArray(4) { white.toFloat() }
+
+    fun rationalMatrix(key: CameraCharacteristics.Key<Array<android.util.Rational>>): FloatArray? {
+        val value = info.get(key) ?: return null
+        if (value.size != 9) return null
+        val out = FloatArray(9)
+        for (i in 0 until 9) {
+            val r = value[i]
+            if (r.denominator == 0) return null
+            out[i] = r.numerator.toFloat() / r.denominator.toFloat()
+        }
+        return out
+    }
+    val color1 = rationalMatrix(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)
+    val color2 = rationalMatrix(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2)
+    val cal1 = rationalMatrix(CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM1)
+    val cal2 = rationalMatrix(CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM2)
+    val fwd1 = rationalMatrix(CameraCharacteristics.SENSOR_FORWARD_MATRIX1)
+    val fwd2 = rationalMatrix(CameraCharacteristics.SENSOR_FORWARD_MATRIX2)
+    val illum1 = (info.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1)?.toInt() ?: 0) and 0xff
+    val illum2 = (info.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2)?.toInt() ?: 0) and 0xff
+    val neutral = FloatArray(3)
+    result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT)?.takeIf { it.size >= 3 }?.let { points ->
+        for (i in 0 until 3) {
+            val r = points[i]
+            if (r.denominator != 0) neutral[i] = r.numerator.toFloat() / r.denominator.toFloat()
+        }
+    }
+    val noise = result.get(CaptureResult.SENSOR_NOISE_PROFILE)
+    val noiseOut = DoubleArray(6)
+    var noiseCount = 0
+    if (noise != null && noise.size == 1) {
+        val s = noise[0].first
+        val o = noise[0].second
+        if (s.isFinite() && s > 0.0 && o.isFinite() && o >= 0.0) {
+            noiseOut[0] = s; noiseOut[1] = o
+            noiseCount = 2
+        }
+    } else if (noise != null && noise.size == 4) {
+        // Android orders 4 channel pairs in CFA top-left order. DNG expects
+        // R,G,B planes; for each plane keep the channel with the larger shot
+        // noise coefficient (same rule as Camera2 DngCreator).
+        var valid = true
+        for (plane in 0 until 3) {
+            var bestS = 0.0
+            var bestO = 0.0
+            var found = false
+            for (c in 0 until 4) {
+                if (cfa[c].toInt() == plane) {
+                    val s = noise[c].first
+                    val o = noise[c].second
+                    if (!s.isFinite() || !o.isFinite() || s <= 0.0 || o < 0.0) { valid = false; break }
+                    if (s > bestS) { bestS = s; bestO = o; found = true }
+                }
+            }
+            if (!valid || !found) { valid = false; break }
+            noiseOut[plane * 2] = bestS
+            noiseOut[plane * 2 + 1] = bestO
+        }
+        if (valid) noiseCount = 6
+    }
+    val exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+    val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+    val aperture = result.get(CaptureResult.LENS_APERTURE)
+        ?: info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()
+    val focal = result.get(CaptureResult.LENS_FOCAL_LENGTH)
+        ?: info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+    val boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+    val baseline = if (boost != null && boost > 0) ln(boost / 100.0).toFloat() / ln(2.0).toFloat() else Float.NaN
+    val timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP)
+    val nowEpochMs = if (timestampNs != null)
+        System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - timestampNs) / 1_000_000L
+    else System.currentTimeMillis()
+    val dateFormat = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getDefault() }
+    val datetime = dateFormat.format(Date(nowEpochMs))
+
+    header.putInt(0, DNG_WIRE_MAGIC)
+    header.putInt(4, 1)
+    header.putInt(8, width)
+    header.putInt(12, height)
+    header.putInt(16, activeTop)
+    header.putInt(20, activeLeft)
+    header.putInt(24, activeBottom)
+    header.putInt(28, activeRight)
+    header.putInt(32, orientationValue)
+    header.putInt(36, illum1)
+    header.putInt(40, illum2)
+    header.putInt(44, noiseCount)
+    header.putFloat(48, (exposureNs ?: -1L).toFloat() / 1_000_000_000f)
+    header.putFloat(52, (iso ?: -1).toFloat())
+    header.putFloat(56, aperture ?: -1f)
+    header.putFloat(60, focal ?: -1f)
+    header.putFloat(64, baseline)
+    // Reserve offsets 68..112 (opcodes, strings) after blobs are built.
+    for (i in 0 until 4) header.put(116 + i, cfa[i])
+    for (i in 0 until 4) header.putFloat(120 + 4 * i, black[i])
+    for (i in 0 until 4) header.putFloat(136 + 4 * i, whiteLevels[i])
+    fun putMatrix(base: Int, m: FloatArray?) {
+        for (i in 0 until 9) header.putFloat(base + 4 * i, m?.get(i) ?: 0f)
+    }
+    putMatrix(152, color1)
+    putMatrix(188, cal1)
+    putMatrix(224, fwd1)
+    putMatrix(260, color2)
+    putMatrix(296, cal2)
+    putMatrix(332, fwd2)
+    for (i in 0 until 3) header.putFloat(368 + 4 * i, neutral[i])
+    for (i in 0 until 6) header.putDouble(380 + 8 * i, noiseOut[i])
+    val make = Build.MANUFACTURER ?: "Unknown"
+    val model = Build.MODEL ?: "Android camera"
+    val (makeOff, makeLen) = putString(make)
+    val (modelOff, modelLen) = putString(model)
+    val (swOff, swLen) = putString("HDRer Studio")
+    val (dateOff, dateLen) = putString(datetime)
+    header.putInt(84, makeOff); header.putInt(88, makeLen)
+    header.putInt(92, modelOff); header.putInt(96, modelLen)
+    header.putInt(100, swOff); header.putInt(104, swLen)
+    header.putInt(108, dateOff); header.putInt(112, dateLen)
+    header.putInt(68, 0); header.putInt(72, 0)
+    header.putInt(76, 0); header.putInt(80, 0)
+    val payload = blobs.toByteArray()
+    val wire = ByteBuffer.allocateDirect(DNG_WIRE_HEADER + payload.size)
+        .order(ByteOrder.LITTLE_ENDIAN)
+    wire.put(header.array())
+    wire.put(payload)
+    wire.flip()
+    return wire
+}
 
 class MainActivity : FlutterActivity() {
     private var permission: ((Boolean) -> Unit)? = null
@@ -197,18 +527,101 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var pending: MethodChannel.Result? = null
     private val ioThread = HandlerThread("HDRer capture I/O", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
     private val io = Handler(ioThread.looper)
-    // Both callbacks and all cross-map transitions run on worker. Only a
-    // detached pair is handed to io. Tags preserve request order. Only one
+    // Both callbacks and all cross-map transitions run on worker. Frames are
+    // copied out of the camera Image and the Image is closed before a detached
+    // FrameCapture is handed to io. Tags preserve request order. Only one
     // bracket can own the reader until all its writes have completed.
     private val maxFrames = 7
     private var burst = false
     private var bracketEv = emptyList<Double>()
     private val paired = mutableSetOf<Int>()
     private val timestamps = mutableSetOf<Long>()
-    private val images = ConcurrentHashMap<Long, Image>()
+    private val frames = ZslRing<FrameCapture>(maxFrames + 4)
     private val results = ConcurrentHashMap<Long, CaptureResult>()
     private var waiting = false
     private var shot = 0L
+    private var rawWidth = 0
+    private var rawHeight = 0
+    private val maxSlots = maxFrames + 4
+    private val slotLock = Any()
+    private val rawPool = ArrayDeque<RawSlot>()
+    private var allocatedSlots = 0
+    private val latencyLock = Any()
+    private val latencyRing = LongArray(128)
+    private var latencyCount = 0L
+    private var latencyNext = 0
+    private var latencyMax = 0L
+    @Volatile private var droppedFrames = 0L
+    @Volatile private var captureBufferLost = 0L
+    @Volatile private var lastAcquireToCloseNs = 0L
+
+    private val sensorManager = context.getSystemService(SensorManager::class.java)
+    private val gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val gyroThread = HandlerThread("HDRer gyro").apply { start() }
+    private val gyroHandler = Handler(gyroThread.looper)
+    private val gyroLock = Any()
+    private val gyroTimes = LongArray(4096)
+    private val gyroValues = FloatArray(4096 * 3)
+    private var gyroHead = 0
+    private var gyroSize = 0
+    private var gyroListening = false
+    private val gyroListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type != Sensor.TYPE_GYROSCOPE || event.values.size < 3) return
+            synchronized(gyroLock) {
+                gyroTimes[gyroHead] = event.timestamp
+                gyroValues[gyroHead * 3] = event.values[0]
+                gyroValues[gyroHead * 3 + 1] = event.values[1]
+                gyroValues[gyroHead * 3 + 2] = event.values[2]
+                gyroHead = (gyroHead + 1) % gyroTimes.size
+                if (gyroSize < gyroTimes.size) gyroSize++
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    private fun startGyro() {
+        if (gyroListening || gyroSensor == null) return
+        gyroListening = true
+        runCatching {
+            sensorManager?.registerListener(gyroListener, gyroSensor,
+                SensorManager.SENSOR_DELAY_FASTEST, gyroHandler)
+        }
+    }
+
+    private fun stopGyro() {
+        if (!gyroListening) return
+        gyroListening = false
+        runCatching { sensorManager?.unregisterListener(gyroListener) }
+    }
+
+    private fun gyroWindow(startNs: Long, endNs: Long): JSONObject {
+        val record = JSONObject()
+            .put("available", gyroSensor != null && gyroListening)
+            .put("windowStartNs", startNs)
+            .put("windowEndNs", endNs)
+        if (gyroSensor == null) return record.put("samples", JSONArray())
+        val samples = JSONArray()
+        synchronized(gyroLock) {
+            if (gyroSize > 0) {
+                val capacity = gyroTimes.size
+                val oldest = (gyroHead - gyroSize + capacity) % capacity
+                for (i in 0 until gyroSize) {
+                    val idx = (oldest + i) % capacity
+                    val t = gyroTimes[idx]
+                    if (t in startNs..endNs) {
+                        if (samples.length() >= 512) break
+                        samples.put(JSONArray().put(t)
+                            .put(gyroValues[idx * 3].toDouble())
+                            .put(gyroValues[idx * 3 + 1].toDouble())
+                            .put(gyroValues[idx * 3 + 2].toDouble()))
+                    }
+                }
+            }
+        }
+        return record.put("samples", samples)
+    }
+
     private val deadline = Runnable {
         if (!closed && pending != null) fail("Camera timed out waiting for a capture or its matching metadata.")
     }
@@ -218,11 +631,198 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         worker.postDelayed(deadline, 15000L + exposureNs / 1000000L)
     }
 
+    private fun recordLatency(ns: Long) {
+        lastAcquireToCloseNs = ns
+        synchronized(latencyLock) {
+            latencyRing[latencyNext] = ns
+            latencyNext = (latencyNext + 1) % latencyRing.size
+            if (latencyCount < latencyRing.size) latencyCount++
+            if (ns > latencyMax) latencyMax = ns
+        }
+    }
+
+    private fun latencyStats(): Map<String, Any> {
+        synchronized(latencyLock) {
+            if (latencyCount == 0L) return mapOf(
+                "count" to 0, "p50Ns" to 0L, "p95Ns" to 0L, "maxNs" to 0L, "lastNs" to 0L)
+            val n = latencyCount.toInt()
+            val sorted = LongArray(n)
+            for (i in 0 until n) sorted[i] = latencyRing[(latencyNext - n + i + latencyRing.size) % latencyRing.size]
+            sorted.sort()
+            return mapOf(
+                "count" to latencyCount,
+                "p50Ns" to sorted[((n - 1) * 50) / 100],
+                "p95Ns" to sorted[((n - 1) * 95) / 100],
+                "maxNs" to latencyMax,
+                "lastNs" to sorted[n - 1])
+        }
+    }
+
+    private fun captureStats(): Map<String, Any> = mapOf(
+        "droppedFrames" to droppedFrames,
+        "captureBufferLost" to captureBufferLost,
+        "rawSlotCapacity" to maxSlots,
+        "zslRingCapacity" to maxFrames + 4,
+        "zslRingEvicted" to frames.evicted,
+        "rawSlotsAllocated" to synchronized(slotLock) { allocatedSlots },
+        "acquireToCloseNs" to latencyStats(),
+        "gyroAvailable" to (gyroSensor != null),
+        "gyroListening" to gyroListening)
+
+    private fun borrowRawSlot(): RawSlot? = synchronized(slotLock) {
+        if (rawPool.isNotEmpty()) return rawPool.removeLast()
+        if (allocatedSlots >= maxSlots || rawWidth <= 0 || rawHeight <= 0) return null
+        try {
+            val slot = RawSlot(rawWidth * rawHeight * 2)
+            allocatedSlots++
+            slot
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    private fun releaseRawSlot(slot: RawSlot?) {
+        if (slot == null) return
+        synchronized(slotLock) { rawPool.addLast(slot) }
+    }
+
+    private fun releaseFrame(frame: FrameCapture?) {
+        releaseRawSlot(frame?.raw)
+    }
+
+    /** Create the RAW/JPEG reader and attach the listener once on worker. */
+    private fun createCaptureReader(size: Size): ImageReader {
+        val buffers = if (captureFormat == ImageFormat.RAW_SENSOR) maxFrames + 4 else 4
+        return ImageReader.newInstance(size.width, size.height, captureFormat, buffers).also {
+            it.setOnImageAvailableListener({ source ->
+                if (!closed) try {
+                    onCameraImage(source)
+                } catch (e: Exception) { fail(e.message ?: "Cannot acquire camera frame.") }
+            }, worker)
+        }
+    }
+
+    /** Detach and drain a reader on worker; close it only after all I/O exits. */
+    private fun retireReader(old: ImageReader?) {
+        if (old == null) return
+        runCatching { old.setOnImageAvailableListener(null, null) }
+        runCatching {
+            while (true) {
+                val image = old.acquireNextImage() ?: break
+                image.close()
+            }
+        }
+        io.post { runCatching { old.close() } }
+    }
+
+    /** Copy RAW16 rows into a tight direct buffer, honoring altitude strides/position. */
+    private fun copyRawImage(image: Image, slot: RawSlot) {
+        val plane = image.planes.firstOrNull()
+            ?: throw IllegalStateException("RAW image has no plane.")
+        val base = plane.buffer.position()
+        val limit = plane.buffer.limit()
+        val width = image.width
+        val height = image.height
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (pixelStride != 2) {
+            throw IllegalStateException("Unsupported RAW pixel stride $pixelStride.")
+        }
+        if (width != rawWidth || height != rawHeight) {
+            throw IllegalStateException(
+                "RAW frame ${width}x$height differs from configured ${rawWidth}x$rawHeight.")
+        }
+        val rowBytes = width * 2
+        val total = rowBytes * height
+        if (total > slot.capacity) {
+            throw IllegalStateException("RAW slot capacity ${slot.capacity} < $total.")
+        }
+        if (rowStride < rowBytes || base < 0 || (height - 1).toLong() * rowStride +
+                base + rowBytes > limit) {
+            throw IllegalStateException("RAW plane is too small for ${width}x$height.")
+        }
+        val dst = slot.buffer.duplicate()
+        dst.clear()
+        for (y in 0 until height) {
+            val start = base + y * rowStride
+            // Use a fresh duplicate per row so position/limit changes never conflict.
+            val row = plane.buffer.duplicate()
+            row.limit(limit)
+            row.position(start)
+            row.limit(start + rowBytes)
+            dst.put(row)
+        }
+        slot.buffer.clear()
+        slot.buffer.limit(total)
+        slot.buffer.position(0)
+        if (ByteOrder.nativeOrder() != ByteOrder.LITTLE_ENDIAN) {
+            for (i in 0 until total step 2) {
+                val a = slot.buffer.get(i)
+                val b = slot.buffer.get(i + 1)
+                slot.buffer.put(i, b)
+                slot.buffer.put(i + 1, a)
+            }
+        }
+        slot.width = width
+        slot.height = height
+    }
+
+    /** Runs on worker. Copies and closes the Image before anything touches I/O. */
+    private fun onCameraImage(source: ImageReader) {
+        val image = try { source.acquireNextImage() } catch (_: IllegalStateException) { null } ?: return
+        val startNs = System.nanoTime()
+        var stored: FrameCapture? = null
+        var keep = false
+        try {
+            if (closed || !waiting || pending == null) return
+            val timestamp = image.timestamp
+            if (timestamp in timestamps || frames.contains(timestamp)) return
+            val capture: FrameCapture
+            if (captureFormat == ImageFormat.RAW_SENSOR) {
+                val slot = borrowRawSlot()
+                if (slot == null) {
+                    droppedFrames++
+                    return
+                }
+                try {
+                    copyRawImage(image, slot)
+                    capture = FrameCapture(timestamp, slot, null, image.width, image.height)
+                } catch (t: Throwable) {
+                    releaseRawSlot(slot)
+                    throw t
+                }
+            } else {
+                val plane = image.planes.firstOrNull()?.buffer
+                    ?: throw IllegalStateException("JPEG image has no plane.")
+                val copy = plane.duplicate()
+                val bytes = ByteArray(copy.remaining())
+                copy.get(bytes)
+                capture = FrameCapture(timestamp, null, bytes, image.width, image.height)
+            }
+            val evicted = frames.put(timestamp, capture)
+            if (evicted != null) {
+                droppedFrames++
+                releaseFrame(evicted)
+            }
+            stored = capture
+            keep = true
+            match(timestamp)
+        } catch (e: Exception) {
+            fail(e.message ?: "Cannot acquire camera frame.")
+        } finally {
+            val pendingFrame = stored
+            if (!keep && pendingFrame != null && frames.removeIf(pendingFrame.timestamp, pendingFrame)) {
+                releaseFrame(pendingFrame)
+            }
+            runCatching { image.close() }
+            recordLatency(System.nanoTime() - startNs)
+        }
+    }
+
     private fun clearPairs() {
         waiting = false
         worker.removeCallbacks(deadline)
-        for (image in images.values) runCatching { image.close() }
-        images.clear()
+        for (frame in frames.clear()) releaseFrame(frame)
         results.clear()
     }
     private var authorized = false
@@ -405,7 +1005,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             "height" to analysisH,
                             "meanLuma" to analysisMeanLuma,
                             "lumaHistogram" to analysisHistogram.toList()
-                        )
+                        ),
+                        "capture" to captureStats()
                     ))
                 }
                 "close" -> { shutdown(); result.success(null) }
@@ -555,11 +1156,20 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private fun shutdown(reason: String? = null) {
         if (closed) return
         closed = true
+        stopGyro()
         worker.post {
             val reply = pending
             pending = null
             clearPairs()
             runCatching { reader?.setOnImageAvailableListener(null, null) }
+            runCatching { analysisReader?.setOnImageAvailableListener(null, null) }
+            // Drain any frames already queued with the listener detached.
+            runCatching {
+                while (true) {
+                    val frame = analysisReader?.acquireNextImage() ?: break
+                    frame.close()
+                }
+            }
             runCatching { session?.close() }
             runCatching { device?.close() }
             runCatching { surface?.release() }
@@ -574,6 +1184,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 runCatching { retired?.close() }
                 runCatching { retiredAnalysis?.close() }
                 ioThread.quitSafely()
+                runCatching { gyroThread.quitSafely() }
             }
             thread.quitSafely()
             reply?.error(if (reason == null) "closed" else "capture",
@@ -653,36 +1264,43 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             sensorAngle = streamInfo.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             minFocus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
             val map = streamInfo.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
-            val size = map.getOutputSizes(captureFormat).maxByOrNull { it.width.toLong()*it.height }!!
-            val outputs = map.getOutputSizes(SurfaceTexture::class.java)
-            val previewSize = outputs.filter { it.width <= 1920 && it.height <= 1080 }
-                .minByOrNull { kotlin.math.abs(it.width.toDouble()/it.height-size.width.toDouble()/size.height) +
-                    kotlin.math.abs(it.width-1280)*0.00001 } ?: outputs.last()
+            val rawSizes = (map.getOutputSizes(captureFormat) ?: emptyArray())
+                .distinctBy { it.width to it.height }
+                .sortedByDescending { it.width.toLong() * it.height }
+            require(rawSizes.isNotEmpty()) { "Camera does not expose the requested capture format." }
+            var rawSize = rawSizes.first()
+            val outputs = map.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
+            require(outputs.isNotEmpty()) { "Camera does not expose a preview stream." }
+            val metrics = activity.resources.displayMetrics
+            val displayMax = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(640)
+            val previewCap = minOf(1920, displayMax)
+            val previewSize = outputs.filter {
+                it.width <= previewCap && it.height <= minOf(1080, displayMax)
+            }.minByOrNull {
+                kotlin.math.abs(it.width.toDouble()/it.height-rawSize.width.toDouble()/rawSize.height) +
+                    kotlin.math.abs(it.width-1280)*0.00001
+            } ?: outputs.minByOrNull { it.width.toLong() * it.height }!!
             previewW = previewSize.width
             previewH = previewSize.height
             texture.setDefaultBufferSize(previewW,previewH)
             transform()
             surface = Surface(texture)
-            // The reader is attached before Flutter chooses a bracket length.
-            val buffers = if (captureFormat == ImageFormat.RAW_SENSOR) maxFrames + 2 else 2
-            reader = ImageReader.newInstance(size.width,size.height,captureFormat,buffers).also {
-                it.setOnImageAvailableListener({ source ->
-                    if (!closed) try {
-                        val image = source.acquireNextImage() ?: return@setOnImageAvailableListener
-                        var retained = false
-                        try {
-                            if (!waiting || pending == null) return@setOnImageAvailableListener
-                            val timestamp = image.timestamp
-                            if (timestamp in timestamps || images.putIfAbsent(timestamp, image) != null)
-                                return@setOnImageAvailableListener
-                            retained = true
-                            match(timestamp)
-                        } finally {
-                            if (!retained) image.close()
-                        }
-                    } catch (e: Exception) { fail(e.message ?: "Cannot acquire camera frame.") }
-                }, worker)
+            if (captureFormat == ImageFormat.RAW_SENSOR) {
+                rawWidth = rawSize.width
+                rawHeight = rawSize.height
+                synchronized(slotLock) {
+                    rawPool.clear()
+                    allocatedSlots = 0
+                }
+            } else {
+                rawWidth = 0
+                rawHeight = 0
             }
+            startGyro()
+            // Cameras pipeline several buffers before the listener drains them.
+            // maxFrames + 4 gives the HAL room for an entire burst plus margin
+            // without stalling; the app copies and closes each Image immediately.
+            reader = createCaptureReader(rawSize)
             // Negotiate a low-resolution YUV stream for live analysis. The
             // capture and preview outputs remain mandatory; if the device
             // rejects the three-output combination, retry without analysis.
@@ -700,6 +1318,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             frame.use { image ->
                                 val plane = image.planes.firstOrNull() ?: return@use
                                 val buffer = plane.buffer
+                                val base = buffer.position()
                                 val rowStride = plane.rowStride
                                 val pixelStride = plane.pixelStride
                                 val stepX = maxOf(1, image.width / 128)
@@ -711,7 +1330,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                 while (y < image.height) {
                                     var x = 0
                                     while (x < image.width) {
-                                        val index = y * rowStride + x * pixelStride
+                                        val index = base + y * rowStride + x * pixelStride
                                         if (index < buffer.limit()) {
                                             val value = buffer.get(index).toInt() and 0xff
                                             histogram[value / 16]++
@@ -744,6 +1363,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 private fun configure(camera: CameraDevice) {
                     if (closed) { camera.close(); return }
                     device = camera
+                    var fallbackIndex = 0
                     try {
                         fun configureSession(includeAnalysis: Boolean) {
                             val outputs = mutableListOf(surface!!, reader!!.surface)
@@ -751,31 +1371,55 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             val callback = object : CameraCaptureSession.StateCallback() {
                                     override fun onConfigureFailed(s: CameraCaptureSession) {
                                         s.close()
-                                        if (includeAnalysis && !closed) {
-                                            runCatching { analysisReader?.close() }
+                                        if (closed) return
+                                        if (includeAnalysis) {
+                                            retireReader(analysisReader)
                                             analysisReader = null
                                             analysisEnabled = false
                                             analysisW = 0
                                             analysisH = 0
                                             configureSession(false)
-                                        } else fail("Selected capture format and preview combination is unsupported.")
+                                            return
+                                        }
+                                        if (captureFormat == ImageFormat.RAW_SENSOR &&
+                                            fallbackIndex + 1 < rawSizes.size) {
+                                            // Some HALs cannot combine the largest RAW
+                                            // buffer with the chosen preview. Try the
+                                            // next smaller RAW stream before failing.
+                                            fallbackIndex++
+                                            val next = rawSizes[fallbackIndex]
+                                            rawSize = next
+                                            val oldReader = reader
+                                            reader = createCaptureReader(next)
+                                            retireReader(oldReader)
+                                            rawWidth = next.width
+                                            rawHeight = next.height
+                                            synchronized(slotLock) {
+                                                rawPool.clear()
+                                                allocatedSlots = 0
+                                            }
+                                            configureSession(false)
+                                            return
+                                        }
+                                        fail("Selected capture format and preview combination is unsupported.")
                                     }
                                     override fun onConfigured(s: CameraCaptureSession) {
                                         if (closed) { s.close(); return }
                                         session = s
-                                         activePhysicalCameraId = requestedPhysicalCameraId
+                                        activePhysicalCameraId = requestedPhysicalCameraId
                                         analysisEnabled = includeAnalysis
                                         try {
                                         val gain = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
                                         val time = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
                                         val maximum = minOf(time.upper, info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!)
+                                        val reconstructed = fallbackIndex > 0
                                         pending?.success(mapOf("schemaVersion" to 1, "platform" to "android",
                                             "captureFormat" to if (captureFormat == ImageFormat.RAW_SENSOR) "dng" else "jpg",
                                             "session" to mapOf(
-                                                 "physicalCameraId" to (activePhysicalCameraId ?: ""),
+                                                "physicalCameraId" to (activePhysicalCameraId ?: ""),
                                                 "kind" to if (captureFormat == ImageFormat.RAW_SENSOR) "still-raw" else "still-jpeg",
                                                 "previewWidth" to previewW, "previewHeight" to previewH,
-                                                "captureWidth" to size.width, "captureHeight" to size.height,
+                                                "captureWidth" to rawSize.width, "captureHeight" to rawSize.height,
                                                 "maxFrames" to maxFrames,
                                                 "analysis" to mapOf("enabled" to analysisEnabled,
                                                     "width" to analysisW, "height" to analysisH)),
@@ -783,7 +1427,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                             "minNs" to time.lower, "maxNs" to maximum, "maxFrames" to maxFrames, "rawBurst" to supportsRawBurst(),
                                             "focusBracket" to supportsFocusBracket(),
                                             "maxZoom" to maxZoom(), "ois" to supportsOis(),
-                                            "focus" to (minFocus > 0f), "camera" to "${size.width} × ${size.height}",
+                                            "focus" to (minFocus > 0f), "camera" to "${rawSize.width} × ${rawSize.height}",
+                                            "sidecarSchema" to 2, "gyro" to (gyroSensor != null),
+                                            "zeroShutterLag" to false,
+                                            "rawSizeReduced" to reconstructed,
+                                            "rollingShutterSkewNs" to (if (Build.VERSION.SDK_INT >= 28)
+                                                info.get(CameraCharacteristics.SENSOR_INFO_ROLLING_SHUTTER_SKEW) else null),
+                                            "hardwareLevel" to info.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL),
                                             "autoExposure" to (CaptureRequest.CONTROL_AE_MODE_ON in (info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf())),
                                             "evMin" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.lower ?: 0),
                                             "evMax" to (info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.upper ?: 0),
@@ -842,7 +1492,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     }
 
     private fun request(time: Long, still: Boolean, gain: Int = iso, index: Int? = null,
-                        trigger: Int = CaptureRequest.CONTROL_AF_TRIGGER_IDLE): CaptureRequest {
+                        trigger: Int = CaptureRequest.CONTROL_AF_TRIGGER_IDLE,
+                        aeTrigger: Int = CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE): CaptureRequest {
         val kind = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
         return device!!.createCaptureRequest(kind).apply {
             if (index != null) setTag(index)
@@ -851,9 +1502,19 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 set(CaptureRequest.JPEG_QUALITY,jpegQuality)
                 set(CaptureRequest.JPEG_ORIENTATION,when (orientation) { 6 -> 90; 3 -> 180; 8 -> 270; else -> 0 })
             }
-            if (autoExposure) {
+            // Preview and focus-settling requests use AE whenever the camera
+            // advertises it, so a long manual still exposure cannot starve the
+            // preview/focus loop during a bracket.
+            val aeModes = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf()
+            val previewAuto = !still && CaptureRequest.CONTROL_AE_MODE_ON in aeModes
+            if (autoExposure || previewAuto) {
                 setCameraKey(this, CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON)
-                setCameraKey(this, CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,evIndex)
+                val comp = if (autoExposure) evIndex else 0
+                val range = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                if (range != null && range.contains(comp))
+                    setCameraKey(this, CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,comp)
+                if (autoExposure && aeTrigger != CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE)
+                    setCameraKey(this, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,aeTrigger)
             } else {
                 setCameraKey(this, CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF)
                 setCameraKey(this, CaptureRequest.SENSOR_EXPOSURE_TIME,time)
@@ -924,7 +1585,36 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             val target = (1f-positions[saved.size])*minFocus
             focus = target
             settleFocus(target, 0)
-        } else captureStill()
+        } else if (autoExposure) settleExposure(0)
+        else captureStill()
+    }
+
+    /** Wait for reported AE convergence before an automatic single shot. */
+    private fun settleExposure(attempt: Int) {
+        if (closed || pending == null) return
+        if (attempt >= 30) {
+            fail("Automatic exposure did not converge. No frame was captured.")
+            return
+        }
+        try {
+            val trigger = if (attempt == 0) CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START
+                else CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE
+            session!!.capture(request(shutter, false, aeTrigger = trigger),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
+                        val actual = try { resultForActiveCamera(data) } catch (e: Exception) {
+                            return fail(e.message ?: "Physical lens exposure metadata unavailable.")
+                        }
+                        val state = actual.get(CaptureResult.CONTROL_AE_STATE)
+                        if (state == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                            state == CaptureResult.CONTROL_AE_STATE_LOCKED) captureStill()
+                        else settleExposure(attempt + 1)
+                    }
+                    override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                        fail("Exposure settling request failed.")
+                    }
+                }, worker)
+        } catch (e: Exception) { fail(e.message ?: "Exposure settling failed.") }
     }
 
     private fun focusMatches(data: CaptureResult, target: Float): Boolean {
@@ -977,7 +1667,23 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     return fail("Autofocus failed. Refocus or choose a fixed distance.")
                 }
                 if (useAf && state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED) return
-                if (focus != null && supportsFocusBracket() && !focusMatches(actual,focus!!)) return
+                if (useAf) {
+                    val locked = actual.get(CaptureResult.LENS_FOCUS_DISTANCE)
+                    if (locked == null || !locked.isFinite() || locked < 0f) {
+                        fired = true
+                        return fail("Autofocus locked without a usable lens distance.")
+                    }
+                    // Freeze the autofocus result into every burst request so a
+                    // per-request AF re-evaluation cannot drift the bracket.
+                    focus = locked
+                }
+                val targetFocus = focus
+                if (targetFocus != null && minFocus > 0f) {
+                    val actualFocus = actual.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: return
+                    if (kotlin.math.abs(actualFocus - targetFocus) > maxOf(0.0001f, minFocus * 0.005f)) return
+                    val lensState = actual.get(CaptureResult.LENS_STATE)
+                    if (lensState != null && lensState != CaptureResult.LENS_STATE_STATIONARY) return
+                }
                 if (awbLock && actual.get(CaptureResult.CONTROL_AWB_LOCK) == false) return
                 if (!oisMatches(actual)) return
                 fired = true
@@ -1012,6 +1718,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 }
                 override fun onCaptureBufferLost(s: CameraCaptureSession,r: CaptureRequest,
                                                  target: Surface,frameNumber: Long) {
+                    captureBufferLost++
                     if (current()) fail("Lost still image buffer for frame $frameNumber.")
                 }
                 override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
@@ -1032,23 +1739,32 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         } catch (e: Exception) { fail(e.message ?: "Still capture failed.") }
     }
 
+    private fun focusVerifiedFor(result: CaptureResult, index: Int): Boolean {
+        val positions = sequenceFocus
+        if (positions != null) return focusMatches(result, (1f - positions[index]) * minFocus)
+        val target = focus ?: return true
+        if (minFocus <= 0f) return true
+        val actual = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: return false
+        return kotlin.math.abs(actual - target) <= maxOf(0.0001f, minFocus * 0.005f)
+    }
+
     private fun match(timestamp: Long) {
         if (!waiting || closed) return
         val result = results[timestamp] ?: return
-        val image = images.remove(timestamp) ?: return
+        val frame = frames.remove(timestamp) ?: return
         results.remove(timestamp)
         val index = result.request.tag as? Int
         if (index == null || index !in sequence.indices || !paired.add(index)) {
-            image.close()
+            releaseFrame(frame)
             return fail("Duplicate or untagged camera frame.")
         }
         timestamps.add(timestamp)
         if (!burst || paired.size == sequence.size) clearPairs()
         val accepted = io.post {
             try {
-                val path = writeFrame(index, image, result)
+                val path = writeFrame(index, frame, result)
                 if (closed) return@post
-                val verified = sequenceFocus?.let { focusMatches(result,(1f-it[index])*minFocus) } ?: true
+                val verified = focusVerifiedFor(result, index)
                 val stabilized = oisMatches(result)
                 worker.post {
                     if (!closed && pending != null) {
@@ -1072,80 +1788,123 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             }
         }
         if (!accepted) {
-            image.close()
+            releaseFrame(frame)
             fail("Capture writer is unavailable.")
         }
     }
 
-    // The writer exclusively owns image, including when the view is disposed.
-    // Release native resources before syncing metadata or starting another shot.
-    private fun writeFrame(index: Int, image: Image, result: CaptureResult): String {
+    // The writer exclusively owns frame, including when the view is disposed.
+    // The camera Image was already closed by onCameraImage before this runs.
+    private fun writeFrame(index: Int, frame: FrameCapture, result: CaptureResult): String {
         var temporary: File? = null
+        val warnings = JSONArray()
         try {
-            val output: File
-            val tmp: File
-            var stream: FileOutputStream? = null
-            try {
-                var creator: DngCreator? = null
-                try {
-                    val extension = if (captureFormat == ImageFormat.JPEG) "jpg" else "dng"
-                    output = File(folder, "frame-${index+1}.$extension")
-                    require(!output.exists()) { "Capture already exists." }
-                    tmp = File.createTempFile("capture-", ".part", folder)
-                    temporary = tmp
-                    val out = FileOutputStream(tmp)
-                    stream = out
-                    if (captureFormat == ImageFormat.RAW_SENSOR) {
-                        val dngResult = result as? TotalCaptureResult
-                            ?: throw IllegalStateException("RAW DNG requires logical-camera capture metadata.")
-                        val dng = DngCreator(info, dngResult)
-                        creator = dng
-                        dng.setOrientation(orientation)
-                        dng.writeImage(out, image)
-                    } else {
-                        val bytes = image.planes[0].buffer
-                        while (bytes.hasRemaining()) out.channel.write(bytes)
-                    }
-                } finally {
-                    try { creator?.close() } finally { image.close() }
+            val extension = if (captureFormat == ImageFormat.JPEG) "jpg" else "dng"
+            val output = File(folder, "frame-${index+1}.$extension")
+            require(!output.exists()) { "Capture already exists." }
+            val tmp = File(folder, "capture-${java.util.UUID.randomUUID()}.part")
+            temporary = tmp
+            if (captureFormat == ImageFormat.RAW_SENSOR) {
+                val raw = frame.raw ?: throw IllegalStateException("RAW frame is missing its buffer.")
+                val wire = buildDngWire(frame, info, result, orientation)
+                val rc = NativeDng.write(raw.buffer, raw.width * raw.height * 2,
+                    wire, wire.capacity(), tmp.absolutePath)
+                if (rc != 0) throw IllegalStateException("DNG writer rejected frame (code $rc).")
+            } else {
+                val bytes = frame.jpeg ?: throw IllegalStateException("JPEG frame is missing its bytes.")
+                FileOutputStream(tmp).use { out ->
+                    out.write(bytes)
+                    out.fd.sync()
                 }
-                checkNotNull(stream).fd.sync()
-            } finally {
-                stream?.close()
             }
             require(tmp.length() > 0L) { "Empty camera output." }
             require(!output.exists() && tmp.renameTo(output)) { "Cannot commit captured image." }
             temporary = null
-            val sidecar = File(folder, "frame-${index+1}.json")
+
+            val verified = focusVerifiedFor(result, index)
+            val stabilized = oisMatches(result)
+            if (!verified) warnings.put("focus_moved")
+            if (!stabilized) warnings.put("ois_state_mismatch")
+            val lensState = result.get(CaptureResult.LENS_STATE)
+            if (minFocus > 0f && lensState != null && lensState != CaptureResult.LENS_STATE_STATIONARY)
+                warnings.put("lens_not_stationary")
+            if (autoExposure) {
+                val ae = result.get(CaptureResult.CONTROL_AE_STATE)
+                if (ae != CaptureResult.CONTROL_AE_STATE_CONVERGED &&
+                    ae != CaptureResult.CONTROL_AE_STATE_LOCKED)
+                    warnings.put("ae_not_converged")
+            }
+            val focusPositions = sequenceFocus
+            val focusOk = focusPositions?.let { focusMatches(result, (1f - it[index]) * minFocus) }
+            val timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP)
+            val skewNs = if (Build.VERSION.SDK_INT >= 28)
+                info.get(CameraCharacteristics.SENSOR_INFO_ROLLING_SHUTTER_SKEW) else null
+            val gyroStart = (timestampNs ?: 0L) - 5_000_000L
+            val gyroEnd = (timestampNs ?: 0L) + (skewNs ?: 0L).toLong() + 5_000_000L
+            val noise = result.get(CaptureResult.SENSOR_NOISE_PROFILE)
+            val noiseJson = JSONArray()
+            noise?.forEach { pair -> noiseJson.put(JSONArray().put(pair.first).put(pair.second)) }
+            val dynamicBlack = result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
+            val staticBlack = info.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
+            val faces = result.get(CaptureResult.STATISTICS_FACES)
+            val shadingMap = result.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)
+            val shadingJson = shadingMap?.let { map ->
+                val gains = map.gainMap
+                val arr = JSONArray()
+                for (v in gains) arr.put(v.toDouble())
+                JSONObject()
+                    .put("rows", map.rowCount)
+                    .put("columns", map.columnCount)
+                    .put("gains", arr)
+            } ?: JSONObject.NULL
             val record = JSONObject()
-                .put("schema", 1)
+                .put("schema", 2)
                 .put("file", output.name)
                 .put("cameraId", selectedId)
-                .put("physicalCameraId", activePhysicalCameraId ?: JSONObject.NULL)
+                .putNullable("physicalCameraId", activePhysicalCameraId)
                 .put("bracketIndex", index)
-                .put("bracketEv", bracketEv.getOrNull(index))
+                .putNullable("bracketEv", bracketEv.getOrNull(index))
                 .put("requestedAwbLock", awbLock)
                 .put("requestedAwbMode", awbMode)
-                .put("actualAwbMode", result.get(CaptureResult.CONTROL_AWB_MODE))
-                .put("awbLocked", result.get(CaptureResult.CONTROL_AWB_LOCK))
-                .put("afState", result.get(CaptureResult.CONTROL_AF_STATE))
-                .put("videoStabilization", result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE))
-                .put("sensorTimestampNs", result.get(CaptureResult.SENSOR_TIMESTAMP))
-                .put("actualExposureNs", result.get(CaptureResult.SENSOR_EXPOSURE_TIME))
-                .put("actualIso", result.get(CaptureResult.SENSOR_SENSITIVITY))
-                .put("actualAperture", result.get(CaptureResult.LENS_APERTURE)?.toDouble())
-                .put("focusDiopters", result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.toDouble())
+                .putNullable("actualAwbMode", result.get(CaptureResult.CONTROL_AWB_MODE))
+                .putNullable("awbLocked", result.get(CaptureResult.CONTROL_AWB_LOCK))
+                .putNullable("afState", result.get(CaptureResult.CONTROL_AF_STATE))
+                .putNullable("aeState", result.get(CaptureResult.CONTROL_AE_STATE))
+                .putNullable("videoStabilization", result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE))
+                .putNullable("sensorTimestampNs", timestampNs)
+                .putNullable("actualExposureNs", result.get(CaptureResult.SENSOR_EXPOSURE_TIME))
+                .putNullable("actualIso", result.get(CaptureResult.SENSOR_SENSITIVITY))
+                .putNullable("actualAperture", result.get(CaptureResult.LENS_APERTURE)?.toDouble())
+                .putNullable("focusDiopters", result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.toDouble())
                 .put("requestedIso", if (autoExposure) JSONObject.NULL else sequenceIso[index])
                 .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[index])
                 .put("automaticExposure", autoExposure)
                 .put("requestedZoom", zoom.toDouble())
-                .put("actualCropRegion", result.get(CaptureResult.SCALER_CROP_REGION)?.flattenToString())
+                .putNullable("actualCropRegion", result.get(CaptureResult.SCALER_CROP_REGION)?.flattenToString())
                 .put("requestedOis", ois)
-                .put("actualOisMode", result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE))
-                .put("focusDistanceCalibration", info.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION))
-                .put("lensState", result.get(CaptureResult.LENS_STATE))
-                .put("requestedFocusPosition", sequenceFocus?.get(index)?.toDouble())
-                .put("focusVerified", sequenceFocus?.let { focusMatches(result,(1f-it[index])*minFocus) })
+                .putNullable("actualOisMode", result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE))
+                .putNullable("focusDistanceCalibration", info.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION))
+                .putNullable("lensState", lensState)
+                .putNullable("rollingShutterSkewNs", skewNs)
+                .put("noiseProfile", noiseJson)
+                .put("dynamicBlackLevel", dynamicBlack?.let { array ->
+                    JSONArray().also { arr -> for (v in array) arr.put(v.toDouble()) }
+                } ?: JSONObject.NULL)
+                .put("blackLevelPattern", staticBlack?.let { array ->
+                    JSONArray().also { arr -> for (v in array) arr.put(v) }
+                } ?: JSONObject.NULL)
+                .putNullable("whiteLevel", info.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL))
+                .putNullable("lensShadingMapMode", result.get(CaptureResult.STATISTICS_LENS_SHADING_MAP_MODE))
+                .put("lensShading", shadingJson)
+                .put("rawLensShadingApplied",
+                    info.get(CameraCharacteristics.SENSOR_INFO_LENS_SHADING_APPLIED) ?: JSONObject.NULL)
+                .put("faceCount", faces?.size ?: 0)
+                .put("gyro", gyroWindow(gyroStart, gyroEnd))
+                .putNullable("requestedFocusPosition", focusPositions?.get(index)?.toDouble())
+                .putNullable("focusVerified", focusOk)
+                .put("accepted", warnings.length() == 0)
+                .put("warnings", warnings)
+            val sidecar = File(folder, "frame-${index+1}.json")
             val metadataFile = File.createTempFile("metadata-", ".part", folder)
             temporary = metadataFile
             FileOutputStream(metadataFile).use { stream ->
@@ -1158,6 +1917,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             temporary = null
             return output.canonicalPath
         } finally {
+            releaseFrame(frame)
             temporary?.delete()
         }
     }

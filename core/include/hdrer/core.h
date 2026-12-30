@@ -13,9 +13,18 @@ extern "C" {
  * No retained pointers, I/O, global mutable state, or exceptions across ABI.
  */
 enum { HDRER_CORE_ABI_VERSION = 1 };
+/* Additive statuses appended in ABI v1 (existing values unchanged):
+ * 5 = operation cancelled via token or progress callback,
+ * 6 = alignment rejected: majority of coherent tiles rejected,
+ * 7 = rotational solve diverged, 8 = thermal limit,
+ * 9 = memory limit, 10 = exposure metadata unsupported/ambiguous. */
 typedef enum hdrer_status {
     HDRER_OK = 0, HDRER_INVALID_ARGUMENT = 1,
-    HDRER_OUT_OF_MEMORY = 2, HDRER_NUMERIC_ERROR = 3
+    HDRER_OUT_OF_MEMORY = 2, HDRER_NUMERIC_ERROR = 3,
+    HDRER_UNSUPPORTED = 4, HDRER_CANCELLED = 5,
+    HDRER_ALIGNMENT_COHERENCE_FAILURE = 6, HDRER_ROTATION_DIVERGED = 7,
+    HDRER_THERMAL_LIMIT = 8, HDRER_MEMORY_LIMIT = 9,
+    HDRER_UNSUPPORTED_EXPOSURE_METADATA = 10
 } hdrer_status;
 
 typedef struct hdrer_frame {

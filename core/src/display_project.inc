@@ -18,7 +18,7 @@ struct Development {
 Development parse_development(std::istream& in){
     Development d;int version=0;
     require(bool(in>>version>>d.ev>>d.tone>>d.contrast>>d.highlights>>d.shadows>>d.whites>>d.blacks)
-        &&(version>=1&&version<=4)&&std::isfinite(d.ev)&&std::abs(d.ev)<=24&&d.tone>=0&&d.tone<=5);
+        &&(version>=1&&version<=4)&&std::isfinite(d.ev)&&std::abs(d.ev)<=24&&d.tone>=0&&d.tone<=7);
     for(double v:{d.contrast,d.highlights,d.shadows,d.whites,d.blacks})
         require(std::isfinite(v)&&std::abs(v)<=10);
     if(version>=2)require(d.grade.read(in));
@@ -38,8 +38,11 @@ struct DisplayRender {
     hdrer::display::Cube lut;
     std::unique_ptr<hdrer::display::IccMatrix> custom;
     const uint32_t cell=64;
+    static constexpr int lumBins=16;
     uint32_t gw=0,gh=0;
-    std::vector<double> grid;
+    // Fast bilateral grid: spatial cells x 16 log-luminance bins holding
+    // weighted sum of log luminance and total weight. Bounded memory.
+    std::vector<double> grid,weights;
     using RGB=hdrer::display::RGB;
     RGB at(size_t i) const {auto p=data+i*3;return {p[2],p[1],p[0]};}
     DisplayRender(const float* pixels,const uint8_t* coverage,uint32_t width,uint32_t height,
@@ -52,13 +55,27 @@ struct DisplayRender {
         scale=std::exp2(ev)*(hdr?(.18/.82)/key:1);
         if((hdr||d.grade.v[14])&&(method==2||method==5)){
             gw=(w+cell-1)/cell;gh=(h+cell-1)/cell;
-            grid.assign(size_t(gw)*gh,0);std::vector<uint32_t> counts(grid.size());
+            const size_t n=size_t(gw)*gh*lumBins;
+            grid.assign(n,0);weights.assign(n,0);
+            const double log_min=-10,log_max=10;
             for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x){
                 size_t i=size_t(y)*w+x;if(!mask[i])continue;
-                const double l=development.luminance(hdrer::display::luma(at(i))*scale);require(std::isfinite(l));
-                size_t g=size_t(y/cell)*gw+x/cell;grid[g]+=std::log(std::max(1e-8,l));++counts[g];
+                const double l=development.luminance(hdrer::display::luma(at(i))*scale);
+                require(std::isfinite(l)&&l>=0);
+                const double lg=std::log(std::max(1e-8,l));
+                double u=(x+.5)/cell-.5,v=(y+.5)/cell-.5;
+                double z=(std::log2(std::max(l,1e-8))-log_min)/(log_max-log_min)*(lumBins-1);
+                int iu=int(std::floor(u)),iv=int(std::floor(v)),iz=int(std::floor(z));
+                double fu=u-iu,fv=v-iv,fz=z-iz;
+                for(int dz=0;dz<2;++dz)for(int dv=0;dv<2;++dv)for(int du=0;du<2;++du){
+                    const int gu=std::clamp(iu+du,0,int(gw)-1);
+                    const int gv=std::clamp(iv+dv,0,int(gh)-1);
+                    const int gz=std::clamp(iz+dz,0,lumBins-1);
+                    const double wt=(du?fu:1-fu)*(dv?fv:1-fv)*(dz?fz:1-fz);
+                    const size_t g=(size_t(gv)*gw+gu)*lumBins+gz;
+                    grid[g]+=lg*wt;weights[g]+=wt;
+                }
             }
-            for(size_t i=0;i<grid.size();++i)grid[i]=counts[i]?grid[i]/counts[i]:std::log(.18);
         }
         if((hdr||d.grade.v[14])&&method==1)for(size_t i=0;i<size_t(w)*h;++i)if(mask[i]){
             double v=development.luminance(hdrer::display::luma(at(i))*scale);require(std::isfinite(v));peak=std::max(peak,v);
@@ -66,16 +83,32 @@ struct DisplayRender {
     }
     double local(uint32_t x,uint32_t y,double l) const {
         if(grid.empty())return 1;
-        double xx=(x+.5)/cell-.5,yy=(y+.5)/cell-.5;
-        int a=int(std::floor(xx)),b=int(std::floor(yy));double sum=0,weights=0;
-        double logL=std::log(std::max(l,1e-8));
-        for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){
-            int gx=std::clamp(a+dx,0,int(gw)-1),gy=std::clamp(b+dy,0,int(gh)-1);
-            double v=grid[size_t(gy)*gw+gx],weight=(1-std::abs(xx-a-dx))*(1-std::abs(yy-b-dy));
-            if(method==2)weight*=std::exp(-std::min(30.,std::abs(v-logL))*.3);
-            sum+=v*weight;weights+=weight;
+        const double log_min=-10,log_max=10;
+        double u=(x+.5)/cell-.5,v=(y+.5)/cell-.5;
+        double z=(std::log2(std::max(l,1e-8))-log_min)/(log_max-log_min)*(lumBins-1);
+        int iu=int(std::floor(u)),iv=int(std::floor(v)),iz=int(std::floor(z));
+        double fu=u-iu,fv=v-iv,fz=z-iz;
+        double sum=0,total=0;
+        for(int dz=0;dz<2;++dz)for(int dv=0;dv<2;++dv)for(int du=0;du<2;++du){
+            const int gu=std::clamp(iu+du,0,int(gw)-1);
+            const int gv=std::clamp(iv+dv,0,int(gh)-1);
+            const int gz=std::clamp(iz+dz,0,lumBins-1);
+            const double wt=(du?fu:1-fu)*(dv?fv:1-fv)*(dz?fz:1-fz);
+            const size_t g=(size_t(gv)*gw+gu)*lumBins+gz;
+            sum+=grid[g]*wt;total+=weights[g]*wt;
         }
-        return std::exp(sum/std::max(weights,1e-12));
+        if(total<=1e-12){
+            // Empty neighborhood: fall back to the broadest spatial/range
+            // average already accumulated at the nearest spatial cell.
+            const int gu=std::clamp(int(std::lround(u)),0,int(gw)-1);
+            const int gv=std::clamp(int(std::lround(v)),0,int(gh)-1);
+            for(int gz=0;gz<lumBins;++gz){
+                const size_t g=(size_t(gv)*gw+gu)*lumBins+gz;
+                sum+=grid[g];total+=weights[g];
+            }
+            if(total<=1e-12)return 1;
+        }
+        return std::exp(sum/total);
     }
     RGB pixel(uint32_t x,uint32_t y) const {
         size_t i=size_t(y)*w+x;if(!mask[i])return {0,0,0};

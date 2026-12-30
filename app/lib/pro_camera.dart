@@ -21,7 +21,7 @@ Future<Directory> captureRoot() async =>
         .create(recursive: true);
 
 class CameraSettings {
-  int iso = 100, ns = 8000000, count = 3, stops = 1, delay = 2;
+  int iso = 100, ns = 8000000, count = 3, stops = 1, delay = 0;
   double? focus;
   String? cameraId;
   String? physicalCameraId;
@@ -329,7 +329,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       s.zoom = 1;
       s.iso = 100; s.ns = 8000000; s.focus = null; s.aperture = null;
       s.ois = false; s.awbMode = 1; s.awbLock = false; s.autoExposure = false;
-      s.evIndex = 0; s.count = 3; s.delay = 2; s.stops = 1;
+      s.evIndex = 0; s.count = 3; s.delay = 0; s.stops = 1;
       s.tint = 0; s.kelvin = null; s.grid = false; s.quality = 100;
       gridMode = _GridOverlayMode.thirds; showLevel = true;
       custom = '-2, 0, 1.5'; isoCustom = '100, 200, 400'; focusCustom = '0.1, 0.5, 0.9';
@@ -472,7 +472,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     );
     try {
       await channel!.invokeMethod<void>('adjust', settings);
-      for (int t = s.delay; t > 0; t--) {
+      final delay = effectiveCaptureDelay(s.delay);
+      for (int t = delay; t > 0; t--) {
         if (closed) return;
         setState(() => status = 'Starting in $t…');
         await Future<void>.delayed(const Duration(seconds: 1));

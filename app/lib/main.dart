@@ -849,6 +849,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if (mounted) setState(() => status = 'Cancellation requested. Completed angles will be kept.');
     }
     if (path == null || !processing) return;
+    Engine.cancelRun(path);
     try {
       await File('$path/.flutter-cancel').writeAsString('cancel');
       if (mounted && processing && root == path) {
@@ -1395,16 +1396,17 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(path == null) throw StateError('No active result.');
     final folder = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose export folder');
     if(folder == null) return;
-    final target = File('$folder/${targetName ?? (format == 0 ? "linear.exr" : "image16.tiff")}');
+    final target = File('$folder/${targetName ?? (format == 0 ? "linear.exr" : format == 2 ? "linear-half.exr" : "image16.tiff")}');
     if(await target.exists()) throw StateError('Destination exists. Choose another folder.');
     final scratch = await Directory.systemTemp.createTemp('hdrer-export-');
     try {
       final file = File('${scratch.path}/export');
       DiagnosticLog.event('export', 'High bit depth format=$format crop=$cropExport');
+      final exr = format == 0 || format == 2;
       await Engine.exportColor(path, file.path, format, cropExport, outputSpace,
-        format == 0 ? OutputTransfer.linear : outputIcc != null ? OutputTransfer.srgb : outputTransfer,
-        format == 0 ? ToneOperator.reinhard : DevelopmentSettings.readOrLegacy(path).tone,
-        0, format == 0 ? null : outputLut, format == 0 ? null : outputIcc);
+        exr ? OutputTransfer.linear : outputIcc != null ? OutputTransfer.srgb : outputTransfer,
+        exr ? ToneOperator.reinhard : DevelopmentSettings.readOrLegacy(path).tone,
+        0, exr ? null : outputLut, exr ? null : outputIcc);
       await target.create(exclusive: true);
       try { await file.openRead().pipe(target.openWrite()); }
       catch (_) { await target.delete(); rethrow; }
@@ -1795,6 +1797,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         Card(child: ListTile(title: const Text('OpenEXR · 32-bit float'),
           subtitle: const Text('Selected linear primaries, coverage alpha. No tone mapping or LUT.'),
           trailing: FilledButton(onPressed: busy ? null : () => exportQuality(0), child: const Text('Export')))),
+        Card(child: ListTile(title: const Text('OpenEXR · 16-bit half'),
+          subtitle: const Text('Half-precision linear master with whiteLuminance attribute; rejects out-of-range values.'),
+          trailing: FilledButton(onPressed: busy ? null : () => exportQuality(2), child: const Text('Export')))),
         ListTile(title: const Text('TIFF ICC output profile'),
           subtitle: Text(outputIcc == null ? 'Built-in RGB matrix/TRC profile' : File(outputIcc!).uri.pathSegments.last),
           onTap: busy?null:() async {

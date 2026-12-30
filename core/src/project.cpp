@@ -10,6 +10,7 @@
 #include "icc_matrix.h"
 #include "hdrer/photo.h"
 #include "hdrer/codec.h"
+#include "hdrer/sharpness.h"
 #include "hdrer/panorama.h"
 #include "hdrer/rotation_solve.h"
 #include "hdrer/stack.h"
@@ -41,6 +42,7 @@ extern "C" int hdrer_raw_version_v1(){
 #include <algorithm>
 #include <chrono>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -59,15 +61,22 @@ extern "C" int hdrer_raw_version_v1(){
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <sys/resource.h>
+#endif
 #include <unistd.h>
 
 namespace fs=std::filesystem;
+struct hdrer_cancel_token { std::atomic<int> cancelled{0}; };
 namespace {
 const std::array<const char*,5> names={"register","calibrate","merge","master","preview"};
 struct Failure:std::runtime_error{using std::runtime_error::runtime_error;};
 void require(bool v){if(!v)throw Failure("Invalid project or failed processing operation");}
 void check(hdrer_status s){if(s!=HDRER_OK)throw Failure("Native stage failed: "+std::to_string(s));}
+thread_local const hdrer_cancel_token* current_cancel_token=nullptr;
 void tick(hdrer_project_progress f,void* ctx,uint32_t done,uint32_t total){
+    if(current_cancel_token&&current_cancel_token->cancelled.load(std::memory_order_acquire))
+        throw Failure("Cancelled");
     if(f&&f(ctx,done,total))throw Failure("Cancelled");
 }
 // Best-effort UI telemetry. It is deliberately outside the render checkpoint
@@ -122,6 +131,46 @@ struct StatusContext{
 void note(const std::string& text,bool throttle=false) noexcept{
     if(current_status)current_status->publish(text,throttle);
 }
+// Per-stage telemetry.json (elapsed + peak RSS), best-effort only: written
+// on every run exit (success or failure) and never affects the checkpoint.
+inline uint64_t peak_rss_kib() noexcept {
+#if defined(__APPLE__)
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return uint64_t(ru.ru_maxrss) / 1024;
+    return 0;
+#else
+    std::ifstream in("/proc/self/status");
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind("VmHWM:", 0) == 0) {
+            std::istringstream ss(line.substr(6));
+            uint64_t kb = 0; ss >> kb; return kb;
+        }
+    }
+    return 0;
+#endif
+}
+struct StageTelemetry {
+    fs::path root;
+    uint32_t stage;
+    int* status;
+    std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
+    StageTelemetry(const fs::path& r, uint32_t st, int* s):root(r),stage(st),status(s){}
+    ~StageTelemetry(){
+        try{
+            const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now()-start).count();
+            const std::string data="{\"stage\":"+std::to_string(stage)+
+                ",\"status\":"+std::to_string(status?*status:-1)+
+                ",\"elapsedNs\":"+std::to_string(elapsed)+
+                ",\"peakRssKiB\":"+std::to_string(peak_rss_kib())+"}\n";
+            const fs::path tmp=root/".telemetry.tmp", live=root/"telemetry.json";
+            {std::ofstream out(tmp,std::ios::trunc);out<<data;if(!out)return;}
+            std::error_code ec; fs::rename(tmp,live,ec);
+            if(ec) fs::remove(tmp,ec);
+        }catch(...){}
+    }
+};
 std::string counter(const char* label,size_t current,size_t total){
     return std::string(label)+" "+std::to_string(current)+"/"+std::to_string(total);
 }
@@ -324,23 +373,87 @@ cv::Mat pixels(const Photo& p){
     return cv::Mat(int(h),int(w),CV_8UC3,const_cast<uint8_t*>(b),stride);
 }
 double score(const cv::Mat& im){
-    cv::Mat small,gray,sharp;
-    double ratio=std::min(1.,900./std::max(im.rows,im.cols));
-    cv::resize(im,small,cv::Size(std::max(1,int(im.cols*ratio)),std::max(1,int(im.rows*ratio))),0,0,cv::INTER_AREA);
-    cv::cvtColor(small,gray,cv::COLOR_BGR2GRAY);
-    double usable=cv::countNonZero((gray>12)&(gray<243))/double(gray.total());
-    cv::createCLAHE(2.,cv::Size(8,8))->apply(gray,gray);
-    cv::GaussianBlur(gray,gray,cv::Size(3,3),.6);cv::Laplacian(gray,sharp,CV_32F);
-    cv::Scalar m,d;cv::meanStdDev(sharp,m,d);
-    return std::log1p(d[0]*d[0])*usable;
+    if(im.empty()||im.type()!=CV_8UC3)return 0.;
+    // Scene-linear, Bayer-phase-safe gradient energy on a bounded proxy.
+    // No CLAHE or tone-mapped Laplacian heuristic.
+    cv::Mat small;
+    const double ratio=std::min(1.,1024./std::max(im.rows,im.cols));
+    if(ratio<1)cv::resize(im,small,cv::Size(std::max(1,int(im.cols*ratio)),
+        std::max(1,int(im.rows*ratio))),0,0,cv::INTER_AREA);
+    else small=im;
+    static const std::array<float,256> decode=[]{
+        std::array<float,256> table{};
+        for(int i=0;i<256;++i){
+            const double v=i/255.;
+            table[size_t(i)]=float(v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4));
+        }
+        return table;
+    }();
+    cv::Mat linear(small.rows,small.cols,CV_32FC3);
+    for(int y=0;y<small.rows;++y){
+        const auto* src=small.ptr<uint8_t>(y);
+        auto* dst=linear.ptr<float>(y);
+        for(int x=0;x<small.cols;++x)
+            for(int c=0;c<3;++c)dst[size_t(x)*3+c]=decode[src[size_t(x)*3+c]];
+    }
+    float value=0.f;
+    if(hdrer_sharpness_score_v1(linear.ptr<float>(),uint32_t(linear.cols),
+        uint32_t(linear.rows),size_t(linear.cols)*3,nullptr,0,0,0,
+        uint32_t(linear.cols),uint32_t(linear.rows),&value)!=HDRER_OK)
+        return 0.;
+    return double(value);
 }
 #include "bracket_alignment.inc"
+#include "hdrer/gyro.h"
+namespace {
+struct FrameGyro {
+    bool usable=false;
+    hdrer_gyro_sidecar sidecar{};
+    std::vector<hdrer_gyro_sample> samples;
+};
+FrameGyro load_frame_gyro(const fs::path& path){
+    FrameGyro out;
+    if(!fs::is_regular_file(path))return out;
+    std::error_code ec;
+    if(fs::file_size(path,ec)>4u*1024u*1024u||ec)return out;
+    hdrer_gyro_sidecar info{};
+    hdrer_status st=hdrer_gyro_read_sidecar_v1(path.c_str(),&info,nullptr,0);
+    if(st!=HDRER_OK||info.sample_count>100000)return out;
+    if(info.sample_count){
+        try{out.samples.resize(info.sample_count);}catch(...){return out;}
+        st=hdrer_gyro_read_sidecar_v1(path.c_str(),&info,out.samples.data(),out.samples.size());
+        if(st!=HDRER_OK||info.samples_written!=info.sample_count)return out;
+    }
+    out.sidecar=info;
+    out.usable=info.available!=0&&info.has_sensor_timestamp!=0&&
+        info.samples_written>=2;
+    return out;
+}
+std::string gyro_line(const hdrer_registration_gyro_report& g){
+    if(!g.available)return "gyro: unavailable (no verified sidecar trace)";
+    std::string s="gyro: ";
+    s+=g.applied?"rolling-shutter row unwarp applied":"rolling-shutter row unwarp not applied";
+    s+=g.focal_estimated?" (approximate focal from max dimension)":"";
+    if(g.prior_verified)s+=", rotation prior verified ("+
+        std::to_string(g.prior_discrepancy_px)+" px discrepancy)";
+    else if(g.divergent)s+=", status UNVERIFIABLE: gyro prior divergent ("+
+        std::to_string(g.prior_discrepancy_px)+" px discrepancy) - ignored, image alignment retained";
+    else s+=", rotation prior unverifiable - ignored";
+    return s;
+}
+}
 #include "raw_project.inc"
 void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer_project_progress cb,void* ctx){
 #ifdef HDRER_WITH_LIBRAW
     if(c.method==2)return register_raw(root,out,c,cb,ctx);
 #endif
     note("Scoring bracket sharpness and choosing reference");
+    std::vector<hdrer_photo_info> infos(c.count);
+    std::vector<FrameGyro> gyros(c.count);
+    for(size_t i=0;i<c.count;++i){
+        project_info(root,c.offset+i,c.method,infos[i],false);
+        gyros[i]=load_frame_gyro(input(root,c.offset+i).concat(".json").string());
+    }
     std::vector<double> scores;std::vector<size_t> order(c.count);
     std::iota(order.begin(),order.end(),0);
     for(size_t i=0;i<c.count;++i){auto p=decode(input(root,c.offset+i));scores.push_back(score(pixels(p)));tick(cb,ctx,uint32_t(i+1),uint32_t(c.count*4));}
@@ -361,12 +474,44 @@ void register_all(const fs::path& root,const fs::path& out,const Config& c,hdrer
             }else{
                 auto src=decode(input(root,c.offset+i));auto a=pixels(src);
                 double H[9];hdrer_registration_info info{};
-                if(hdrer_register_pair(a.data,a.cols,a.rows,a.step,b.data,w,h,b.step,H,&info)!=HDRER_OK){failed=true;break;}
-                save(dir/"alignment.txt",std::to_string(info.inliers)+" inliers, median error "+std::to_string(info.median_error_proxy_px)+" proxy px");
+                const auto& si=infos[i];const auto& ri=infos[ref];
+                const bool exposure_known=
+                    (si.present&HDRER_EXIF_SHUTTER)&&(si.present&HDRER_EXIF_ISO)&&
+                    (ri.present&HDRER_EXIF_SHUTTER)&&(ri.present&HDRER_EXIF_ISO)&&
+                    si.seconds>0&&si.iso>0&&ri.seconds>0&&ri.iso>0&&
+                    std::isfinite(si.seconds)&&std::isfinite(si.iso)&&
+                    std::isfinite(ri.seconds)&&std::isfinite(ri.iso);
+                hdrer_registration_exposure se{},te{};
+                hdrer_registration_gyro_input sg{},tg{};
+                const bool use_gyro=gyros[i].usable&&gyros[ref].usable;
+                if(use_gyro){
+                    sg.sidecar=&gyros[i].sidecar;
+                    sg.samples=gyros[i].samples.empty()?nullptr:gyros[i].samples.data();
+                    sg.focal_px=0.;
+                    tg.sidecar=&gyros[ref].sidecar;
+                    tg.samples=gyros[ref].samples.empty()?nullptr:gyros[ref].samples.data();
+                    tg.focal_px=0.;
+                }
+                hdrer_registration_gyro_report greport{};
+                hdrer_status reg_status;
+                if(exposure_known){
+                    se={si.seconds,si.iso};te={ri.seconds,ri.iso};
+                    reg_status=hdrer_register_pair_gyro_v1(a.data,a.cols,a.rows,a.step,&se,
+                        b.data,w,h,b.step,&te,use_gyro?&sg:nullptr,use_gyro?&tg:nullptr,
+                        H,&info,&greport);
+                }else{
+                    reg_status=hdrer_register_pair_gyro_v1(a.data,a.cols,a.rows,a.step,nullptr,
+                        b.data,w,h,b.step,nullptr,use_gyro?&sg:nullptr,use_gyro?&tg:nullptr,
+                        H,&info,&greport);
+                }
+                if(reg_status!=HDRER_OK){failed=true;break;}
                 BracketWarp residual;
                 cv::Matx33d global(H);
                 if(c.best&&!c.direct&&(c.stack_mode<0||c.stack_tuned)&&c.local_strength>0){residual=estimate_bracket_warp(a,b,global);residual.strength=c.local_strength;}
-                save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
+                save(dir/"alignment.txt",registration_line(info)+
+                    (exposure_known?"; exposure-normalized":"; status UNVERIFIABLE: missing exposure/ISO metadata (un-normalized fallback)")+
+                    "\nlocal: "+residual.status_line()+"\n"+gyro_line(greport)+"\n");
+                save(dir/"bracket-local.txt",residual.status_line());
                 size_t valid=0;
                 for(uint32_t first=0;first<h;first+=32){
                     uint32_t rows=std::min(32u,h-first);size_t offset=size_t(first)*w;
@@ -976,8 +1121,40 @@ void compose_grouped(const fs::path& root,const fs::path& out,const Config& c,hd
 size_t write_bytes(void* f,const uint8_t* p,size_t n){return std::fwrite(p,1,n,static_cast<FILE*>(f));}
 void master(const fs::path& root,const fs::path& out,Size s,hdrer_project_progress cb,void* ctx){
     Map hdr(root/"merge/hdr.f32");require(hdr.length==size_t(s.w)*s.h*3*sizeof(float));
+    // Choose one deterministic power-of-two exposure scale from the actual
+    // per-pixel maxima so values outside the RGBE exponent range are encoded
+    // with an explicit EXPOSURE header rather than hard-failing or clipping.
+    int min_exp=0,max_exp=0;bool any=false;
+    const float* values=hdr.ptr<float>();
+    for(size_t i=0;i<size_t(s.w)*s.h;++i){
+        float m=std::max({values[i*3],values[i*3+1],values[i*3+2]});
+        if(!(m>0.f))continue;
+        int e=0;std::frexp(m,&e);
+        if(!any){min_exp=max_exp=e;any=true;}
+        else{min_exp=std::min(min_exp,e);max_exp=std::max(max_exp,e);}
+    }
+    int shift=0;
+    if(any){
+        if(max_exp>127)shift=max_exp-127;
+        else if(min_exp<-127)shift=min_exp+127;
+        require((max_exp-shift)<=127&&(min_exp-shift)>=-127);
+    }
+    const double rgb_scale=std::ldexp(1.0,shift);
+    hdrer_rgbe_metadata metadata{};
+    metadata.exposure=rgb_scale;
+    metadata.has_primaries=1;
+    const auto prim=hdrer::display::spaces[0];
+    metadata.primaries[0]=float(prim.rx);metadata.primaries[1]=float(prim.ry);
+    metadata.primaries[2]=float(prim.gx);metadata.primaries[3]=float(prim.gy);
+    metadata.primaries[4]=float(prim.bx);metadata.primaries[5]=float(prim.by);
+    metadata.primaries[6]=float(prim.wx);metadata.primaries[7]=float(prim.wy);
+    metadata.has_white_point=1;
+    metadata.white_point[0]=float(prim.wx);metadata.white_point[1]=float(prim.wy);
+    hdrer_rgbe_encode_report report{};
     std::unique_ptr<FILE,decltype(&std::fclose)> f(std::fopen((out/"panorama.hdr").c_str(),"wb"),std::fclose);require(bool(f));
-    hdrer_rgbe_writer* handle=nullptr;check(hdrer_rgbe_writer_open(write_bytes,f.get(),s.w,s.h,&handle));
+    hdrer_rgbe_writer* handle=nullptr;
+    check(hdrer_rgbe_writer_open_v2(write_bytes,f.get(),s.w,s.h,&metadata,rgb_scale,&report,&handle));
+    require(report.scaled==(shift!=0?1:0));
     std::unique_ptr<hdrer_rgbe_writer,decltype(&hdrer_rgbe_writer_close)> writer(handle,hdrer_rgbe_writer_close);
     for(uint32_t y=0;y<s.h;++y){
         if(y%32==0)note(counter("Writing HDR row",y+1,s.h),true);
@@ -1109,6 +1286,20 @@ static hdrer_status create_grouped(const char* root,const char* const* paths,siz
                 require(paths[i]&&fs::is_regular_file(paths[i]));
                 require(fs::file_size(paths[i])<=256u*1024u*1024u);
                 freeze_input(paths[i],r,i,shared);
+                // Preserve an optional per-frame gyro sidecar next to the
+                // original capture (same stem, .json) inside the immutable
+                // project inputs for M2 alignment. Originals untouched.
+                {
+                    fs::path sidecar=fs::path(paths[i]);
+                    sidecar.replace_extension(".json");
+                    std::error_code ec;
+                    if(sidecar!=fs::path(paths[i])&&fs::is_regular_file(sidecar,ec)&&
+                       !ec&&fs::file_size(sidecar,ec)<=4u*1024u*1024u&&!ec){
+                        fs::path dst=r/"input"/(std::to_string(i)+".json");
+                        require(!fs::exists(dst));
+                        fs::copy_file(sidecar,dst);
+                    }
+                }
                 try{project_info(r,i,composite?method-4:direct?method-2:method,info[i]);}catch(const std::exception& e){throw Failure("Frame "+std::to_string(i+1)+" ("+fs::path(paths[i]).filename().string()+"): "+e.what());}
                 // JPEG/PNG decoding normalizes EXIF orientation.
             }
@@ -1218,8 +1409,29 @@ extern "C" hdrer_status hdrer_project_completed(const char* root,uint32_t* value
     }
     catch(...){return HDRER_INVALID_ARGUMENT;}
 }
+extern "C" hdrer_cancel_token* hdrer_cancel_token_create(void){
+    try{return new hdrer_cancel_token;}catch(...){return nullptr;}
+}
+extern "C" void hdrer_cancel_token_cancel(hdrer_cancel_token* token){
+    if(token)token->cancelled.store(1,std::memory_order_release);
+}
+extern "C" int hdrer_cancel_token_cancelled(const hdrer_cancel_token* token){
+    return token?token->cancelled.load(std::memory_order_acquire):0;
+}
+extern "C" void hdrer_cancel_token_destroy(hdrer_cancel_token* token){delete token;}
 extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_project_progress cb,void* ctx){
+    return hdrer_project_run_v2(root,stage,cb,ctx,nullptr);
+}
+extern "C" hdrer_status hdrer_project_run_v2(const char* root,uint32_t stage,hdrer_project_progress cb,void* ctx,hdrer_cancel_token* token){
     if(!root||stage>=names.size())return HDRER_INVALID_ARGUMENT;
+    if(token&&hdrer_cancel_token_cancelled(token))return HDRER_CANCELLED;
+    struct CancelScope{
+        const hdrer_cancel_token* previous;
+        explicit CancelScope(const hdrer_cancel_token* t):previous(current_cancel_token){current_cancel_token=t;}
+        ~CancelScope(){current_cancel_token=previous;}
+    } cancel_scope(token);
+    int telemetry_status=int(HDRER_NUMERIC_ERROR);
+    StageTelemetry telemetry(fs::path(root),stage,&telemetry_status);
     try{
         fs::path r(root);auto c=config(r);Lock lock(r);
         require(completed(r)==stage);
@@ -1262,8 +1474,14 @@ extern "C" hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_
             tick(cb,ctx,1,1);save(tmp/"done","HDRER1");fs::rename(tmp,dest);
             note("Checkpoint committed");
         }catch(...){fs::remove_all(tmp);throw;}
+        telemetry_status=int(HDRER_OK);
         return HDRER_OK;
-    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    }catch(const Failure& e){
+        if(token&&hdrer_cancel_token_cancelled(token)){telemetry_status=int(HDRER_CANCELLED);return HDRER_CANCELLED;}
+        if(std::string(e.what())=="Cancelled"){telemetry_status=int(HDRER_CANCELLED);return HDRER_CANCELLED;}
+        return HDRER_NUMERIC_ERROR;
+    }
+    catch(const std::bad_alloc&){telemetry_status=int(HDRER_OUT_OF_MEMORY);return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_NUMERIC_ERROR;}
 }
 extern "C" hdrer_status hdrer_storage_usage_v1(const char* root,uint64_t* bytes){
@@ -1394,7 +1612,7 @@ extern "C" hdrer_status hdrer_project_view_v1(const char* root,const char* path,
 
 static hdrer_status view_proof(const char* root,const char* path,float ev,
     int tone,int channel,int overlay,const char* lut,uint32_t max_edge,hdrer_view_stats* stats){
-    if(!root||!path||!stats||!std::isfinite(ev)||std::abs(ev)>8||tone<0||tone>5||channel<0||channel>3||overlay<0||overlay>2||(max_edge!=0&&(max_edge<256||max_edge>2048)))return HDRER_INVALID_ARGUMENT;
+    if(!root||!path||!stats||!std::isfinite(ev)||std::abs(ev)>8||tone<0||tone>7||channel<0||channel>3||overlay<0||overlay>2||(max_edge!=0&&(max_edge<256||max_edge>2048)))return HDRER_INVALID_ARGUMENT;
     bool created=false;
     try{
         fs::path r(root),dest(path);Lock lock(r);auto c=config(r);
@@ -1496,8 +1714,8 @@ extern "C" hdrer_status hdrer_project_gpu_proof_v1(const char* root,const char* 
 }
 extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* path,int format,int crop,
     int space,int transfer,int tone,float ev,const char* lut,const char* icc){
-    if(!root||!path||format<0||format>1||crop<0||crop>1||space<0||space>5||transfer<0||transfer>5||tone<0||tone>5||!std::isfinite(ev)||std::abs(ev)>8)return HDRER_INVALID_ARGUMENT;
-    if(format==0&&(transfer!=5||(lut&&*lut)||(icc&&*icc)||ev!=0))return HDRER_INVALID_ARGUMENT;
+    if(!root||!path||format<0||format>2||crop<0||crop>1||space<0||space>5||transfer<0||transfer>5||tone<0||tone>7||!std::isfinite(ev)||std::abs(ev)>8)return HDRER_INVALID_ARGUMENT;
+    if((format==0||format==2)&&(transfer!=5||(lut&&*lut)||(icc&&*icc)||ev!=0))return HDRER_INVALID_ARGUMENT;
     if(format==1&&(transfer==3||transfer==4)&&(space!=4||(icc&&*icc)))return HDRER_INVALID_ARGUMENT;
     bool created=false;
     try{
@@ -1509,7 +1727,7 @@ extern "C" hdrer_status hdrer_project_export_v2(const char* root,const char* pat
         int fd=open(dest.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
         require(fd>=0);created=true;close(fd);
         std::ofstream out(dest,std::ios::binary|std::ios::trunc);require(bool(out));
-        if(format==0)write_exr(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,region,space);
+        if(format==0||format==2)write_exr(out,data.ptr<float>(),mask.ptr<uint8_t>(),s.w,region,space,format==2);
         else{
             const auto d=read_development(r,c.preview_ev);
             DisplayRender render(data.ptr<float>(),mask.ptr<uint8_t>(),s.w,s.h,c.stack_mode<0&&!c.direct&&!c.composite,tone,space,transfer,ev+d.ev,lut,icc,d);

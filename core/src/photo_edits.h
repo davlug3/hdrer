@@ -1,5 +1,6 @@
 #pragma once
 #include "hdrer/core.h"
+#include "hdrer/merge_v2.h"
 #include "grade.h"
 #include <algorithm>
 #include <array>
@@ -49,7 +50,7 @@ struct PhotoEdit {
             std::istringstream recipe(row.substr(separator+1));
             int version;double stops;
             if(!(recipe>>version>>stops>>tone)||!std::isfinite(stops)||std::abs(stops)>24||
-                tone<0||tone>5||(version<1||version>4))return false;
+                tone<0||tone>7||(version<1||version>4))return false;
             for(double& v:light)if(!(recipe>>v)||!std::isfinite(v)||std::abs(v)>10)return false;
             if(version>=2&&!grade.read(recipe))return false;
             if(version>=3&&!grade.extensions(recipe,version==4))return false;
@@ -274,5 +275,5 @@ struct PhotoEdit {
 };
 
 hdrer_status merge_edited(const hdrer_frame*,size_t,uint32_t,uint32_t,uint32_t,
-    uint32_t,const float*,size_t,float,float*,uint8_t*,hdrer_merge_stats*,const PhotoEdit*,bool feather_motion=false,int algorithm=0);
+    uint32_t,const float*,size_t,float,float*,uint8_t*,hdrer_merge_stats*,const PhotoEdit*,bool feather_motion=false,int algorithm=0,const hdrer_noise_params* noise=nullptr);
 }

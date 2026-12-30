@@ -19,6 +19,13 @@ void main() {
     expect(exposureStops(101,110,iso:true),[101]);
   });
 
+  test('default capture starts at shutter press; timer only when explicit', () {
+    expect(effectiveCaptureDelay(0), 0);
+    expect(effectiveCaptureDelay(2), 2);
+    expect(effectiveCaptureDelay(5), 5);
+    expect(() => effectiveCaptureDelay(-1), throwsArgumentError);
+  });
+
   test('manual RAW bracketing works irrespective of optical stabilization support', () {
     for (final ois in [false, true]) {
       expect(rawBurstCapabilityIssue({'rawBurst': true, 'ois': ois, 'awbLock': true}, 1), isNull);

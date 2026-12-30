@@ -127,17 +127,18 @@ struct RawProfile {
     return out.str();
   }
   std::string sensor_key() const {
-    std::ostringstream out;
-    out << "HDRER_SENSOR1 " << sensor.channel_count << " "
-        << sensor.black_pattern_rows << " " << sensor.black_pattern_columns
-        << std::setprecision(9);
-    for (float x : sensor.black_level) out << " " << x;
-    for (float x : sensor.white_level) out << " " << x;
-    out << " " << sensor.noise_calibrated;
-    for (float x : sensor.shot_noise_gain) out << " " << x;
-    for (float x : sensor.read_noise_variance) out << " " << x;
-    for (float x : sensor.black_pattern) out << " " << x;
-    return out.str();
+    return hdrer::serialize_sensor_profile(sensor);
+  }
+  // Accept v1 records written by earlier builds: they carry the same
+  // black/white/noise/pattern fields but no lens-shading grid.
+  bool matches_sensor_key(const std::string &stored) const {
+    if (stored == sensor_key()) return true;
+    hdrer::RawSensorProfile parsed;
+    if (!hdrer::parse_sensor_profile(stored, parsed)) return false;
+    parsed.lens_shading_rows = sensor.lens_shading_rows;
+    parsed.lens_shading_columns = sensor.lens_shading_columns;
+    parsed.lens_shading_gain = sensor.lens_shading_gain;
+    return hdrer::serialize_sensor_profile(parsed) == sensor_key();
   }
 };
 RawProfile open_raw(LibRaw &decoder, const fs::path &path) {
@@ -191,14 +192,17 @@ void raw_info(const fs::path &root, size_t index, hdrer_photo_info &info,
   if (index == 0) {
     save(path, profile.key());
     save(root / "raw-wb.txt", profile.white_balance());
-    save(root / "raw-sensor-profile.v1", profile.sensor_key());
+    save(root / "raw-sensor-profile.v2", profile.sensor_key());
+    fs::remove(root / "raw-sensor-profile.v1");
   } else {
     std::ifstream in(path);
     std::string line;
     if (!std::getline(in, line) || line != profile.key())
       throw Failure("RAW sensor, compression or color profile differs from frame 1");
-    std::ifstream sensor_in(root / "raw-sensor-profile.v1");
-    if (!std::getline(sensor_in, line) || line != profile.sensor_key())
+    const auto sensor_path = fs::exists(root / "raw-sensor-profile.v2")
+        ? root / "raw-sensor-profile.v2" : root / "raw-sensor-profile.v1";
+    std::ifstream sensor_in(sensor_path);
+    if (!std::getline(sensor_in, line) || !profile.matches_sensor_key(line))
       throw Failure("RAW black/white calibration differs from frame 1");
   }
 }
@@ -211,14 +215,23 @@ void develop_raw_impl(const fs::path &root, size_t index, float seconds,
   std::ifstream in(root / "raw-profile.txt");
   std::string line;
   require(std::getline(in, line) && line == profile.key());
-  std::ifstream sensor_in(root / "raw-sensor-profile.v1");
+  const auto sensor_path = fs::exists(root / "raw-sensor-profile.v2")
+      ? root / "raw-sensor-profile.v2" : root / "raw-sensor-profile.v1";
+  std::ifstream sensor_in(sensor_path);
   if (sensor_in) {
     std::string stored_sensor;
     require(std::getline(sensor_in, stored_sensor) &&
-            stored_sensor == profile.sensor_key());
+            profile.matches_sensor_key(stored_sensor));
   }
   auto &d = decoder.imgdata;
-  require(d.other.shutter == seconds);
+  // project.txt stores ISO-normalized exposure (shutter * ISO/100). Verify
+  // it matches this file's own metadata instead of assuming ISO 100.
+  const double iso = d.other.iso_speed;
+  require(std::isfinite(iso) && iso > 0);
+  const double expected = double(d.other.shutter) * iso / 100.0;
+  require(std::isfinite(expected) && expected > 0);
+  require(std::abs(double(seconds) - expected) <=
+          std::max(1e-6, 1e-4 * std::max(double(seconds), expected)));
   auto s = d.sizes;
   require(linear.cols == (s.flip & 4 ? s.height : s.width) &&
           linear.rows == (s.flip & 4 ? s.width : s.height));
@@ -350,83 +363,149 @@ void project_info(const fs::path &root, size_t i, int method,
 #ifdef HDRER_WITH_LIBRAW
 void register_raw(const fs::path &root, const fs::path &out, const Config &c,
                   hdrer_project_progress cb, void *ctx) {
-  std::vector<size_t> order(c.count);
-  std::iota(order.begin(), order.end(), 0);
-  std::stable_sort(order.begin(), order.end(),
-                   [&](auto i, auto j) { return c.times[i] < c.times[j]; });
-  size_t ref = order[c.count / 2];
-  std::swap(order[0], order[c.count / 2]);
-
-  LibRaw header;
-  open_raw(header, input(root, c.offset + ref));
-  auto s = header.imgdata.sizes;
-  int w = s.flip & 4 ? s.height : s.width, h = s.flip & 4 ? s.width : s.height;
-  size_t area = size_t(w) * h;
-  const auto available=fs::space(out).available;
-  const auto needed=area*(c.count*14+19);
-  if(available<=needed){
-    note("Insufficient storage for RAW registration: "+std::to_string(needed/1048576)+" MiB required; "+std::to_string(available/1048576)+" MiB available");
-    throw Failure("Insufficient storage for RAW registration");
-  }
-  std::unique_ptr<Map> target;
-  for (size_t n = 0; n < c.count; n++) {
-    auto i = order[n];
-    note(counter("Developing RAW frame",n+1,c.count));
+  // Pass 1: develop every frame once, record a linear scene sharpness score
+  // and keep the bounded source/mask/proxy files for registration.
+  std::vector<double> scores(c.count, 0.0);
+  std::vector<double> isos(c.count, 0.0);
+  std::vector<FrameGyro> gyros(c.count);
+  for (size_t i = 0; i < c.count; ++i)
+    gyros[i] = load_frame_gyro(input(root, c.offset + i).concat(".json").string());
+  int w = 0, h = 0;
+  size_t area = 0;
+  for (size_t i = 0; i < c.count; ++i) {
+    note(counter("Developing RAW frame", i + 1, c.count));
     auto dir = out / std::to_string(i);
     fs::create_directory(dir);
-    Map color(dir / "linear.f32", area * 12), mask(dir / "mask.u8", area),
-        coverage(dir / "coverage.u8", area);
-    auto proxy = std::make_unique<Map>(dir / "bgr.u8", area * 3);
-    cv::Mat a(h, w, CV_8UC3, proxy->data);
-    if (i == ref) {
-      cv::Mat dst(h, w, CV_32FC3, color.data), ok(h, w, CV_8U, mask.data);
-      develop_raw(root, c.offset + i, c.times[i], dst, ok, a);
-      std::memset(coverage.data, 255, area);
-      proxy->sync();
-      target = std::move(proxy);
-    } else {
-      Map temp(dir / "source", area * 12), flags(dir / "valid", area);
-      fs::remove(dir / "source");
-      fs::remove(dir / "valid");
-      cv::Mat src(h, w, CV_32FC3, temp.data), ok(h, w, CV_8U, flags.data);
-      develop_raw(root, c.offset + i, c.times[i], src, ok, a);
-      note(counter("Matching RAW frame",n+1,c.count));
+    LibRaw header;
+    open_raw(header, input(root, c.offset + i));
+    isos[i] = header.imgdata.other.iso_speed;
+    auto s = header.imgdata.sizes;
+    const int fw = s.flip & 4 ? s.height : s.width;
+    const int fh = s.flip & 4 ? s.width : s.height;
+    if (!w) { w = fw; h = fh; area = size_t(w) * h; }
+    require(fw == w && fh == h);
+    Map source(dir / "source", area * 12), flags(dir / "valid", area);
+    Map proxy(dir / "bgr.u8", area * 3);
+    cv::Mat linear(h, w, CV_32FC3, source.data), ok(h, w, CV_8U, flags.data);
+    cv::Mat a(h, w, CV_8UC3, proxy.data);
+    develop_raw(root, c.offset + i, c.times[i], linear, ok, a);
+    source.sync();
+    flags.sync();
+    proxy.sync();
+    float sharpness = 0.f;
+    check(hdrer_sharpness_score_v1(
+        linear.ptr<float>(), uint32_t(w), uint32_t(h), size_t(w) * 3,
+        ok.data, size_t(w), 0, 0, uint32_t(w), uint32_t(h), &sharpness));
+    scores[i] = double(sharpness);
+    save(dir / "sharpness.txt", std::to_string(sharpness));
+    tick(cb, ctx, i + 1, c.count * 3);
+  }
+  // Reference selection is purely scene-linear sharpness; never a median
+  // exposure heuristic. Ties prefer the earlier bracketing frame.
+  size_t ref = 0;
+  for (size_t i = 1; i < c.count; ++i)
+    if (scores[i] > scores[ref]) ref = i;
+  note("RAW sharpness reference frame " + std::to_string(ref + 1) + "/" +
+       std::to_string(c.count));
+  save(out / "sharpness.txt", std::to_string(ref));
+  const auto available = fs::space(out).available;
+  const auto needed = area * (c.count * 17 + 20);
+  if (available <= needed) {
+    note("Insufficient storage for RAW registration: " +
+         std::to_string(needed / 1048576) + " MiB required; " +
+         std::to_string(available / 1048576) + " MiB available");
+    throw Failure("Insufficient storage for RAW registration");
+  }
+  // Finalize the reference frame first: move source/valid to the canonical
+  // linear.f32/mask.u8 files and mark complete coverage.
+  {
+    auto dir = out / std::to_string(ref);
+    fs::rename(dir / "source", dir / "linear.f32");
+    fs::rename(dir / "valid", dir / "mask.u8");
+    Map coverage(dir / "coverage.u8", area);
+    std::memset(coverage.data, 255, area);
+    coverage.sync();
+  }
+  Map target(out / std::to_string(ref) / "bgr.u8");
+  cv::Mat target_mat(h, w, CV_8UC3, target.data);
+  for (size_t n = 0; n < c.count; ++n) {
+    const size_t i = n;
+    if (i == ref) continue;
+    note(counter("Matching RAW frame", n + 1, c.count));
+    auto dir = out / std::to_string(i);
+    {
+      Map source(dir / "source"), flags(dir / "valid"), proxy(dir / "bgr.u8");
+      Map color(dir / "linear.f32", area * 12), mask(dir / "mask.u8", area),
+          coverage(dir / "coverage.u8", area);
+      cv::Mat src(h, w, CV_32FC3, source.data), ok(h, w, CV_8U, flags.data);
+      cv::Mat a(h, w, CV_8UC3, proxy.data);
       cv::Matx33d H;
       hdrer_registration_info stats{};
-      check(hdrer_register_pair(a.data, w, h, a.step, target->ptr<uint8_t>(), w,
-                                h, a.step, H.val, &stats));
-      save(dir / "alignment.txt", std::to_string(stats.inliers) +
-           " inliers, median error " + std::to_string(stats.median_error_proxy_px) + " proxy px");
-      BracketWarp residual;
-      if(c.best&&!c.direct&&(c.stack_mode<0||c.stack_tuned)&&c.local_strength>0){
-        Map reference_flags(out / std::to_string(ref) / "mask.u8");
-        cv::Mat reference(h,w,CV_8UC3,target->data), reference_ok(h,w,CV_8U,reference_flags.data);
-        residual=estimate_bracket_warp(a,reference,H,ok,reference_ok);residual.strength=c.local_strength;
+      const bool exposure_known = isos[i] > 0 && isos[ref] > 0 &&
+          std::isfinite(isos[i]) && std::isfinite(isos[ref]) &&
+          c.times[i] > 0 && c.times[ref] > 0;
+      const bool use_gyro = gyros[i].usable && gyros[ref].usable;
+      hdrer_registration_exposure se{}, te{};
+      hdrer_registration_gyro_input sg{}, tg{};
+      if (use_gyro) {
+        sg.sidecar = &gyros[i].sidecar;
+        sg.samples = gyros[i].samples.empty() ? nullptr : gyros[i].samples.data();
+        tg.sidecar = &gyros[ref].sidecar;
+        tg.samples = gyros[ref].samples.empty() ? nullptr : gyros[ref].samples.data();
       }
-      save(dir/"bracket-local.txt",std::to_string(residual.controls)+" supported local controls");
+      hdrer_registration_gyro_report greport{};
+      if (exposure_known) {
+        se = {c.times[i], isos[i]};
+        te = {c.times[ref], isos[ref]};
+        check(hdrer_register_pair_gyro_v1(
+            a.data, w, h, a.step, &se, target.ptr<uint8_t>(), w, h,
+            target_mat.step, &te, use_gyro ? &sg : nullptr,
+            use_gyro ? &tg : nullptr, H.val, &stats, &greport));
+      } else {
+        check(hdrer_register_pair_gyro_v1(
+            a.data, w, h, a.step, nullptr, target.ptr<uint8_t>(), w, h,
+            target_mat.step, nullptr, use_gyro ? &sg : nullptr,
+            use_gyro ? &tg : nullptr, H.val, &stats, &greport));
+      }
+      BracketWarp residual;
+      if (c.best && !c.direct && (c.stack_mode < 0 || c.stack_tuned) &&
+          c.local_strength > 0) {
+        Map reference_flags(out / std::to_string(ref) / "mask.u8");
+        cv::Mat reference_ok(h, w, CV_8U, reference_flags.data);
+        residual = estimate_bracket_warp(a, target_mat, H, ok, reference_ok);
+        residual.strength = c.local_strength;
+      }
+      save(dir / "alignment.txt",
+           registration_line(stats) +
+               (exposure_known
+                    ? "; exposure-normalized"
+                    : "; status UNVERIFIABLE: missing exposure/ISO metadata (un-normalized fallback)") +
+               "\nlocal: " + residual.status_line() + "\n" +
+               gyro_line(greport) + "\n");
+      save(dir / "bracket-local.txt", residual.status_line());
       size_t covered = 0;
       for (int y = 0; y < h; y += 32) {
-        note(counter("Warping RAW frame",n+1,c.count)+" · "+counter("row",y+1,h),true);
+        note(counter("Warping RAW frame", n + 1, c.count) + " · " +
+             counter("row", y + 1, h), true);
         int rows = std::min(32, h - y);
         size_t off = size_t(y) * w;
         cv::Mat dst(rows, w, CV_32FC3, color.ptr<float>() + off * 3),
             valid(rows, w, CV_8U, mask.ptr<uint8_t>() + off);
         cv::Mat cov(rows, w, CV_8U, coverage.ptr<uint8_t>() + off);
         auto T = cv::Matx33d(1, 0, 0, 0, 1, -y, 0, 0, 1) * H;
-        if(residual.active()){
-          cv::Mat mx,my;
-          bracket_coordinates(residual,H.inv(),w,y,rows,mx,my);
-          cv::remap(src,dst,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
-          cv::remap(ok,valid,mx,my,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
-          cv::compare(valid,255,valid,cv::CMP_EQ);
-          bracket_geometry(mx,my,src.size(),cov);
-          cv::bitwise_and(valid,cov,valid);
-          covered+=cv::countNonZero(cov);
-          tick(cb,ctx,n,c.count);
+        if (residual.active()) {
+          cv::Mat mx, my;
+          bracket_coordinates(residual, H.inv(), w, y, rows, mx, my);
+          cv::remap(src, dst, mx, my, cv::INTER_LINEAR, cv::BORDER_CONSTANT);
+          cv::remap(ok, valid, mx, my, cv::INTER_LINEAR, cv::BORDER_CONSTANT);
+          cv::compare(valid, 255, valid, cv::CMP_EQ);
+          bracket_geometry(mx, my, src.size(), cov);
+          cv::bitwise_and(valid, cov, valid);
+          covered += cv::countNonZero(cov);
+          tick(cb, ctx, n, c.count);
           continue;
         }
         cv::warpPerspective(src, dst, T, dst.size(), cv::INTER_LINEAR);
-        // Distinguish sensor clipping from missing geometric coverage.
         cv::warpPerspective(ok, valid, T, dst.size(), cv::INTER_LINEAR,
                             cv::BORDER_CONSTANT, cv::Scalar(0));
         cv::compare(valid, 255, valid, cv::CMP_EQ);
@@ -437,32 +516,20 @@ void register_raw(const fs::path &root, const fs::path &out, const Config &c,
             double u = p[0] / p[2], v = p[1] / p[2];
             bool inside = u >= 0 && u <= w - 1 && v >= 0 && v <= h - 1;
             cov.at<uint8_t>(r, x) = inside ? 255 : 0;
-            if (!inside)
-              valid.at<uint8_t>(r, x) = 0;
+            if (!inside) valid.at<uint8_t>(r, x) = 0;
             covered += inside;
           }
         tick(cb, ctx, n, c.count);
       }
       require(covered >= area * .65);
-      fs::remove(dir / "bgr.u8");
+      color.sync();
+      mask.sync();
+      coverage.sync();
     }
-    if (c.stack_mode >= 0) {
-      // SDR stacks retain measured saturated pixels. Bound display gamut
-      // explicitly and keep the original clipping mask for diagnostics.
-      size_t adjusted = 0;
-      for (size_t j = 0; j < area * 3; j++) {
-        float &value = color.ptr<float>()[j];
-        require(std::isfinite(value));
-        adjusted += value < 0 || value > 1;
-        value = std::clamp(value, 0.f, 1.f);
-      }
-      save(dir / "sdr-gamut.txt", std::to_string(adjusted));
-    }
-    note(counter("Flushing RAW frame",n+1,c.count));
-    color.sync();
-    mask.sync();
-    coverage.sync();
-    tick(cb, ctx, n + 1, c.count);
+    fs::remove(dir / "source");
+    fs::remove(dir / "valid");
+    fs::remove(dir / "bgr.u8");
+    tick(cb, ctx, c.count * 2 + n + 1, c.count * 3);
   }
   save(out / "size.txt",
        std::to_string(w) + " " + std::to_string(h) + " " + std::to_string(ref));

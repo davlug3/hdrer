@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@ struct hdrer_rgbe_reader {
     uint32_t width=0,height=0,row=0;
     bool failed=false;
     std::vector<uint8_t> bytes;
+    hdrer_rgbe_metadata metadata{1.0,0,0,{0,0},{0}, {0,0}};
 };
 struct hdrer_rgbe_writer {
     hdrer_write_fn write;
@@ -22,6 +24,7 @@ struct hdrer_rgbe_writer {
     uint32_t width,height,row=0;
     bool failed=false;
     std::vector<uint8_t> bytes;
+    double scale=1.0;
 };
 
 namespace {
@@ -52,11 +55,31 @@ bool header(hdrer_rgbe_reader& r){
     std::string s;
     if(!line(r,s,1024)||(s!="#?RADIANCE"&&s!="#?RGBE"))return false;
     bool format=false,ended=false;
+    double exposure=1.0;
     for(int i=0;i<128;++i){
         if(!line(r,s,4096))return false;
         if(s.find_first_not_of(" \t")==std::string::npos){ended=true;break;}
-        if(s.rfind("FORMAT=",0)==0)format=s=="FORMAT=32-bit_rle_rgbe";
+        if(s.rfind("FORMAT=",0)==0){
+            format=s=="FORMAT=32-bit_rle_rgbe";
+        }else if(s.rfind("EXPOSURE=",0)==0){
+            std::istringstream in(s.substr(9));
+            double value=0;std::string extra;
+            if(!(in>>value)||in>>extra||!std::isfinite(value)||value<=0.0)return false;
+            exposure*=value;
+            if(!std::isfinite(exposure)||exposure<=0.0)return false;
+        }else if(s.rfind("PRIMARIES=",0)==0){
+            std::istringstream in(s.substr(10));
+            for(int k=0;k<8;++k)if(!(in>>r.metadata.primaries[k])||!std::isfinite(r.metadata.primaries[k]))return false;
+            std::string extra;if(in>>extra)return false;
+            r.metadata.has_primaries=1;
+        }else if(s.rfind("WHITE-POINT=",0)==0){
+            std::istringstream in(s.substr(12));
+            for(int k=0;k<2;++k)if(!(in>>r.metadata.white_point[k])||!std::isfinite(r.metadata.white_point[k]))return false;
+            std::string extra;if(in>>extra)return false;
+            r.metadata.has_white_point=1;
+        }
     }
+    r.metadata.exposure=exposure;
     if(!ended||!format||!line(r,s,256))return false;
     std::istringstream in(s);
     std::string a,b,extra;
@@ -114,13 +137,15 @@ bool encode_scanline(hdrer_rgbe_writer& w,const float* bgr){
     for(uint32_t x=0;x<w.width;++x){
         const float* p=bgr+size_t(x)*3;
         for(int c=0;c<3;++c)if(!std::isfinite(p[c])||p[c]<0)return false;
-        double max=*std::max_element(p,p+3);
+        const double scaled[3]={double(p[0])/w.scale,double(p[1])/w.scale,double(p[2])/w.scale};
+        for(double value:scaled)if(!std::isfinite(value)||value<0)return false;
+        double max=*std::max_element(scaled,scaled+3);
         auto* dst=w.bytes.data()+size_t(x)*4;
         if(max==0){std::fill(dst,dst+4,0);continue;}
         int exponent;
         std::frexp(max,&exponent);
         if(max<std::ldexp(1.,-128)||exponent>127)return false;
-        for(int c=0;c<3;++c)dst[c]=uint8_t(std::floor(std::ldexp(double(p[2-c]),8-exponent)));
+        for(int c=0;c<3;++c)dst[c]=uint8_t(std::floor(std::ldexp(scaled[2-c],8-exponent)));
         dst[3]=uint8_t(exponent+128);
     }
     return true;
@@ -161,25 +186,59 @@ extern "C" hdrer_status hdrer_rgbe_read_row(hdrer_rgbe_reader* r,float* bgr,size
         if(!read_scanline(*r)){r->failed=true;return HDRER_INVALID_ARGUMENT;}
         for(uint32_t x=0;x<r->width;++x){
             const auto* p=r->bytes.data()+size_t(x)*4;
-            for(size_t c=0;c<3;++c)bgr[size_t(x)*3+c]=p[3]?std::ldexp(float(p[2-c]),int(p[3])-136):0.f;
+            for(size_t c=0;c<3;++c)bgr[size_t(x)*3+c]=p[3]
+                ?float(std::ldexp(float(p[2-c]),int(p[3])-136)*r->metadata.exposure):0.f;
         }
         ++r->row;return HDRER_OK;
     }catch(...){r->failed=true;return HDRER_NUMERIC_ERROR;}
 }
 extern "C" void hdrer_rgbe_reader_close(hdrer_rgbe_reader* r){delete r;}
-extern "C" hdrer_status hdrer_rgbe_writer_open(hdrer_write_fn write,void* ctx,uint32_t w,uint32_t h,hdrer_rgbe_writer** out){
+extern "C" hdrer_status hdrer_rgbe_reader_metadata(const hdrer_rgbe_reader* reader,
+    hdrer_rgbe_metadata* metadata){
+    if(!reader||!metadata)return HDRER_INVALID_ARGUMENT;
+    *metadata=reader->metadata;
+    return HDRER_OK;
+}
+extern "C" hdrer_status hdrer_rgbe_writer_open_v2(hdrer_write_fn write,void* ctx,
+    uint32_t w,uint32_t h,const hdrer_rgbe_metadata* metadata,double exposure_scale,
+    hdrer_rgbe_encode_report* report,hdrer_rgbe_writer** out){
     if(!out)return HDRER_INVALID_ARGUMENT;
     *out=nullptr;
-    if(!write||!dimensions(w,h)||w>32767)return HDRER_INVALID_ARGUMENT;
+    if(report){hdrer_rgbe_encode_report r{};r.scale=1.0;*report=r;}
+    if(!write||!dimensions(w,h)||w>32767||!std::isfinite(exposure_scale)||exposure_scale<=0.0)
+        return HDRER_INVALID_ARGUMENT;
+    if(metadata){
+        if(metadata->has_primaries)
+            for(float v:metadata->primaries)if(!std::isfinite(v))return HDRER_INVALID_ARGUMENT;
+        if(metadata->has_white_point)
+            for(float v:metadata->white_point)if(!std::isfinite(v))return HDRER_INVALID_ARGUMENT;
+    }
     try{
-        hdrer_rgbe_writer writer{write,ctx,w,h,0,false,{}};
+        hdrer_rgbe_writer writer{write,ctx,w,h,0,false,{},exposure_scale};
         writer.bytes.resize(size_t(w)*4);
-        std::string header="#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y "+std::to_string(h)+" +X "+std::to_string(w)+"\n";
-        if(!emit(writer,reinterpret_cast<const uint8_t*>(header.data()),header.size()))return HDRER_INVALID_ARGUMENT;
+        std::ostringstream header;
+        header<<"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n";
+        if(metadata||exposure_scale!=1.0)
+            header<<"EXPOSURE="<<std::setprecision(17)<<exposure_scale
+                  <<std::setprecision(6)<<"\n";
+        if(metadata&&metadata->has_primaries){
+            header<<"PRIMARIES=";
+            for(int k=0;k<8;++k)header<<(k?" ":"")<<metadata->primaries[k];
+            header<<"\n";
+        }
+        if(metadata&&metadata->has_white_point)
+            header<<"WHITE-POINT="<<metadata->white_point[0]<<" "<<metadata->white_point[1]<<"\n";
+        header<<"\n-Y "<<h<<" +X "<<w<<"\n";
+        std::string text=header.str();
+        if(!emit(writer,reinterpret_cast<const uint8_t*>(text.data()),text.size()))return HDRER_INVALID_ARGUMENT;
         *out=new hdrer_rgbe_writer(std::move(writer));
+        if(report){hdrer_rgbe_encode_report r{};r.scale=exposure_scale;r.scaled=exposure_scale!=1.0?1:0;*report=r;}
         return HDRER_OK;
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_NUMERIC_ERROR;}
+}
+extern "C" hdrer_status hdrer_rgbe_writer_open(hdrer_write_fn write,void* ctx,uint32_t w,uint32_t h,hdrer_rgbe_writer** out){
+    return hdrer_rgbe_writer_open_v2(write,ctx,w,h,nullptr,1.0,nullptr,out);
 }
 extern "C" hdrer_status hdrer_rgbe_write_row(hdrer_rgbe_writer* w,const float* bgr,size_t values){
     if(!w||w->failed||!bgr||values!=size_t(w->width)*3||w->row>=w->height)return HDRER_INVALID_ARGUMENT;

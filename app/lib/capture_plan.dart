@@ -108,6 +108,16 @@ class SensorLimits {
   }
 }
 
+/// Capture starts at shutter press by default: [CameraSettings.delay]
+/// defaults to 0 and no countdown runs. A nonzero value is only ever an
+/// explicit user-selected timer (Timer choices 0/2/5 s), honored as-is.
+int effectiveCaptureDelay(int requestedSeconds) {
+  if (requestedSeconds < 0) {
+    throw ArgumentError('Capture delay cannot be negative.');
+  }
+  return requestedSeconds;
+}
+
 String shutterLabel(int ns) {
   if (ns >= 1000000000) return '${(ns / 1e9).toStringAsFixed(2)} s';
   if (ns > 250000000) return "${(ns / 1e9).toStringAsFixed(1)} s";

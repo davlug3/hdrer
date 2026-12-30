@@ -32,6 +32,10 @@ void main() {
     expect(supportsShaderTone(ToneOperator.durand, hdr: true), isFalse);
     expect(supportsShaderTone(ToneOperator.local, hdr: true), isFalse);
     expect(supportsShaderTone(ToneOperator.drago, hdr: true), isFalse);
+    expect(supportsShaderTone(ToneOperator.agx, hdr: true), isFalse);
+    expect(supportsShaderTone(ToneOperator.acesRrtodt, hdr: true), isFalse);
     expect(supportsShaderTone(ToneOperator.local, hdr: false), isTrue);
+    expect(supportsShaderTone(ToneOperator.agx, hdr: false), isTrue);
+    expect(supportsShaderTone(ToneOperator.acesRrtodt, hdr: false), isTrue);
   });
 }

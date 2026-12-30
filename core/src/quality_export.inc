@@ -29,11 +29,43 @@ void attr(Bytes& h,const char* name,const char* type,const Bytes& v){
 void emit(std::ostream& out,const Bytes& b){
     out.write(reinterpret_cast<const char*>(b.data()),std::streamsize(b.size()));require(bool(out));
 }
-void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t stride,Crop crop,int space=0){
+// IEEE-754 binary16 conversion with round-to-nearest-even. Half export rejects
+// values outside the finite half range instead of clipping; underflow below
+// the subnormal range is deterministic zero.
+uint16_t half_bits(float value){
+    require(std::isfinite(value));
+    require(std::fabs(value)<=65504.0f);
+    uint32_t bits;std::memcpy(&bits,&value,4);
+    const uint16_t sign=uint16_t((bits>>16)&0x8000u);
+    const int32_t exponent=int32_t((bits>>23)&0xffu)-127;
+    const uint32_t mantissa=bits&0x7fffffu;
+    if(exponent>15)require(false);
+    if(exponent>=-14){
+        uint32_t h_exp=uint32_t(exponent+15)<<10;
+        uint32_t rounded=mantissa>>13;
+        const uint32_t rem=mantissa&0x1fffu;
+        if(rem>0x1000u||(rem==0x1000u&&(rounded&1u)))++rounded;
+        if(rounded==0x400u){rounded=0;h_exp+=0x400u;require(h_exp<(31u<<10));}
+        return uint16_t(sign|h_exp|rounded);
+    }
+    if(exponent<-25)return sign;
+    const uint32_t sig=mantissa|0x800000u;
+    const int shift=-exponent-1;
+    uint32_t q=sig>>shift;
+    if(shift>0){
+        const uint32_t rem=sig&((1u<<shift)-1u);
+        const uint32_t halfway=1u<<(shift-1);
+        if(rem>halfway||(rem==halfway&&(q&1u)))++q;
+    }
+    if(q>=0x400u)return uint16_t(sign|0x0400u);
+    return uint16_t(sign|q);
+}
+void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t stride,Crop crop,int space=0,bool half=false,float white_luminance=1.f){
+    require(std::isfinite(white_luminance)&&white_luminance>0);
     Bytes h,channels,box,value;
     le(h,20000630,4);le(h,2,4);
     for(const char* c:{"A","B","G","R"}){
-        zstr(channels,c);le(channels,2,4);le(channels,0,4);le(channels,1,4);le(channels,1,4);
+        zstr(channels,c);le(channels,half?1:2,4);le(channels,0,4);le(channels,1,4);le(channels,1,4);
     }
     channels.push_back(0);attr(h,"channels","chlist",channels);
     attr(h,"compression","compression",Bytes{0});
@@ -42,12 +74,14 @@ void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t s
     attr(h,"lineOrder","lineOrder",Bytes{0});
     fp(value,1);attr(h,"pixelAspectRatio","float",value);attr(h,"screenWindowWidth","float",value);
     value.clear();fp(value,0);fp(value,0);attr(h,"screenWindowCenter","v2f",value);
+    value.clear();fp(value,white_luminance);attr(h,"whiteLuminance","float",value);
     value.clear(); // linear sRGB / Rec.709 primaries and D65 white
     const auto p=hdrer::display::spaces[space];
     for(double v:{p.rx,p.ry,p.gx,p.gy,p.bx,p.by,p.wx,p.wy})fp(value,float(v));
     const auto matrix=hdrer::display::conversion(0,space);
     attr(h,"chromaticities","chromaticities",value);h.push_back(0);
-    uint64_t offset=h.size()+uint64_t(crop.h)*8,row_bytes=uint64_t(crop.w)*16;
+    const uint64_t sample_bytes=half?2:4;
+    uint64_t offset=h.size()+uint64_t(crop.h)*8,row_bytes=uint64_t(crop.w)*4*sample_bytes;
     for(uint32_t y=0;y<crop.h;++y)le(h,offset+y*(8+row_bytes),8);
     emit(out,h);
     Bytes row;row.reserve(size_t(row_bytes+8));
@@ -58,7 +92,8 @@ void write_exr(std::ostream& out,const float* bgr,const uint8_t* mask,uint32_t s
             const bool valid=mask[start+x]!=0;
             const float* pixel=bgr+(start+x)*3;
             float v=ch<0?float(valid):!valid?0.f:space==0?pixel[ch]:float(hdrer::display::mul(matrix,hdrer::display::RGB{pixel[2],pixel[1],pixel[0]})[2-ch]);
-            require(std::isfinite(v));fp(row,v);
+            require(std::isfinite(v));
+            if(half)le(row,half_bits(v),2);else fp(row,v);
         }
         emit(out,row);
     }

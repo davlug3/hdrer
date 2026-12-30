@@ -46,6 +46,17 @@ See [the Python retirement and native parity plan](docs/python-retirement-plan.m
 
 See [the professional quality roadmap](docs/roadmap.md) for P0–P8 deliverables, acceptance gates, and current implementation status.
 
+## Known limitations
+
+- **Zero-shutter-lag capture is not claimed.** Both platforms report `zeroShutterLag: false`. Capture starts at shutter press (no default countdown; the Timer is explicit-only), and frames pass through a bounded timestamp-paired ring awaiting metadata, but no pre-shutter frame ring is captured.
+- **Ultra HDR embedding is not yet wired.** The core computes the gain map and XMP metadata (`hdrer_ultra_hdr_gainmap_v1`); embedding into an MPF Ultra HDR JPEG or HEIF/AVIF pairing is platform work that remains undone.
+- **Camera-color matrices are a core primitive, not yet the develop path.** CCT-interpolated DNG matrices and white-balance gains are implemented and tested (`core/src/camera_color.h`), but RAW development still uses LibRaw's color conversion.
+- **Semantic proxy is a deterministic heuristic stub** (skin/sky/foliage channel-ratio rules), default-off and not invoked by any production path. It is not a neural model.
+- **No NEON thread pool or GPU ring yet.** Cancellation uses an atomic token checked at strip/tile checkpoints; GPU proof remains a bounded inspection texture. Performance claims below are measurements, not guarantees.
+- **Measured on real Android hardware (Termux, synthetic 640×480 DNG bracket, 5 stages):** register ≈2.2–2.5 s, calibrate ≈2 ms, merge ≈45–59 ms, master ≈24–27 ms, preview ≈71–73 ms, peak RSS ≈184 MiB (`telemetry.json` per project). Full-resolution camera files will cost substantially more.
+- **Known test failure at baseline:** `core/tests/photo_parity.py` mesh-warp comparison fails identically at audit baseline commit `69d6a3f` under OpenCV 5 on Termux (96.4% elements mismatch in `mesh_refinement_test`); not root-caused yet and not introduced by the modernization changes. `core/tests/raw_project.py` hard-link assertions also cannot pass where the Android sandbox denies hard links (the core correctly falls back to copies).
+- **iOS is unverified on hardware.** Swift changes are compile-shape-checked only; no iOS device, signing, or runtime validation has been performed.
+
 ## References
 
 - [Termux OpenCV package](https://github.com/termux/termux-packages/tree/master/x11-packages/opencv)

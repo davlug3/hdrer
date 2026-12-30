@@ -6,7 +6,9 @@ require "rexml/document"
 require "rexml/formatters/default"
 
 APP = Pathname.new(__dir__).parent
-PLATFORM = ARGV.fetch(0) { abort "Usage: ruby configure.rb android|ios" }
+CHECK = ARGV.include?("--check")
+ARGV.delete("--check")
+PLATFORM = ARGV.fetch(0) { abort "Usage: ruby configure.rb android|ios [--check]" }
 def read(path) = File.read(path.to_s)
 def write(path, value) = File.write(path.to_s, value)
 def copy(source, destination)
@@ -14,9 +16,136 @@ def copy(source, destination)
   FileUtils.cp(source.to_s, destination.to_s)
 end
 
+def check_file(errors, label, path, expected)
+  unless File.exist?(path.to_s)
+    errors << "#{label} is missing: #{path}"
+    return false
+  end
+  actual = File.read(path.to_s)
+  unless actual == expected
+    errors << "#{label} has drifted from its source template: #{path}"
+    return false
+  end
+  true
+end
+
+def check_android(errors, android)
+  manifest = android / "src/main/AndroidManifest.xml"
+  if File.exist?(manifest.to_s)
+    xml = File.read(manifest.to_s)
+    required = %w[CAMERA RECORD_AUDIO FOREGROUND_SERVICE FOREGROUND_SERVICE_DATA_SYNC
+      FOREGROUND_SERVICE_MEDIA_PROCESSING WAKE_LOCK POST_NOTIFICATIONS].map { |p| "android.permission.#{p}" }
+    required.each { |p| errors << "AndroidManifest.xml is missing permission #{p}" unless xml.include?(p) }
+    %w[android.hardware.camera android.hardware.camera.autofocus android.hardware.microphone].each do |f|
+      errors << "AndroidManifest.xml is missing feature #{f}" unless xml.include?(f)
+    end
+    errors << "AndroidManifest.xml is missing RenderForegroundService" unless xml.include?('android:name=".RenderForegroundService"')
+    if ENV["HDRER_ANDROID_RELEASE"] == "1" && !xml.include?('android:label="HDRer"')
+      errors << "AndroidManifest.xml is missing release label HDRer"
+    end
+  else
+    errors << "AndroidManifest.xml is missing: #{manifest}"
+  end
+  activities = Dir.glob((android / "src/main/kotlin/**/MainActivity.kt").to_s)
+  if activities.length != 1
+    errors << "Expected exactly one generated MainActivity.kt, found #{activities.length}"
+  else
+    camera_source = read(APP / "platform/android/ProCamera.kt")
+    check_file(errors, "MainActivity.kt", activities.first, camera_source)
+    dir = Pathname.new(activities.first).parent
+    check_file(errors, "RenderForegroundService.kt", dir / "RenderForegroundService.kt",
+      read(APP / "platform/android/RenderForegroundService.kt"))
+    check_file(errors, "ProVideo.kt", dir / "ProVideo.kt",
+      read(APP / "platform/android/ProVideo.kt"))
+  end
+  notices = android / "src/main/assets/LibRaw"
+  %w[COPYRIGHT LICENSE.CDDL LICENSE.LGPL].each do |name|
+    check_file(errors, "LibRaw notice #{name}", notices / name,
+      read(APP.parent / "mobile/vendor/libraw-src" / name))
+  end
+  gradle = android / "build.gradle.kts"
+  if File.exist?(gradle.to_s)
+    s = File.read(gradle.to_s)
+    ["// HDRer native integration", "src/main/cpp/CMakeLists.txt",
+     "-DOpenCV_DIR=", "minSdk = 26"].each do |marker|
+      errors << "build.gradle.kts is missing #{marker.inspect}" unless s.include?(marker)
+    end
+    if ENV["HDRER_ANDROID_RELEASE"] == "1" && !s.include?('applicationId = "com.hdrer.hdrer_studio.release"')
+      errors << "build.gradle.kts is missing release applicationId configuration"
+    end
+  else
+    errors << "Android Gradle file is missing: #{gradle}"
+  end
+  cpp = android / "src/main/cpp/CMakeLists.txt"
+  expected_cpp = read(APP / "platform/android/CMakeLists.txt").gsub("../../../../../core", "../../../../../../core")
+  check_file(errors, "Android native CMakeLists.txt", cpp, expected_cpp)
+end
+
+def check_ios(errors)
+  runner = APP / "ios"
+  unless Dir.exist?((runner / "Runner").to_s)
+    puts "iOS Runner project not present; generated-file drift check skipped."
+    return false
+  end
+  info = runner / "Runner/Info.plist"
+  if File.exist?(info.to_s)
+    document = REXML::Document.new(File.read(info.to_s))
+    dict = document.elements["plist/dict"]
+    if dict.nil?
+      errors << "Invalid iOS Info.plist"
+    else
+      { "NSCameraUsageDescription" => "Capture photos, exposure brackets and local videos.",
+        "NSMicrophoneUsageDescription" => "Record microphone audio in videos when you enable audio." }.each do |key, value|
+        key_node = dict.elements.to_a.find { |node| node.name == "key" && node.text == key }
+        value_node = key_node&.next_element
+        unless key_node && value_node && value_node.text == value
+          errors << "Info.plist #{key} is missing or differs from configure.rb"
+        end
+      end
+    end
+  else
+    errors << "Info.plist is missing: #{info}"
+  end
+  delegate = runner / "Runner/AppDelegate.swift"
+  if File.exist?(delegate.to_s)
+    source = File.read(delegate.to_s)
+    camera = File.read((APP / "platform/ios/ProCamera.swift").to_s)
+    video = File.read((APP / "platform/ios/ProVideo.swift").to_s)
+    errors << "AppDelegate.swift is missing ProCameraFactory registration" unless source.include?("ProCameraFactory.install(")
+    errors << "AppDelegate.swift does not contain the current ProCamera.swift" unless source.include?(camera)
+    errors << "AppDelegate.swift does not contain the current ProVideo.swift" unless source.include?(video)
+  else
+    errors << "AppDelegate.swift is missing: #{delegate}"
+  end
+  podfile = runner / "Podfile"
+  if File.exist?(podfile.to_s)
+    s = File.read(podfile.to_s)
+    errors << "Podfile is missing HDRerCore local pod" unless s.include?("pod 'HDRerCore', :path => '../..'")
+    errors << "Podfile is missing iOS 16 deployment target" unless s.include?("platform :ios, '16.0'")
+  else
+    errors << "Podfile is missing: #{podfile}"
+  end
+  xcconfigs = Dir.glob((runner / "Flutter/*.xcconfig").to_s).reject { |p| File.basename(p) == "Generated.xcconfig" }
+  errors << "No Flutter xcconfig files found for FFI export flags" if xcconfigs.empty?
+  xcconfigs.each do |path|
+    s = File.read(path)
+    unless s.include?("// HDRer FFI exports") && s.include?("hdrer_core_abi_version")
+      errors << "#{path} is missing HDRer FFI export flags"
+    end
+  end
+  true
+end
+
 case PLATFORM
 when "android"
   android = APP / "android/app"
+  if CHECK
+    errors = []
+    check_android(errors, android)
+    abort errors.join("\n") unless errors.empty?
+    puts "Android generated files are in sync."
+    exit 0
+  end
   manifest = android / "src/main/AndroidManifest.xml"
   xml = read(manifest)
   if !xml.include?("android.permission.CAMERA")
@@ -103,6 +232,13 @@ when "android"
 
 when "ios"
   runner = APP / "ios"
+  if CHECK
+    errors = []
+    checked = check_ios(errors)
+    abort errors.join("\n") unless errors.empty?
+    puts "iOS generated files are in sync." if checked
+    exit 0
+  end
   info = runner / "Runner/Info.plist"
   document = REXML::Document.new(read(info))
   dict = document.elements["plist/dict"] or raise "Invalid generated Info.plist"
@@ -159,6 +295,11 @@ when "ios"
     hdrer_analyze_paths hdrer_raw_version_v1 hdrer_raw_preview_v1 hdrer_editor_v1
     hdrer_project_export_v1 hdrer_project_export_v2 hdrer_project_view_v1 hdrer_project_view_v2
     hdrer_project_view_v3 hdrer_project_gpu_proof_v1 hdrer_project_inspect_v1 hdrer_project_source_info_v1
+    hdrer_project_run_v2 hdrer_cancel_token_create hdrer_cancel_token_cancel
+    hdrer_cancel_token_cancelled hdrer_cancel_token_destroy
+    hdrer_rgbe_writer_open_v2 hdrer_rgbe_reader_metadata
+    hdrer_ultra_hdr_gainmap_v1 hdrer_ultra_hdr_xmp_v1 hdrer_semantic_proxy_v1
+    hdrer_dng_write_wire hdrer_gyro_prior_v1 hdrer_register_pair_gyro_v1
   ]
   flags = symbols.map { |symbol| "-Wl,-u,_#{symbol} -Wl,-exported_symbol,_#{symbol}" }.join(" ")
   Dir.glob((runner / "Flutter/*.xcconfig").to_s).each do |path|
@@ -169,5 +310,5 @@ when "ios"
     end
   end
 else
-  abort "Usage: ruby configure.rb android|ios"
+  abort "Usage: ruby configure.rb android|ios [--check]"
 end

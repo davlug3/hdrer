@@ -10,7 +10,9 @@ void main() {
     'output space and transfer options prohibit invalid HDR combinations',
     () {
       expect(OutputSpace.values.length, 6);
-      expect(ToneOperator.values.length, 6);
+      expect(ToneOperator.values.length, 8);
+      expect(ToneOperator.agx.label, 'AgX');
+      expect(ToneOperator.acesRrtodt.label, 'ACES RRT/ODT');
       for (final space in OutputSpace.values) {
         expect(space.transfers, contains(OutputTransfer.linear));
         expect(

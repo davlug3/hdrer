@@ -65,18 +65,20 @@ std::vector<std::array<double,3>> overlap_gains(const std::vector<ProjectedProxy
 // Confidence-gated local patch registration. Each control must be textured,
 // unique, significantly improve NCC, and agree with neighboring controls.
 // Unobserved regions remain at the global solution.
-hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,double scale){
+hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,double scale,unsigned* attempted,unsigned* rejected){
     hdrer::WarpField f;f.scale=scale;f.step=24;
     f.cols=uint32_t((a.gray.cols+23)/24+1);f.rows=uint32_t((a.gray.rows+23)/24+1);
     f.nodes.resize(size_t(f.cols)*f.rows);
     std::vector<uint8_t> good(f.nodes.size());
     constexpr int radius=10,search=4,r=radius+search;
+    unsigned tried=0;
     for(unsigned y=1;y+1<f.rows;++y)for(unsigned x=1;x+1<f.cols;++x){
         int cx=int(x*24),cy=int(y*24);
         if(cx-r<0||cy-r<0||cx+r>=a.gray.cols||cy+r>=a.gray.rows)continue;
         cv::Rect patch(cx-radius,cy-radius,2*radius+1,2*radius+1),window(cx-r,cy-r,2*r+1,2*r+1);
         if(cv::countNonZero(a.mask(window))!=window.area()||cv::countNonZero(b.mask(window))!=window.area())continue;
         cv::Scalar m,sd;cv::meanStdDev(a.gray(patch),m,sd);if(sd[0]<.08)continue;
+        ++tried;
         cv::Mat corr;cv::matchTemplate(b.gray(window),a.gray(patch),corr,cv::TM_CCOEFF_NORMED);
         double score;cv::Point peak;cv::minMaxLoc(corr,nullptr,&score,nullptr,&peak);
         double base=corr.at<float>(search,search);
@@ -110,6 +112,8 @@ hdrer::WarpField overlap_mesh(const ProjectedProxy& a,const ProjectedProxy& b,do
             std::hypot(f.nodes[j][0]-f.nodes[k][0],f.nodes[j][1]-f.nodes[k][1])<=1.5)++support;
         if(support<1)accepted[j]=0;else ++count;
     }
+    if(attempted)*attempted=tried;
+    if(rejected)*rejected=tried>uint32_t(count)?tried-uint32_t(count):0u;
     if(count<3){f.nodes.clear();return f;}
     // Estimate a row-dependent affine residual when support spans a broad
     // portion of the image. This can regularize small rolling-shutter-like

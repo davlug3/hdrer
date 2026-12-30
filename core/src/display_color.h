@@ -93,6 +93,31 @@ inline double tone(double x,double peak,double local,int method){
     case 3:{auto h=[](double v){return ((v*(.15*v+.05)+.004)/(v*(.15*v+.5)+.06))-.02/.3;};return h(x)/h(11.2);}
     case 4:return x*(2.51*x+.03)/(x*(2.43*x+.59)+.14);
     case 5:{double v=x/std::sqrt(local+.01);return v/(1+v);}
+    // AgX-style log2 sigmoid (default contrast) on scene luminance. Scalar
+    // luminance path preserves the existing chroma-ratio render contract; the
+    // per-channel inset/outset matrix transform remains a GPU-proof option.
+    case 6:{
+        // AgX-style log2 sigmoid: scene luminance is mapped over
+        // [-12.47393, 4.026069] EV through a renormalized logistic curve
+        // (endpoints exactly 0 and 1). This is the scalar-luminance form;
+        // the full AgX inset/outset matrix transform is not claimed here.
+        const double min_ev=-12.47393,max_ev=4.026069;
+        const double log_v=std::log2(std::max(x,1e-10));
+        const double t=clamp((log_v-min_ev)/(max_ev-min_ev));
+        const double k=12.0, mid=0.5;
+        auto logistic=[&](double u){return 1.0/(1.0+std::exp(-k*(u-mid)));};
+        const double lo=logistic(0.0),hi=logistic(1.0);
+        return clamp((logistic(t)-lo)/std::max(1e-12,hi-lo));
+    }
+    // ACES fitted RRT+ODT (Stephen Hill fit). For neutral Rec.709 input the
+    // ACES input/output matrix row sums are unity, so the scalar luminance
+    // curve equals the fitted transform; gamut mapping still runs afterwards.
+    case 7:{
+        auto fit=[](double v){
+            return (v*(v+0.0245786)-0.000090537)/(v*(0.983729*v+0.432951)+0.238081);
+        };
+        return clamp(fit(std::max(0.,x)));
+    }
     default:throw std::runtime_error("Invalid tone operator");
     }
 }

@@ -168,11 +168,20 @@ extern "C" hdrer_status hdrer_photo_exposure_schedule(const hdrer_photo_info* in
         if((b.present&required)!=required||!b.make[0]||!b.model[0]||
            !std::isfinite(b.seconds)||!std::isfinite(b.iso)||!std::isfinite(b.f_number)||
            b.seconds<=0||b.seconds>std::numeric_limits<float>::max()||float(b.seconds)<=0||b.iso<=0||b.f_number<=0||
-           a.iso!=b.iso||a.f_number!=b.f_number||
+           a.f_number!=b.f_number||
            std::strncmp(a.make,b.make,sizeof(a.make))||std::strncmp(a.model,b.model,sizeof(a.model)))return HDRER_INVALID_ARGUMENT;
         for(uint32_t bit:{HDRER_EXIF_LENS,HDRER_EXIF_FOCAL,HDRER_EXIF_WB,HDRER_EXIF_COLOR})
             if(!equal_tag(a,b,bit))return HDRER_INVALID_ARGUMENT;
     }
-    for(size_t i=0;i<count;++i)seconds[i]=float(info[i].seconds);
+    // Exposure schedule is ISO-normalized relative exposure (seconds *
+    // ISO/100) so brackets with varying ISO normalize scene-linear radiance
+    // correctly; alignment separately uses raw seconds + ISO metadata.
+    for(size_t i=0;i<count;++i){
+        const double exposure=double(info[i].seconds)*double(info[i].iso)/100.0;
+        if(!std::isfinite(exposure)||exposure<=0||float(exposure)<=0||
+           float(exposure)>std::numeric_limits<float>::max())
+            return HDRER_INVALID_ARGUMENT;
+        seconds[i]=float(exposure);
+    }
     return HDRER_OK;
 }

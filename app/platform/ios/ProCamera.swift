@@ -1,4 +1,6 @@
 import AVFoundation
+import CoreMedia
+import CoreMotion
 import Darwin
 import UIKit
 import ImageIO
@@ -73,10 +75,40 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     private var completion: FlutterResult?
     private var folder: URL?
     private var files: [String] = []
+    private var writtenURLs: [URL] = []
+    private var usedSlots = Set<Int>()
+    private var usedResolvedIDs = Set<Int64>()
     private var expected = 0
     private var captureFormat = "dng"
     private var automaticExposure = false
     private var requestedZoom: CGFloat = 1
+    private var requestedOis = false
+    private var lensStabilizationSupported = false
+    private var lensStabilizationEnabled = false
+    private struct PlannedFrame {
+        let durationNs: Int64
+        let iso: Float
+        let biasing: Float
+        let bracketEv: Double?
+    }
+    private var plannedFrames: [PlannedFrame] = []
+
+    // Gyroscope ring in seconds/rad-s (CoreMotion hardware timestamps), exposed
+    // per capture as nanosecond samples on the same uptime clock as photo.timestamp.
+    private let motion = CMMotionManager()
+    private let motionQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "hdrer.camera.gyro"
+        q.maxConcurrentOperationCount = 1
+        q.qualityOfService = .userInteractive
+        return q
+    }()
+    private let gyroLock = NSLock()
+    private var gyroTimes = [Double](repeating: 0, count: 4096)
+    private var gyroRates = [Double](repeating: 0, count: 4096 * 3)
+    private var gyroHead = 0
+    private var gyroCount = 0
+    private var gyroRunning = false
     private func maxZoom(_ device: AVCaptureDevice) -> CGFloat {
         guard captureFormat == "jpg", device.minAvailableVideoZoomFactor <= 1 else { return 1 }
         return max(1, min(device.maxAvailableVideoZoomFactor, device.activeFormat.videoMaxZoomFactor))
@@ -84,6 +116,82 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     private func cameras() -> [AVCaptureDevice] {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
             mediaType: .video, position: .back).devices
+    }
+
+    private func startGyro() {
+        guard motion.isGyroAvailable, !gyroRunning else { return }
+        gyroRunning = true
+        motion.gyroUpdateInterval = 1.0 / 200.0
+        motion.startGyroUpdates(to: motionQueue) { [weak self] data, _ in
+            guard let self = self, let data = data else { return }
+            let t = data.timestamp
+            let rate = data.rotationRate
+            self.gyroLock.lock()
+            self.gyroTimes[self.gyroHead] = t
+            self.gyroRates[self.gyroHead * 3] = rate.x
+            self.gyroRates[self.gyroHead * 3 + 1] = rate.y
+            self.gyroRates[self.gyroHead * 3 + 2] = rate.z
+            self.gyroHead = (self.gyroHead + 1) % self.gyroTimes.count
+            if self.gyroCount < self.gyroTimes.count { self.gyroCount += 1 }
+            self.gyroLock.unlock()
+        }
+    }
+
+    private func stopGyro() {
+        guard gyroRunning else { return }
+        gyroRunning = false
+        motion.stopGyroUpdates()
+    }
+
+    private func gyroWindow(startNs: Int64, endNs: Int64) -> [String: Any] {
+        var samples: [[Any]] = []
+        gyroLock.lock()
+        let capacity = gyroTimes.count
+        let oldest = (gyroHead - gyroCount + capacity) % capacity
+        for i in 0..<gyroCount {
+            let idx = (oldest + i) % capacity
+            let tNs = Int64((gyroTimes[idx] * 1_000_000_000.0).rounded())
+            if tNs >= startNs && tNs <= endNs {
+                if samples.count >= 512 { break }
+                samples.append([tNs, gyroRates[idx * 3], gyroRates[idx * 3 + 1], gyroRates[idx * 3 + 2]])
+            }
+        }
+        gyroLock.unlock()
+        return [
+            "available": motion.isGyroAvailable && gyroRunning,
+            "source": "core-motion-gyro",
+            "windowStartNs": startNs,
+            "windowEndNs": endNs,
+            "samples": samples
+        ]
+    }
+
+    private func jsonSafe(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (key, item) in dict { out[key] = jsonSafe(item) }
+            return out
+        }
+        if let dict = value as? [AnyHashable: Any] {
+            var out: [String: Any] = [:]
+            for (key, item) in dict { out[String(describing: key)] = jsonSafe(item) }
+            return out
+        }
+        if let array = value as? [Any] { return array.map { jsonSafe($0) } }
+        if let data = value as? Data {
+            return ["bytes": data.count, "base64": data.base64EncodedString()]
+        }
+        if let number = value as? NSNumber {
+            let d = number.doubleValue
+            return d.isFinite ? number : String(describing: d)
+        }
+        if let string = value as? String { return string }
+        if value is NSNull { return NSNull() }
+        if let date = value as? Date {
+            let formatter = ISO8601DateFormatter()
+            return formatter.string(from: date)
+        }
+        return String(describing: value)
     }
 
     init(_ frame: CGRect, _ channel: FlutterMethodChannel) {
@@ -160,6 +268,7 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     func view() -> UIView { finder }
     deinit {
         channel.setMethodCallHandler(nil)
+        motion.stopGyroUpdates()
         let active = session
         queue.async { if active.isRunning { active.stopRunning() } }
     }
@@ -168,7 +277,12 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
     }
     private func stop() {
         closed = true
-        if let reply = completion { completion = nil; error(reply, "Capture interrupted.") }
+        stopGyro()
+        if let reply = completion {
+            completion = nil
+            cleanupCaptureFiles()
+            error(reply, "Capture interrupted.")
+        }
         analysisOutput.setSampleBufferDelegate(nil, queue: nil)
         if session.isRunning { session.stopRunning() }
     }
@@ -213,12 +327,15 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             stop()
             error(reply, "Selected lens cannot capture the requested manual format. You can still import files."); return
         }
+        startGyro()
+        lensStabilizationSupported = output.isLensStabilizationDuringBracketedCaptureSupported
         camera = device
         raw = captureFormat == "dng" ? pixel : 0
         DispatchQueue.main.async { self.finder.setNeedsLayout() }
         let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
         let values: [String: Any] = [
             "schemaVersion": 1,
+            "sidecarSchema": 2,
             "platform": "ios",
             "captureFormat": captureFormat,
             "session": [
@@ -239,7 +356,13 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             "maxNs": Int64(floor(format.maxExposureDuration.seconds * 1e9)),
             "maxFrames": min(7, output.maxBracketedCapturePhotoCount),
             "focus": device.isLockingFocusWithCustomLensPositionSupported,
-            "focusBracket": false, "ois": false, "maxZoom": Double(maxZoom(device)),
+            "focusBracket": false,
+            "rawBurst": pixel != nil && output.maxBracketedCapturePhotoCount >= 2,
+            "zeroShutterLag": false,
+            "ois": lensStabilizationSupported,
+            "gyro": motion.isGyroAvailable,
+            "rollingShutterSkewNs": NSNull(),
+            "maxZoom": Double(maxZoom(device)),
             "camera": device.localizedName,
             "autoExposure": device.isExposureModeSupported(.continuousAutoExposure),
             "evMin": Int(ceil(device.minExposureTargetBias * 10)),
@@ -270,17 +393,22 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         }
         guard valid(ns) else { error(reply, "Invalid exposure."); return }
         let automatic = args["autoExposure"] as? Bool ?? false
-        let bias = Float((args["evIndex"] as? NSNumber)?.intValue ?? 0) / 10
+        let biasIndex = (args["evIndex"] as? NSNumber)?.intValue ?? 0
+        let bias = Float(biasIndex) / 10
+        let wantOis = args["ois"] as? Bool ?? false
         guard (!automatic || device.isExposureModeSupported(.continuousAutoExposure)),
               bias >= device.minExposureTargetBias, bias <= device.maxExposureTargetBias,
               automatic || bias == 0 else { error(reply, "Invalid automatic exposure configuration."); return }
+        guard !wantOis || lensStabilizationSupported else {
+            error(reply, "Optical stabilization is unavailable for this capture format."); return
+        }
         let kelvin = (args["kelvin"] as? NSNumber)?.floatValue
         let tint = (args["tint"] as? NSNumber)?.floatValue ?? 0
         let wbLock = args["awbLock"] as? Bool ?? false
         let torch = args["torch"] as? Bool ?? false
         let zoom = CGFloat((args["zoom"] as? NSNumber)?.doubleValue ?? 1)
         guard zoom.isFinite, zoom >= 1, zoom <= maxZoom(device),
-              args["focusPositions"] == nil, args["ois"] as? Bool != true else {
+              args["focusPositions"] == nil else {
             error(reply, "Requested zoom, focus bracket or OIS setting is unsupported."); return
         }
         guard !torch || (device.hasTorch && device.isTorchAvailable && device.isTorchModeSupported(.on)),
@@ -350,6 +478,10 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
               isos.allSatisfy({ $0 >= device.activeFormat.minISO && $0 <= device.activeFormat.maxISO }) else {
             error(reply, "ISO sequence outside camera range."); return
         }
+        let evs = (args["bracketEv"] as? [NSNumber])?.map { $0.doubleValue }
+        guard evs == nil || (evs!.count == times.count && evs!.allSatisfy { $0.isFinite }) else {
+            error(reply, "Bracket EV count mismatch."); return
+        }
         let settings: AVCapturePhotoSettings
         if automatic {
             settings = captureFormat == "dng" ? AVCapturePhotoSettings(rawPixelFormatType: pixel) : AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
@@ -361,6 +493,17 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             settings = AVCapturePhotoBracketSettings(rawPixelFormatType: pixel,
                 processedFormat: captureFormat == "dng" ? nil : [AVVideoCodecKey: AVVideoCodecType.jpeg], bracketedSettings: bracket)
         }
+        if wantOis && automatic {
+            error(reply, "Optical stabilization requires a manual exposure bracket; automatic exposure captures cannot enable it.")
+            return
+        }
+        var stabilizationEnabled = false
+        if wantOis, let bracketSettings = settings as? AVCapturePhotoBracketSettings {
+            // Only enable lens stabilization when the caller requested it and
+            // the active format supports it (validated above).
+            bracketSettings.isLensStabilizationEnabled = true
+            stabilizationEnabled = bracketSettings.isLensStabilizationEnabled
+        }
         if #available(iOS 16.0, *) {
             settings.maxPhotoDimensions = output.maxPhotoDimensions
         }
@@ -371,7 +514,16 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         expected = times.count
         automaticExposure = automatic
         requestedZoom = zoom
+        requestedOis = wantOis
+        lensStabilizationEnabled = stabilizationEnabled
+        plannedFrames = times.enumerated().map { index, value in
+            PlannedFrame(durationNs: value.int64Value, iso: isos[index], biasing: bias,
+                         bracketEv: evs?[index] ?? (times.count > 1 ? log2(Double(value.int64Value) / Double(times[0].int64Value)) : nil))
+        }
         files.removeAll()
+        writtenURLs.removeAll()
+        usedSlots.removeAll()
+        usedResolvedIDs.removeAll()
         folder = target
         output.capturePhoto(with: settings, delegate: self)
     }
@@ -425,26 +577,161 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
         analysisLock.unlock()
     }
 
+    private func cleanupCaptureFiles() {
+        let fm = FileManager.default
+        for url in writtenURLs {
+            try? fm.removeItem(at: url)
+            try? fm.removeItem(at: url.deletingPathExtension().appendingPathExtension("json"))
+        }
+        writtenURLs.removeAll()
+        files.removeAll()
+        usedSlots.removeAll()
+        usedResolvedIDs.removeAll()
+    }
+
+    private func writeDurableAtomic(_ data: Data, to url: URL) throws {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: url.path) else {
+            throw NSError(domain: "HDRer", code: 17,
+                          userInfo: [NSLocalizedDescriptionKey: "Capture already exists; refusing to overwrite."])
+        }
+        let part = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).part")
+        defer { try? fm.removeItem(at: part) }
+        try data.write(to: part, options: [])
+        let handle = try FileHandle(forWritingTo: part)
+        try handle.synchronize()
+        try handle.close()
+        guard !fm.fileExists(atPath: url.path) else {
+            throw NSError(domain: "HDRer", code: 17,
+                          userInfo: [NSLocalizedDescriptionKey: "Capture already exists; refusing to overwrite."])
+        }
+        try fm.moveItem(at: part, to: url)
+    }
+
+    private func slotIndex(for photo: AVCapturePhoto) -> Int? {
+        if expected <= 1 { return usedSlots.contains(0) ? nil : 0 }
+        let brackets = photo.resolvedSettings.bracketedSettings
+        let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        var actualSeconds: Double?
+        if let t = exif?[kCGImagePropertyExifExposureTime as String] as? NSNumber, t.doubleValue > 0 {
+            actualSeconds = t.doubleValue
+        }
+        var actualIso: Float?
+        if let arr = exif?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber], let first = arr.first {
+            actualIso = first.floatValue
+        }
+        var candidates: [(Int, Double)] = []
+        if brackets.count == 1, let first = brackets.first {
+            if let manual = first as? AVCaptureManualExposureBracketedStillImageSettings {
+                let wantedSeconds = manual.exposureDuration.seconds
+                let wantedIso = manual.iso
+                for (i, plan) in plannedFrames.enumerated() where !usedSlots.contains(i) {
+                    let dt = abs(Double(plan.durationNs) / 1e9 - wantedSeconds)
+                    let di = abs(plan.iso - wantedIso)
+                    candidates.append((i, dt + Double(di) * 1e-6))
+                }
+            } else if let auto = first as? AVCaptureAutoExposureBracketedStillImageSettings {
+                for (i, plan) in plannedFrames.enumerated() where !usedSlots.contains(i) {
+                    candidates.append((i, Double(abs(plan.biasing - auto.exposureTargetBias))))
+                }
+            }
+        }
+        if candidates.isEmpty, let seconds = actualSeconds {
+            for (i, plan) in plannedFrames.enumerated() where !usedSlots.contains(i) {
+                let dt = abs(Double(plan.durationNs) / 1e9 - seconds)
+                let isoPenalty = actualIso.map { Double(abs(plan.iso - $0)) * 1e-6 } ?? 0
+                candidates.append((i, dt + isoPenalty))
+            }
+        }
+        let best: (Int, Double)? = candidates.min(by: { $0.1 < $1.1 }) ??
+            plannedFrames.indices.first(where: { !usedSlots.contains($0) }).map { ($0, 0.0) }
+        return best?.0
+    }
+
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
                      error: Error?) {
         queue.async {
             guard let reply = self.completion, let dest = self.folder else { return }
-            guard error == nil, photo.isRawPhoto == (self.captureFormat == "dng"), let data = photo.fileDataRepresentation(), !data.isEmpty else {
+            guard error == nil, photo.isRawPhoto == (self.captureFormat == "dng"),
+                  let data = photo.fileDataRepresentation(), !data.isEmpty else {
                 self.completion = nil
+                self.cleanupCaptureFiles()
                 self.error(reply, error?.localizedDescription ?? "Missing requested photo output.")
                 return
             }
-            let url = dest.appendingPathComponent("frame-\(self.files.count + 1).\(self.captureFormat)")
+            let resolvedID = photo.resolvedSettings.uniqueID
+            guard !self.usedResolvedIDs.contains(resolvedID) else {
+                self.completion = nil
+                self.cleanupCaptureFiles()
+                self.error(reply, "Duplicate resolved photo identifier in bracket.")
+                return
+            }
+            guard let slot = self.slotIndex(for: photo) else {
+                self.completion = nil
+                self.cleanupCaptureFiles()
+                self.error(reply, "Could not map bracket photo to a deterministic slot.")
+                return
+            }
+            self.usedResolvedIDs.insert(resolvedID)
+            self.usedSlots.insert(slot)
+            let url = dest.appendingPathComponent("frame-\(slot + 1).\(self.captureFormat)")
             do {
-                try data.write(to: url, options: .withoutOverwriting)
+                try self.writeDurableAtomic(data, to: url)
+                self.writtenURLs.append(url)
+                let plan: PlannedFrame? = self.plannedFrames.indices.contains(slot) ? self.plannedFrames[slot] : nil
+                let timestampNs: Int64? = photo.timestamp.isValid && photo.timestamp.seconds.isFinite
+                    ? Int64((photo.timestamp.seconds * 1_000_000_000.0).rounded()) : nil
+                let skewNs: Int64 = 0
+                let gyroStart = (timestampNs ?? 0) - 5_000_000
+                let gyroEnd = (timestampNs ?? 0) + skewNs + 5_000_000
+                var resolved: [String: Any] = [
+                    "uniqueID": Int(photo.resolvedSettings.uniqueID),
+                    "expectedPhotoCount": photo.resolvedSettings.expectedPhotoCount
+                ]
+                if #available(iOS 16.0, *) {
+                    resolved["width"] = Int(photo.resolvedSettings.photoDimensions.width)
+                    resolved["height"] = Int(photo.resolvedSettings.photoDimensions.height)
+                }
+                let bracketsJson: [[String: Any]] = photo.resolvedSettings.bracketedSettings.map { setting in
+                    if let manual = setting as? AVCaptureManualExposureBracketedStillImageSettings {
+                        return ["type": "manual", "exposureSeconds": manual.exposureDuration.seconds,
+                                "iso": Double(manual.iso)]
+                    } else if let auto = setting as? AVCaptureAutoExposureBracketedStillImageSettings {
+                        return ["type": "auto", "exposureTargetBias": Double(auto.exposureTargetBias)]
+                    }
+                    return ["type": "unknown"]
+                }
                 var record: [String: Any] = [
-                    "schema": 1, "file": url.lastPathComponent,
+                    "schema": 2,
+                    "file": url.lastPathComponent,
+                    "format": self.captureFormat,
+                    "bracketIndex": slot,
+                    "bracketEv": plan?.bracketEv.map { $0 as Any } ?? NSNull(),
+                    "plannedExposureSeconds": plan.map { Double($0.durationNs) / 1e9 as Any } ?? NSNull(),
+                    "plannedIso": plan.map { Double($0.iso) as Any } ?? NSNull(),
                     "automaticExposure": self.automaticExposure,
-                    "requestedZoom": Double(self.requestedZoom)
+                    "requestedZoom": Double(self.requestedZoom),
+                    "requestedOis": self.requestedOis,
+                    "lensStabilizationSupported": self.lensStabilizationSupported,
+                    "lensStabilizationEnabled": self.lensStabilizationEnabled,
+                    "isRawPhoto": photo.isRawPhoto,
+                    "sensorTimestampNs": timestampNs.map { $0 as Any } ?? NSNull(),
+                    "photoTimestampSeconds": (photo.timestamp.isValid ? photo.timestamp.seconds as Any : NSNull()),
+                    "rollingShutterSkewNs": NSNull(),
+                    "resolvedSettings": resolved,
+                    "bracketedSettings": bracketsJson,
+                    "gyro": self.gyroWindow(startNs: gyroStart, endNs: gyroEnd)
                 ]
                 if let device = self.camera {
                     record["cameraId"] = device.uniqueID
                     record["deviceZoomAtCompletion"] = Double(device.videoZoomFactor)
+                    record["focusLensPosition"] = Double(device.lensPosition)
+                    record["actualWhiteBalanceGains"] = [
+                        Double(device.deviceWhiteBalanceGains.redGain),
+                        Double(device.deviceWhiteBalanceGains.greenGain),
+                        Double(device.deviceWhiteBalanceGains.blueGain)
+                    ]
                 }
                 if let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any] {
                     if let exposure = exif[kCGImagePropertyExifExposureTime as String] as? NSNumber {
@@ -459,12 +746,20 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                     if let timestamp = exif[kCGImagePropertyExifDateTimeOriginal as String] as? String {
                         record["dateTimeOriginal"] = timestamp
                     }
+                    if let focal = exif[kCGImagePropertyExifFocalLenIn35mmFilm as String] as? NSNumber {
+                        record["focalLength35mm"] = focal
+                    }
                 }
-                let meta = try JSONSerialization.data(withJSONObject: record)
-                try meta.write(to: url.deletingPathExtension().appendingPathExtension("json"), options: .withoutOverwriting)
+                if let dng = photo.metadata[kCGImagePropertyDNGDictionary as String] as? [String: Any] {
+                    record["dng"] = self.jsonSafe(dng)
+                }
+                let metaURL = url.deletingPathExtension().appendingPathExtension("json")
+                let meta = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+                try self.writeDurableAtomic(meta, to: metaURL)
                 self.files.append(url.path)
             } catch {
                 self.completion = nil
+                self.cleanupCaptureFiles()
                 self.error(reply, error.localizedDescription)
             }
         }
@@ -476,7 +771,10 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             guard let reply = self.completion else { return }
             self.completion = nil
             if error == nil && self.files.count == self.expected { reply(self.files) }
-            else { self.error(reply, error?.localizedDescription ?? "Incomplete RAW sequence.") }
+            else {
+                self.cleanupCaptureFiles()
+                self.error(reply, error?.localizedDescription ?? "Incomplete RAW sequence.")
+            }
         }
     }
 }

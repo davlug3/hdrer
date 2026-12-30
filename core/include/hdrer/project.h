@@ -72,6 +72,17 @@ hdrer_status hdrer_project_compact_v1(const char* root);
 typedef int (*hdrer_project_progress)(void* context,uint32_t done,uint32_t total);
 hdrer_status hdrer_project_completed(const char* root,uint32_t* completed);
 hdrer_status hdrer_project_run(const char* root,uint32_t stage,hdrer_project_progress progress,void* context);
+/* Atomic cancellation token. Thread-safe; cancel() may be called from any
+ * thread while a run is in progress. The token is checked at the same
+ * strip/tile checkpoints as the progress callback, and a cancelled run
+ * returns HDRER_CANCELLED without publishing its stage checkpoint. */
+typedef struct hdrer_cancel_token hdrer_cancel_token;
+hdrer_cancel_token* hdrer_cancel_token_create(void);
+void hdrer_cancel_token_cancel(hdrer_cancel_token* token);
+int hdrer_cancel_token_cancelled(const hdrer_cancel_token* token);
+void hdrer_cancel_token_destroy(hdrer_cancel_token* token);
+hdrer_status hdrer_project_run_v2(const char* root,uint32_t stage,
+    hdrer_project_progress progress,void* context,hdrer_cancel_token* token);
 /* Invalidate stage and later generated artifacts. Caller MUST confirm.
  * Does not delete inputs. A compacted registration resets from stage zero
  * when stage 0..2 is requested. Export previous results before resetting. */

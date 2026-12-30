@@ -281,9 +281,11 @@ def test(lib, root):
         run(direct, stage)
     assert (direct/'master/panorama.png').is_file()
     assert not (direct/'master/panorama.hdr').exists()
+    # Mixed ISO RAW brackets are valid; project times are ISO-normalized.
     dng(files[0], 1, iso=200)
+    mixed = root/'mixed-iso'
+    assert lib.hdrer_project_create(bytes(mixed),paths,3,2) == 0
     bad = root/'bad'
-    assert lib.hdrer_project_create(bytes(bad),paths,3,2) != 0 and not bad.exists()
     files[0].write_bytes(b'not a DNG')
     assert lib.hdrer_project_create(bytes(bad),paths,3,2) != 0 and not bad.exists()
     stack = root/'stack'

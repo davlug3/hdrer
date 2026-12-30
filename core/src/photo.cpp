@@ -1,4 +1,5 @@
 #include "hdrer/photo.h"
+#include "hdrer/gyro.h"
 #include "hdrer/codec.h"
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -8,6 +9,7 @@
 #include <opencv2/photo.hpp>
 #include <opencv2/video.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -136,60 +138,254 @@ extern "C" hdrer_status hdrer_photo_view(const hdrer_photo* photo,const uint8_t*
     return HDRER_OK;
 }
 extern "C" void hdrer_photo_close(hdrer_photo* photo){delete photo;}
+namespace {
+hdrer_status match_proxies(cv::Mat a,cv::Mat sa,cv::Mat b,cv::Mat sb,
+    double* transform,hdrer_registration_info* info){
+    auto sift=cv::SIFT::create(4000,3,.025);
+    std::vector<cv::KeyPoint> ka,kb;cv::Mat da,db;
+    sift->detectAndCompute(a,cv::noArray(),ka,da);sift->detectAndCompute(b,cv::noArray(),kb,db);
+    std::vector<int> ab,ba;
+    if(da.rows>=2&&db.rows>=2){rootsift(da);rootsift(db);ab=ratio_matches(da,db);ba=ratio_matches(db,da);}
+    std::vector<cv::Point2f> src,dst;
+    for(size_t i=0;i<ab.size();++i)if(ab[i]>=0&&ba[ab[i]]==int(i)){
+        src.push_back(ka[i].pt);dst.push_back(kb[ab[i]].pt);
+    }
+    cv::Mat best;hdrer_registration_info chosen{};double bestcost=std::numeric_limits<double>::infinity();
+    for(uint32_t model=1;src.size()>=16&&model<=3;++model){
+        cv::Mat H,mask;
+        if(model==1)H=cv::estimateAffinePartial2D(src,dst,mask,cv::RANSAC,2.);
+        if(model==2)H=cv::estimateAffine2D(src,dst,mask,cv::RANSAC,2.);
+        if(model==3)H=cv::findHomography(src,dst,cv::RANSAC,2.,mask);
+        if(H.empty()||mask.empty())continue;
+        H.convertTo(H,CV_64F);
+        if(model<3){cv::Mat full=cv::Mat::eye(3,3,CV_64F);H.copyTo(full.rowRange(0,2));H=full;}
+        if(!geometry_ok(H,a.size(),b.size()))continue;
+        std::vector<cv::Point2f> in_a,in_b,pred;
+        cv::perspectiveTransform(src,pred,H);
+        double cost=0;std::vector<float> errors;
+        for(size_t i=0;i<src.size();++i){
+            float e=float(cv::norm(pred[i]-dst[i]));cost+=std::min(e,8.f);
+            if(mask.ptr<uint8_t>()[i]){in_a.push_back(src[i]);in_b.push_back(dst[i]);errors.push_back(e);}
+        }
+        if(in_a.size()<14||in_a.size()*2<src.size())continue;
+        std::vector<cv::Point2f> hull_a,hull_b;cv::convexHull(in_a,hull_a);cv::convexHull(in_b,hull_b);
+        double coverage=std::min(cv::contourArea(hull_a)/double(a.total()),cv::contourArea(hull_b)/double(b.total()));
+        if(coverage<.06)continue;
+        cost=cost/src.size()+.1*(model-1);
+        if(cost<bestcost){
+            std::sort(errors.begin(),errors.end());
+            float median=(errors[(errors.size()-1)/2]+errors[errors.size()/2])*.5f;
+            best=H;bestcost=cost;chosen={model,uint32_t(errors.size()),median,float(coverage)};
+        }
+    }
+    if(best.empty()){
+        if(!phase_verified(a,b,best))return HDRER_NUMERIC_ERROR;
+        chosen={4,0,0,0};
+    }
+    cv::Mat H=sb.inv()*best*sa;H/=H.at<double>(2,2);
+    if(!cv::checkRange(H))return HDRER_NUMERIC_ERROR;
+    std::memcpy(transform,H.ptr<double>(),9*sizeof(double));if(info)*info=chosen;
+    return HDRER_OK;
+}
+cv::Mat exposure_proxy(const cv::Mat& im,double exposure_scale,cv::Mat& scale){
+    double ratio=std::min(1.,1400./std::max(im.rows,im.cols));
+    cv::Mat small;
+    if(ratio<1)cv::resize(im,small,cv::Size(std::max(1,int(std::round(im.cols*ratio))),
+        std::max(1,int(std::round(im.rows*ratio)))),0,0,cv::INTER_AREA);
+    else small=im;
+    static const std::array<float,256> decode=[]{
+        std::array<float,256> table{};
+        for(int i=0;i<256;++i){
+            const double v=i/255.;
+            table[size_t(i)]=float(v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4));
+        }
+        return table;
+    }();
+    cv::Mat gray(small.rows,small.cols,CV_32F);
+    const double range=std::log1p(16.*8.);
+    for(int y=0;y<small.rows;++y){
+        const auto* p=small.ptr<uint8_t>(y);
+        auto* g=gray.ptr<float>(y);
+        for(int x=0;x<small.cols;++x){
+            const double b=decode[p[size_t(x)*3]],gr=decode[p[size_t(x)*3+1]],r=decode[p[size_t(x)*3+2]];
+            const double lum=.0722*b+.7152*gr+.2126*r;
+            g[x]=float(std::log1p(std::max(0.,lum*exposure_scale))/range);
+        }
+    }
+    // Registration-only proxy: normalize the log range per frame so 8-bit
+    // quantization does not erase local contrast in low/high-key frames, then
+    // apply CLAHE. The exposure scale above is applied before this purely
+    // numerical normalization; the proxy is never used for rendered radiance.
+    if(!gray.empty()){
+        const size_t count=gray.total();
+        std::vector<float> values(gray.begin<float>(),gray.end<float>());
+        const size_t lo_index=count/100, hi_index=std::min(count-1,count*99/100);
+        std::nth_element(values.begin(),values.begin()+lo_index,values.end());
+        const float lo=values[lo_index];
+        std::nth_element(values.begin(),values.begin()+hi_index,values.end());
+        const float hi=values[hi_index];
+        const float inv=hi>lo?1.f/(hi-lo):0.f;
+        for(size_t i=0;i<count;++i)gray.ptr<float>()[i]=std::clamp((gray.ptr<float>()[i]-lo)*inv,0.f,1.f);
+    }
+    gray.convertTo(gray,CV_8U,255.0);
+    cv::createCLAHE(2.,cv::Size(8,8))->apply(gray,gray);
+    scale=cv::Mat(cv::Matx33d(double(gray.cols)/im.cols,0,0,0,double(gray.rows)/im.rows,0,0,0,1));
+    return gray;
+}
+}
 extern "C" hdrer_status hdrer_register_pair(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
     const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,double* transform,hdrer_registration_info* info){
     if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
     try{
         cv::Mat sa,sb,a=proxy(view(source,sw,sh,ss),sa),b=proxy(view(target,tw,th,ts),sb);
-        auto sift=cv::SIFT::create(4000,3,.025);
-        std::vector<cv::KeyPoint> ka,kb;cv::Mat da,db;
-        sift->detectAndCompute(a,cv::noArray(),ka,da);sift->detectAndCompute(b,cv::noArray(),kb,db);
-        std::vector<int> ab,ba;
-        if(da.rows>=2&&db.rows>=2){rootsift(da);rootsift(db);ab=ratio_matches(da,db);ba=ratio_matches(db,da);}
-        std::vector<cv::Point2f> src,dst;
-        for(size_t i=0;i<ab.size();++i)if(ab[i]>=0&&ba[ab[i]]==int(i)){
-            src.push_back(ka[i].pt);dst.push_back(kb[ab[i]].pt);
-        }
-        cv::Mat best;hdrer_registration_info chosen{};double bestcost=std::numeric_limits<double>::infinity();
-        for(uint32_t model=1;src.size()>=16&&model<=3;++model){
-            cv::Mat H,mask;
-            if(model==1)H=cv::estimateAffinePartial2D(src,dst,mask,cv::RANSAC,2.);
-            if(model==2)H=cv::estimateAffine2D(src,dst,mask,cv::RANSAC,2.);
-            if(model==3)H=cv::findHomography(src,dst,cv::RANSAC,2.,mask);
-            if(H.empty()||mask.empty())continue;
-            H.convertTo(H,CV_64F);
-            if(model<3){cv::Mat full=cv::Mat::eye(3,3,CV_64F);H.copyTo(full.rowRange(0,2));H=full;}
-            if(!geometry_ok(H,a.size(),b.size()))continue;
-            std::vector<cv::Point2f> in_a,in_b,pred;
-            cv::perspectiveTransform(src,pred,H);
-            double cost=0;std::vector<float> errors;
-            for(size_t i=0;i<src.size();++i){
-                float e=float(cv::norm(pred[i]-dst[i]));cost+=std::min(e,8.f);
-                if(mask.ptr<uint8_t>()[i]){in_a.push_back(src[i]);in_b.push_back(dst[i]);errors.push_back(e);}
-            }
-            if(in_a.size()<14||in_a.size()*2<src.size())continue;
-            std::vector<cv::Point2f> hull_a,hull_b;cv::convexHull(in_a,hull_a);cv::convexHull(in_b,hull_b);
-            double coverage=std::min(cv::contourArea(hull_a)/double(a.total()),cv::contourArea(hull_b)/double(b.total()));
-            if(coverage<.06)continue;
-            cost=cost/src.size()+.1*(model-1);
-            if(cost<bestcost){
-                std::sort(errors.begin(),errors.end());
-                float median=(errors[(errors.size()-1)/2]+errors[errors.size()/2])*.5f;
-                best=H;bestcost=cost;chosen={model,uint32_t(errors.size()),median,float(coverage)};
-            }
-        }
-        if(best.empty()){
-            if(!phase_verified(a,b,best))return HDRER_NUMERIC_ERROR;
-            chosen={4,0,0,0};
-        }
-        cv::Mat H=sb.inv()*best*sa;H/=H.at<double>(2,2);
-        if(!cv::checkRange(H))return HDRER_NUMERIC_ERROR;
-        std::memcpy(transform,H.ptr<double>(),9*sizeof(double));if(info)*info=chosen;
-        return HDRER_OK;
+        return match_proxies(a,sa,b,sb,transform,info);
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
+extern "C" hdrer_status hdrer_register_pair_exposed(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const hdrer_registration_exposure* source_exposure,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    const hdrer_registration_exposure* target_exposure,
+    double* transform,hdrer_registration_info* info){
+    if(!source||!target||!transform||!source_exposure||!target_exposure||
+       !size_ok(sw,sh,ss)||!size_ok(tw,th,ts))return HDRER_INVALID_ARGUMENT;
+    if(!std::isfinite(source_exposure->seconds)||source_exposure->seconds<=0||
+       !std::isfinite(source_exposure->iso)||source_exposure->iso<=0||
+       !std::isfinite(target_exposure->seconds)||target_exposure->seconds<=0||
+       !std::isfinite(target_exposure->iso)||target_exposure->iso<=0)
+        return HDRER_INVALID_ARGUMENT;
+    const double gain=(target_exposure->seconds*target_exposure->iso)/
+                      (source_exposure->seconds*source_exposure->iso);
+    if(!std::isfinite(gain)||gain<=0)return HDRER_INVALID_ARGUMENT;
+    try{
+        cv::Mat sa,sb;
+        cv::Mat a=exposure_proxy(view(source,sw,sh,ss),gain,sa);
+        cv::Mat b=exposure_proxy(view(target,tw,th,ts),1.,sb);
+        return match_proxies(a,sa,b,sb,transform,info);
     }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
     catch(...){return HDRER_NUMERIC_ERROR;}
 }
 
+extern "C" hdrer_status hdrer_register_pair_gyro_v1(
+    const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const hdrer_registration_exposure* source_exposure,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    const hdrer_registration_exposure* target_exposure,
+    const hdrer_registration_gyro_input* source_gyro,
+    const hdrer_registration_gyro_input* target_gyro,
+    double* transform,hdrer_registration_info* info,
+    hdrer_registration_gyro_report* gyro_report){
+    if(!source||!target||!transform||!size_ok(sw,sh,ss)||!size_ok(tw,th,ts))
+        return HDRER_INVALID_ARGUMENT;
+    if((source_exposure==nullptr)!=(target_exposure==nullptr))
+        return HDRER_INVALID_ARGUMENT;
+    if(source_exposure&&target_exposure){
+        if(!std::isfinite(source_exposure->seconds)||source_exposure->seconds<=0||
+           !std::isfinite(source_exposure->iso)||source_exposure->iso<=0||
+           !std::isfinite(target_exposure->seconds)||target_exposure->seconds<=0||
+           !std::isfinite(target_exposure->iso)||target_exposure->iso<=0)
+            return HDRER_INVALID_ARGUMENT;
+    }
+    if(gyro_report){
+        hdrer_registration_gyro_report r{};
+        *gyro_report=r;
+    }
+    try{
+        cv::Mat sa,sb,a,b;
+        if(source_exposure){
+            const double gain=(target_exposure->seconds*target_exposure->iso)/
+                              (source_exposure->seconds*source_exposure->iso);
+            if(!std::isfinite(gain)||gain<=0)return HDRER_INVALID_ARGUMENT;
+            a=exposure_proxy(view(source,sw,sh,ss),gain,sa);
+            b=exposure_proxy(view(target,tw,th,ts),1.,sb);
+        }else{
+            a=proxy(view(source,sw,sh,ss),sa);
+            b=proxy(view(target,tw,th,ts),sb);
+        }
+        const bool have_source_gyro=source_gyro&&source_gyro->sidecar&&source_gyro->samples;
+        const bool have_target_gyro=target_gyro&&target_gyro->sidecar&&target_gyro->samples;
+        if(have_source_gyro&&have_target_gyro){
+            hdrer_registration_gyro_report rep{};
+            const hdrer_gyro_sidecar& ssc=*source_gyro->sidecar;
+            const hdrer_gyro_sidecar& tsc=*target_gyro->sidecar;
+            const bool usable=ssc.available&&tsc.available&&
+                ssc.has_sensor_timestamp&&tsc.has_sensor_timestamp;
+            if(usable){
+                rep.available=1;
+                double focal_full=source_gyro->focal_px>0?source_gyro->focal_px:
+                    (target_gyro->focal_px>0?target_gyro->focal_px:0.);
+                if(!(focal_full>0)){
+                    focal_full=double(std::max(sw,sh));
+                    rep.focal_estimated=1;
+                }
+                rep.focal_px_used=focal_full;
+                // Scale focal length into each matching proxy.
+                const double sx=double(a.cols)/double(sw), sy=double(a.rows)/double(sh);
+                const double fax=focal_full*std::sqrt(sx*sy);
+                const double fbx=focal_full*(double(b.cols)/double(tw)+
+                    double(b.rows)/double(th))*.5;
+                cv::Mat ua,ub;
+                a.copyTo(ua);b.copyTo(ub);
+                const bool skew_source=ssc.has_rolling_shutter_skew;
+                const bool skew_target=tsc.has_rolling_shutter_skew;
+                size_t invalid_a=0,invalid_b=0;
+                std::vector<uint8_t> va(size_t(ua.rows)*ua.cols,0),vb(size_t(ub.rows)*ub.cols,0);
+                if(skew_source){
+                    cv::Mat out(ua.rows,ua.cols,CV_8UC3);
+                    if(hdrer_gyro_unwarp_bgr_v1(ua.data,uint32_t(ua.cols),uint32_t(ua.rows),
+                        ua.step,source_gyro->sidecar,source_gyro->samples,fax,
+                        out.data,out.step,va.data(),size_t(ua.cols),&invalid_a)==HDRER_OK)
+                        ua=out;
+                    else rep.applied=0;
+                }
+                if(skew_target){
+                    cv::Mat out(ub.rows,ub.cols,CV_8UC3);
+                    if(hdrer_gyro_unwarp_bgr_v1(ub.data,uint32_t(ub.cols),uint32_t(ub.rows),
+                        ub.step,target_gyro->sidecar,target_gyro->samples,fbx,
+                        out.data,out.step,vb.data(),size_t(ub.cols),&invalid_b)==HDRER_OK)
+                        ub=out;
+                }
+                if((skew_source&&invalid_a<size_t(ua.rows))||(skew_target&&invalid_b<size_t(ub.rows)))
+                    rep.applied=1;
+                // Replace proxies only for matching; scale matrices stay valid
+                // because unwarp preserves proxy dimensions.
+                a=ua;b=ub;
+                double rotation[3]{},prior_h[9]{};
+                if(hdrer_gyro_prior_v1(target_gyro->sidecar,target_gyro->samples,
+                    source_gyro->sidecar,source_gyro->samples,focal_full,
+                    sw,sh,rotation,prior_h)==HDRER_OK){
+                    for(int k=0;k<3;++k)rep.rotation_rad[k]=rotation[k];
+                    double H[9];
+                    hdrer_status st=match_proxies(a,sa,b,sb,H,info);
+                    if(st!=HDRER_OK){
+                        if(gyro_report)*gyro_report=rep;
+                        return st;
+                    }
+                    int consistent=0;
+                    double disc=0;
+                    const double threshold=std::max(12.0,0.04*double(std::min(sw,sh)));
+                    if(hdrer_gyro_verify_alignment_v1(prior_h,H,sw,sh,threshold,
+                        &consistent,&disc)==HDRER_OK){
+                        rep.prior_discrepancy_px=disc;
+                        rep.prior_verified=consistent?1:0;
+                        rep.divergent=consistent?0:1;
+                    }
+                    std::memcpy(transform,H,9*sizeof(double));
+                    if(gyro_report)*gyro_report=rep;
+                    return HDRER_OK;
+                }
+                // Prior unavailable: continue with unwarped proxies only.
+                rep.divergent=1;
+                hdrer_status st=match_proxies(a,sa,b,sb,transform,info);
+                if(gyro_report)*gyro_report=rep;
+                return st;
+            }
+            if(gyro_report)*gyro_report=rep;
+        }
+        return match_proxies(a,sa,b,sb,transform,info);
+    }catch(const std::bad_alloc&){return HDRER_OUT_OF_MEMORY;}
+    catch(...){return HDRER_NUMERIC_ERROR;}
+}
 // Common feature-based registration: detect, match, estimate geometry.
 // Returns HDRER_OK if a validated transform is found, HDRER_NUMERIC_ERROR otherwise.
 static hdrer_status feature_register(const cv::Mat& a,const cv::Mat& b,

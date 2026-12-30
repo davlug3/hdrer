@@ -71,13 +71,17 @@ int main(){
         require(near(encode(.1,4),.751827,1e-5));
         for(int t=0;t<6;++t)for(double v:{0.,.01,.1,.18,.5,1.})
             require(near(decode(encode(v,t),t),v,3e-5));
-        for(int method=0;method<6;++method){
+        for(int method=0;method<8;++method){
             double prev=-1;
             for(double x:{0.,.01,.1,.3,1.,2.,10.}){
                 double out=tone(x,10,.18,method);
                 require(std::isfinite(out)&&out>=prev-1e-9);prev=out;
             }
         }
+        require(tone(.18,10,.18,6)>0&&tone(.18,10,.18,6)<1);
+        require(tone(100.,100.,.18,6)>tone(.18,10,.18,6));
+        require(tone(.18,10,.18,7)>0&&tone(.18,10,.18,7)<1);
+        require(tone(100.,100.,.18,7)>tone(.18,10,.18,7));
         auto dir=std::filesystem::temp_directory_path()/("hdrer-color-"+std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directory(dir);
@@ -97,7 +101,7 @@ int main(){
         float key;check(hdrer_exposure_key(image.data(),mask.data(),w,h,w*3,w,&key));
         std::vector<uint16_t> old(image.size());
         check(hdrer_tone_u16(image.data(),mask.data(),mask.size(),key,0,old.data()));
-        for(int m=0;m<6;++m){
+        for(int m=0;m<8;++m){
             DisplayRender render(image.data(),mask.data(),w,h,true,m,0,0,0,nullptr);
             for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x){
                 auto rgb=render.pixel(x,y);
@@ -135,6 +139,16 @@ int main(){
         auto bytes=tif.str();require(bytes.substr(0,4)==std::string("II*\0",4));require(bytes.find("acsp")!=std::string::npos);
         std::ostringstream exr;write_exr(exr,image.data(),mask.data(),w,{0,0,w,h},5);
         require(exr.str().find("chromaticities")!=std::string::npos);
+        require(exr.str().find("whiteLuminance")!=std::string::npos);
+        std::ostringstream exr_half;write_exr(exr_half,image.data(),mask.data(),w,{0,0,w,h},5,true,1.f);
+        require(exr_half.str().find("whiteLuminance")!=std::string::npos);
+        // Half channel list pixel type 1 vs float pixel type 2; exact IEEE
+        // binary16 round-trip values and range rejection without clipping.
+        require(half_bits(1.f)==0x3c00u&&half_bits(.5f)==0x3800u&&
+                half_bits(-2.f)==0xc000u&&half_bits(0.f)==0u&&half_bits(65504.f)==0x7bffu);
+        bool half_rejected=false;
+        try{half_bits(65536.f);}catch(...){half_rejected=true;}
+        require(half_rejected);
         std::filesystem::remove_all(dir);
         std::cout<<"Display matrix round trips, transfer curves, LUT, legacy Reinhard parity, local operators, ICC/TIFF/EXR writers passed\n";
         return 0;

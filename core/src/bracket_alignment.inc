@@ -1,19 +1,45 @@
 // Confidence-gated local residual alignment inside a bracket. The global
 // homography remains authoritative where no mutually consistent patch exists.
 struct ProjectedProxy { cv::Mat color,mask,gray; };
-hdrer::WarpField overlap_mesh(const ProjectedProxy&,const ProjectedProxy&,double);
+hdrer::WarpField overlap_mesh(const ProjectedProxy&,const ProjectedProxy&,double,
+    unsigned* attempted=nullptr,unsigned* rejected=nullptr);
+
+// One shared coordinate convention: CV pixel-center mapping used by
+// cv::resize and warpPerspective. proxy = (full + .5) * s - .5.
+inline std::array<double,2> full_to_proxy(double x,double y,double sx,double sy){
+    return {(x+.5)*sx-.5,(y+.5)*sy-.5};
+}
+inline std::array<double,2> proxy_to_full(double x,double y,double sx,double sy){
+    return {(x+.5)/sx-.5,(y+.5)/sy-.5};
+}
 
 struct BracketWarp {
     hdrer::WarpField field;
     double sx=1,sy=1,strength=1;
     size_t controls=0;
+    bool unverifiable=false;
+    std::string status="no local residual requested";
     bool active() const {return !field.nodes.empty();}
     std::array<double,2> offset(double x,double y) const {
         if(!active())return {0,0};
-        auto d=field.offset((x+.5)*sx-1,(y+.5)*sy-1);
+        auto p=full_to_proxy(x,y,sx,sy);
+        auto d=field.offset(p[0],p[1]);
         return {strength*d[0]/sx,strength*d[1]/sy};
     }
+    std::string status_line() const {
+        return std::to_string(controls)+" supported local controls, "+
+            (unverifiable?"status UNVERIFIABLE: ":"status ")+
+            (active()?"local residual active: ":"global homography retained: ")+status;
+    }
 };
+inline std::string registration_line(const hdrer_registration_info& info){
+    std::string status=info.model==4?"status verified-phase-translation":
+        (info.model>=1&&info.model<=3&&info.inliers>=14?"status verified":
+         "status UNVERIFIABLE");
+    return std::to_string(info.inliers)+" inliers, median error "+
+        std::to_string(info.median_error_proxy_px)+" proxy px, model "+
+        std::to_string(info.model)+", "+status;
+}
 
 ProjectedProxy bracket_proxy(const cv::Mat& image,cv::Size size,const cv::Mat& usable){
     cv::Mat small;
@@ -34,7 +60,8 @@ ProjectedProxy bracket_proxy(const cv::Mat& image,cv::Size size,const cv::Mat& u
 
 cv::Matx33d proxy_scale(cv::Size original,cv::Size reduced){
     double x=double(reduced.width)/original.width,y=double(reduced.height)/original.height;
-    return {x,0,(x-1)*.5,0,y,(y-1)*.5,0,0,1};
+    auto t=full_to_proxy(0,0,x,y);
+    return {x,0,t[0],0,y,t[1],0,0,1};
 }
 
 BracketWarp estimate_bracket_warp(const cv::Mat& source,const cv::Mat& reference,
@@ -51,11 +78,61 @@ BracketWarp estimate_bracket_warp(const cv::Mat& source,const cv::Mat& reference
     cv::warpPerspective(b.gray,aligned.gray,P,rd,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
     cv::warpPerspective(b.mask,aligned.mask,P,rd,cv::INTER_LINEAR,cv::BORDER_CONSTANT);
     cv::compare(aligned.mask,255,aligned.mask,cv::CMP_EQ);
-    result.field=overlap_mesh(a,aligned,1.);
+    unsigned attempted=0,rejected=0;
+    result.field=overlap_mesh(a,aligned,1.,&attempted,&rejected);
     result.sx=double(rd.width)/reference.cols;
     result.sy=double(rd.height)/reference.rows;
     for(const auto& n:result.field.nodes)result.controls+=std::hypot(n[0],n[1])>1e-4;
-    if(result.controls<3)result.field.nodes.clear();
+    std::string problem;
+    if(attempted>=4&&rejected*2>attempted)
+        problem="coherent local tiles rejected "+std::to_string(rejected)+"/"+std::to_string(attempted)+" (>50%)";
+    if(problem.empty()&&result.controls<3){
+        result.field.nodes.clear();
+        result.status="insufficient supported local controls ("+
+            std::to_string(attempted)+" textured tiles attempted)";
+        return result;
+    }
+    if(problem.empty()&&result.active()){
+        // Jacobian determinant/anisotropy/strain bounds on the control grid.
+        const auto& f=result.field;
+        const double step=f.step;
+        double max_disp=0;
+        for(const auto& n:f.nodes)max_disp=std::max(max_disp,std::hypot(double(n[0]),double(n[1])));
+        if(max_disp>std::max(6.0,.03*std::min(rd.width,rd.height)))
+            problem="displacement outside handheld bound";
+        for(unsigned y=0;problem.empty()&&y+1<f.rows;++y)
+            for(unsigned x=0;problem.empty()&&x+1<f.cols;++x){
+                const size_t i=size_t(y)*f.cols+x,j=i+1,k=i+f.cols,m=k+1;
+                const auto nonzero=[&](size_t q){return f.nodes[q][0]!=0||f.nodes[q][1]!=0;};
+                if(!nonzero(i)||!nonzero(j)||!nonzero(k)||!nonzero(m))continue;
+                // Central differences on the node grid; offsets map full→proxy
+                // displacement of a unit proxy coordinate delta.
+                const double ux=(double(f.nodes[j][0])-double(f.nodes[i][0]))/step;
+                const double uy=(double(f.nodes[j][1])-double(f.nodes[i][1]))/step;
+                const double vx=(double(f.nodes[k][0])-double(f.nodes[i][0]))/step;
+                const double vy=(double(f.nodes[k][1])-double(f.nodes[i][1]))/step;
+                const double a11=1+ux,a12=vx,a21=uy,a22=1+vy;
+                const double det=a11*a22-a12*a21;
+                const double tr=a11*a11+a12*a12+a21*a21+a22*a22;
+                if(!(det>0)||!std::isfinite(tr)){problem="non-invertible local strain";break;}
+                const double hi=std::sqrt(std::max(0.,(tr+std::sqrt(std::max(0.,tr*tr-4*det*det)))*.5));
+                const double lo=hi>0?det/hi:0;
+                if(lo<.75||hi>1.35||hi/std::max(lo,1e-9)>1.6){
+                    problem="local strain/anisotropy outside bounds";break;
+                }
+            }
+    }
+    if(!problem.empty()){
+        result.unverifiable=true;
+        result.status=problem;
+        result.field.nodes.clear();
+        result.controls=0;
+    }else if(result.active()){
+        result.status="span " + std::to_string(attempted) + " textured tiles, "+
+            std::to_string(rejected) + " inconsistent";
+    }else{
+        result.status="no coherent local residual required";
+    }
     return result;
 }
 

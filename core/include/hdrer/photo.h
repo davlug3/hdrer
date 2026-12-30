@@ -1,6 +1,7 @@
 #ifndef HDRER_PHOTO_H
 #define HDRER_PHOTO_H
 #include "hdrer/core.h"
+#include "hdrer/gyro.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,8 +36,8 @@ hdrer_status hdrer_photo_view(const hdrer_photo* photo,const uint8_t** bgr,
     uint32_t* width,uint32_t* height,size_t* stride);
 void hdrer_photo_close(hdrer_photo* photo);
 
-/* Strict bracket metadata gate. Shutter varies; known camera, lens,
- * focal length, aperture, ISO, WB and color space must be compatible.
+/* Strict bracket metadata gate. Shutter and ISO may vary; known camera,
+ * lens, focal length, aperture, WB and color space must be compatible.
  * Unknown required shutter/aperture/ISO/make/model is an error. */
 hdrer_status hdrer_photo_exposure_schedule(const hdrer_photo_info* info,size_t count,float* seconds);
 
@@ -53,6 +54,56 @@ typedef struct hdrer_registration_info {
 hdrer_status hdrer_register_pair(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
     const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
     double* transform,hdrer_registration_info* info);
+
+/* Exposure/ISO metadata for exposure-normalized registration. Scene-linear
+ * source proxy is scaled by (target.seconds*target.iso) /
+ * (source.seconds*source.iso) before matching. Both values must be positive;
+ * missing or ambiguous metadata is rejected, never guessed. */
+typedef struct hdrer_registration_exposure {
+    double seconds;
+    double iso;
+} hdrer_registration_exposure;
+hdrer_status hdrer_register_pair_exposed(const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const hdrer_registration_exposure* source_exposure,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    const hdrer_registration_exposure* target_exposure,
+    double* transform,hdrer_registration_info* info);
+
+/* Optional gyro/rolling-shutter inputs for registration. focal_px is the
+ * full-resolution focal length in pixels; <=0 uses max(width,height) as an
+ * explicit approximation reported in focal_estimated. */
+typedef struct hdrer_registration_gyro_input {
+    const hdrer_gyro_sidecar* sidecar;
+    const hdrer_gyro_sample* samples;
+    double focal_px;
+} hdrer_registration_gyro_input;
+
+typedef struct hdrer_registration_gyro_report {
+    uint8_t available;
+    uint8_t applied;
+    uint8_t prior_verified;
+    uint8_t divergent;
+    uint8_t focal_estimated;
+    uint8_t reserved[3];
+    double rotation_rad[3];
+    double prior_discrepancy_px;
+    double focal_px_used;
+} hdrer_registration_gyro_report;
+
+/* Registration with optional per-frame gyro rolling-shutter unwarp applied to
+ * the matching proxies and gyro rotation-prior verification of the final
+ * image homography. exposure pointers may both be NULL to skip exposure
+ * normalization; one NULL is invalid. Divergent gyro is ignored with
+ * divergent=1 and never forces alignment. gyro_report may be NULL. */
+hdrer_status hdrer_register_pair_gyro_v1(
+    const uint8_t* source,uint32_t sw,uint32_t sh,size_t ss,
+    const hdrer_registration_exposure* source_exposure,
+    const uint8_t* target,uint32_t tw,uint32_t th,size_t ts,
+    const hdrer_registration_exposure* target_exposure,
+    const hdrer_registration_gyro_input* source_gyro,
+    const hdrer_registration_gyro_input* target_gyro,
+    double* transform,hdrer_registration_info* info,
+    hdrer_registration_gyro_report* gyro_report);
 
 /* ORB feature-based registration on reduced proxies. Fast binary descriptor
  * matching with mutual ratio test and RANSAC geometric verification.
