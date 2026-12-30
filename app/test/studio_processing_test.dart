@@ -153,7 +153,7 @@ void main() {
     expect(plan.projection, -1);
     final rows = plan.edits!.trim().split('\n').skip(1)
         .map((row) => row.split(' ').map(double.parse).toList()).toList();
-    final identity = List<double>.filled(34, 0);
+    final identity = List<double>.filled(36, 0);
     for (final index in [26, 27, 31, 32]) {
       identity[index] = 1;
     }
