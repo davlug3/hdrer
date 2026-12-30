@@ -58,7 +58,7 @@ struct PhotoEdit {
     bool graded=false;
     bool read(std::istream& in) {
         // Each edit is exactly one row. Support earlier 6/19-field projects
-        // and the current 34-field schema; never consume a subsequent row.
+        // and the current 34/36-field schemas; never consume a subsequent row.
         std::string row;
         if (!std::getline(in >> std::ws, row)) return false;
         const auto separator=row.find('|');
