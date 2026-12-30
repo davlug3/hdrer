@@ -1362,14 +1362,22 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       behavior: HitTestBehavior.opaque,
       onTapDown: (details) {
         if (!mounted || closed || sensor == null) return;
-        final box = context.findRenderObject() as RenderBox?;
-        final local = details.localPosition;
-        final normalizedX = (box != null && box.size.width > 0)
-            ? (local.dx / box.size.width).clamp(0.0, 1.0)
-            : 0.5;
-        setState(() => focusReticle = local);
-        if (sensor!.focus) {
-          update(() => s.focus = normalizedX.clamp(0.0, 1.0));
+        try {
+          // findRenderObject may return a non-RenderBox in some benches;
+          // never cast blindly from a gesture callback.
+          final ro = context.findRenderObject();
+          final box = ro is RenderBox ? ro : null;
+          final local = details.localPosition;
+          final normalizedX = (box != null && box.size.width > 0)
+              ? (local.dx / box.size.width).clamp(0.0, 1.0)
+              : 0.5;
+          setState(() => focusReticle = local);
+          if (sensor!.focus) {
+            update(() => s.focus = normalizedX.clamp(0.0, 1.0));
+          }
+        } catch (e) {
+          DiagnosticLog.event('camera', 'Tap-to-focus failed: $e');
+          if (mounted) setState(() => status = 'Tap focus unavailable');
         }
       },
       child: ColoredBox(
@@ -1377,9 +1385,12 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         child: Stack(
           fit: StackFit.expand,
           children: [
+            // The platform preview needs no touches (all interaction is
+            // Dart-side); transparent hit-testing keeps touch dispatch
+            // away from the TextureView platform view entirely.
             Platform.isAndroid
-                ? AndroidView(key: ValueKey(generation), viewType: view, onPlatformViewCreated: connect)
-                : UiKitView(key: ValueKey(generation), viewType: view, onPlatformViewCreated: connect),
+                ? AndroidView(key: ValueKey(generation), viewType: view, onPlatformViewCreated: connect, hitTestBehavior: PlatformViewHitTestBehavior.transparent)
+                : UiKitView(key: ValueKey(generation), viewType: view, onPlatformViewCreated: connect, hitTestBehavior: PlatformViewHitTestBehavior.transparent),
             if (s.grid)
               IgnorePointer(
                 child: CustomPaint(painter: _CompositionGrid(mode: gridMode)),
