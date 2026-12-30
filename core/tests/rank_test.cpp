@@ -53,7 +53,7 @@ int main(){
 #ifdef HDRER_TEST_ICD
             std::fill(gpu.begin(),gpu.end(),-1.f);
             if(!hdrer::compute_stack(frames,count,w,1,h-1,mode,gpu.data(),b.data())||
-               cpu!=gpu||a!=b)return 3;
+               cpu!=gpu||a!=b){std::fprintf(stderr,"rank_test: Vulkan stack mismatch count=%u mode=%d\n",count,int(mode));return 3;}
 #endif
         }
     // Exercise HDR shader with unequal weights, missing observations and HDR values.
@@ -77,9 +77,9 @@ int main(){
 #ifdef HDRER_TEST_ICD
     // Compare the real Vulkan dispatch against the host HDR shader.
     words[0]=2; words[1]=3; words[2]=100;
-    if(!hdrer::compute_hdr_tile(words,2,3))return 10;
+    if(!hdrer::compute_hdr_tile(words,2,3)){std::fprintf(stderr,"rank_test: Vulkan HDR dispatch failed\n");return 10;}
     for(unsigned c=0;c<3;++c)
-        if(std::abs(value(result[c])-std::sqrt(128.f))>1e-4f)return 11;
+        if(std::abs(value(result[c])-std::sqrt(128.f))>1e-4f){std::fprintf(stderr,"rank_test: Vulkan HDR value mismatch\n");return 11;}
     if(value(result[3])!=4.f||result[7]!=1||result[15]!=2)return 12;
 #endif
     // Motion: consistent, contested, clipped, and uncovered samples.
@@ -95,7 +95,7 @@ int main(){
     for(unsigned i=0;i<4;++i)
         if(result[8*i]!=expectedMotion[i]||result[8*i+1]!=expectedQuality[i]||result[8*i+7]!=i+1)return 18;
 #ifdef HDRER_TEST_ICD
-    if(!hdrer::compute_motion_tile(words,4,3))return 19;
+    if(!hdrer::compute_motion_tile(words,4,3)){std::fprintf(stderr,"rank_test: Vulkan motion dispatch failed\n");return 19;}
     for(unsigned i=0;i<4;++i)
         if(result[8*i]!=expectedMotion[i]||result[8*i+1]!=expectedQuality[i]||result[8*i+7]!=i+1)return 20;
 #endif

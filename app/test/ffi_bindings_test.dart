@@ -22,7 +22,7 @@ void main() {
   });
 
   test('generated bindings expose ABI version constant', () {
-    expect(HDRER_CORE_ABI_VERSION, equals(1));
+    expect(HDRER_CORE_ABI_VERSION, equals(2));
   });
 
   test('generated bindings expose new stack mode names', () {
