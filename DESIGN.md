@@ -234,7 +234,7 @@ Recovery center shows autosave, interrupted jobs, incremental backups, archive v
 
 ## 12. Technical interaction contracts (specification §§1, 7, 24, 27, 30)
 
-Flutter presentation → typed domain/use cases → project/catalog/storage services and processing queue → native camera adapters or C++17 versioned C ABI processing engine. Android Camera2/CameraX, MediaCodec/MediaMuxer, MediaStore/SAF and supported compute APIs; iOS AVFoundation/VideoToolbox/Core Media/Core Image/Metal/PhotoKit/Files. Select actual supported APIs, not speculative implementations. Preserve Python/Termux reference and OpenCV baseline per repository rules.
+Flutter presentation → typed domain/use cases → project/catalog/storage services and processing queue → native camera adapters or C++20 versioned C ABI processing engine. Android Camera2/CameraX, MediaCodec/MediaMuxer, MediaStore/SAF and supported compute APIs; iOS AVFoundation/VideoToolbox/Core Media/Core Image/Metal/PhotoKit/Files. Select actual supported APIs, not speculative implementations. Preserve Python/Termux reference and OpenCV baseline per repository rules.
 
 Capability snapshots, capture requests/results, asset identities, processing recipes, stage dependencies and job events are explicit contracts. UI does not own image buffers or infer successful capture from a button press. Use asynchronous operations, bounded workers, tiled/streaming processing, pyramids, storage-backed intermediates and cancellation. GPU acceleration is conditional on measured benefit. Persist recipes and source identity for reproducibility. Report errors with affected asset/stage, reason and recovery action.
 

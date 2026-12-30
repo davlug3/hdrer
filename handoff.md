@@ -255,3 +255,17 @@ Continue CPU-based handheld alignment and moving-object removal: evaluate local 
 GPU work resumed for Median, Lighten and Darken through `hdrer_stack_rows`. Android uses Vulkan with NDK glslc and iOS uses Metal. Eligible strips have 3–16 inputs and at least 8,192 pixels. Each backend reuses one buffer of about 9 MiB and checks a small result against CPU before enabling each mode. The kernel orders nonnegative float bit patterns and returns observed endpoints. CPU code averages the median pair in double precision. Unsupported inputs, contention and dispatch failures use the full-resolution CPU implementation.
 
 HDR radiance reconstruction, RAW-specific merge loops, alignment and panorama blending remain on CPU. The existing exposure shader only affects inspection. Device execution and speed gains remain unverified.
+
+## 2026-12-30 — Scorecard modernization checkpoint
+
+Implementation baseline: `375c73a` on main (after audit baseline `69d6a3f`). Do not report device validation without actual hardware evidence; the only hardware measurements below are from the Termux development device itself.
+
+- Capture safety (M0/M2): bounded preallocated RAW slots with copy/strided-strip/close-before-encode, focus-distance freeze + AE/AF/lens gating, physical-lens metadata, gyro ring (4096) with sidecar schema v2, atomic `.part` writes, `configure.rb --check` drift validation; Android frames pass through a bounded `ZslRing` awaiting metadata (not a pre-shutter ring — both platforms report `zeroShutterLag: false`). Default capture delay is 0; the Timer is explicit-only.
+- Core imaging (M1/M2): sensor profile v2 ingestion, inverse-variance merge with Tukey rejection/feathering + Hann/Wiener denoise, scene-linear sharpness (CLAHE removed from scoring), exposure-normalized registration incl. mixed ISO, explicit alignment status lines, gyro unwarp + prior with image verification (divergent gyro reported, image alignment retained). Fixed a swapped gyro-prior argument order in registration.
+- Formats/color (M3): native DNG writer (wire API, exclusive-create), EXR half + `whiteLuminance`, RGBE `EXPOSURE`/`PRIMARIES`/`WHITE-POINT` with deterministic power-of-two scaling (v1 writer byte-identical), fast-bilateral-grid local adaptation, AgX-style + ACES RRT/ODT tone operators, Ultra HDR gain-map computation/XMP primitive, CCT-interpolated camera-color primitive (LibRaw still owns RAW develop color).
+- Performance/ABI (M4): C++20 (vendored LibRaw stays C++17), additive status codes without ABI bump, atomic cancel token (`hdrer_project_run_v2`) wired in Dart with file-flag fallback, per-stage `telemetry.json`.
+- Verification: 19/19 native C++ tests pass under C++20 on Termux ARM64. Full Python RAW pipeline passes on device except sandbox hard-link assertions (Android denies hard links here; core copy fallback is correct). `photo_parity.py` mesh-warp failure reproduces identically at baseline `69d6a3f` — pre-existing, root cause open. No NEON/GPU-ring/thread-pool claims; no Flutter/Kotlin/Swift compile or iOS runtime validation in this environment.
+
+### Next work
+
+NEON kernels with scalar-parity tests, thread pool with deterministic strip order, GPU buffer ring with device-lost fallback, Ultra HDR MPF embedding, camera-color integration into RAW develop, true ZSL where HALs allow, and physical iOS/Android camera validation (focus/AE convergence, buffer-loss counts, capture latency). Preserve scene-linear masters and originals; keep every performance claim tied to on-device telemetry.

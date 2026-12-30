@@ -5,6 +5,8 @@ Each phase lists deliverables, dependencies, and acceptance criteria. Per SPEC �
 
 The existing `docs/roadmap.md` (P0–P8) describes the Python/Termux reference state and remains valid for that lineage. This top-level `ROADMAP.md` governs the Flutter-native application and C++ engine per `SPECIFICATION.md`.
 
+**2026-12-30 update (scorecard modernization M0–M5, commit `375c73a`):** capture safety (bounded RAW slots, focus/AE gating, gyro sidecars, atomic writes), sensor profile v2 + noise-weighted merge, exposure-normalized/gyro-verified registration, native DNG writer, EXR half + RGBE metadata, bilateral-grid local adaptation with AgX/ACES operators, C++20, atomic cancel token + stage telemetry, Ultra HDR gain-map and camera-color primitives are implemented. Still outstanding against the phases below: NEON/thread-pool/GPU-ring performance work, Ultra HDR file embedding, true zero-shutter-lag capture, camera-color wiring into RAW develop, full 360 closure, and iOS/device validation. See `README.md` “Known limitations” and `TESTING.md` for measured evidence and baseline failures.
+
 ---
 
 ## Phase 0 — Foundation & required documentation

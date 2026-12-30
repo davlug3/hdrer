@@ -105,7 +105,7 @@ sh native/build.sh
 python raw_auto.py /path/to/raw-photos -o panorama.hdr --projection spherical
 ```
 
-The native LibRaw decoder develops linear 16-bit images using fixed settings and no automatic brightness or synthetic highlight recovery. The RAW-only pipeline groups angle proxies, warps the linear data, merges with fixed-camera shutter ratios, and renders a float HDR panorama. Do not mix RAW/JPEG in the same RAW job; mixed ISO/aperture and missing RAW exposure metadata are not yet supported. Camera format coverage depends on LibRaw. Actual camera RAW samples and Termux installation remain unverified.
+The native LibRaw decoder develops linear 16-bit images using fixed settings and no automatic brightness or synthetic highlight recovery. The RAW-only pipeline groups angle proxies, warps the linear data, merges with fixed-camera shutter ratios, and renders a float HDR panorama. Do not mix RAW/JPEG in the same RAW job; mixed ISO is supported via ISO-normalized exposure schedules (missing/ambiguous exposure metadata is still rejected, never guessed). Camera format coverage depends on LibRaw. Actual camera RAW samples and Termux installation remain unverified.
 
 ## Primary workflow
 
@@ -154,7 +154,7 @@ Paths are relative to the manifest. Use identical bracket schedules across views
 3. Reconstruct scene radiance: calibrated response (Debevec/Robertson) for encoded inputs; noise/saturation-aware linear merge for RAW. Use a shared response across compatible bracket groups. Exposure fusion (Mertens) is an optional SDR mode, never labeled as true HDR.
 4. Solve panorama geometry using mid-exposure proxies: SIFT, outlier-resistant matching, global bundle adjustment, lens distortion and spherical/cylindrical projections. Reuse the same geometry for linear HDR data and masks. Initial planar homography chaining is deliberately limited.
 5. Composite: float32 radiance through warping and blending, outlier-resistant overlap gains, seam optimization and float multiband blending; never feed HDR radiance through the standard integer panorama blender. Preserve valid masks, scene-relative scale and highlight values above 1.0.
-6. Output: float EXR/RGBE HDR, global natural tone mapping to 16-bit TIFF/PNG or JPEG; optional GPano and Ultra HDR JPEG gain maps later.
+6. Output: float/half EXR and RGBE HDR (RGBE with header metadata and deterministic exposure scaling), global natural tone mapping to 16-bit TIFF/PNG or JPEG; Ultra HDR gain-map computation exists in core (file embedding pending); GPano later.
 7. Resource control: proxy-resolution geometry, tile/stream full-resolution rendering, bounded memory and threads, resumable jobs, explicit progress and failure diagnostics. No silent downscaling or overwrites.
 
 ## Roadmap

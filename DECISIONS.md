@@ -11,15 +11,16 @@ Records architectural and dependency decisions made during implementation, per `
 | OpenCV | 5.1.0 | Spec §1.5 pins OpenCV 5.x; CI pinned to 5.1.0. Do not downgrade to OpenCV 4. | Apache 2 |
 | LibRaw | 0.22.3 | Vendored in `mobile/vendor/libraw-src/`; `native/raw_decode.cpp` and Flutter RAW import use it. | LGPL / CDDL |
 | Flutter SDK | >=3.8.0 <4.0.0 | `app/pubspec.yaml` environment constraint. | BSD-style |
-| ffigen | TBD | To generate Dart FFI bindings from C headers (SPEC §1.3). Not yet adopted; bindings are currently hand-maintained in `app/lib/native/engine.dart`. | BSD |
+| ffigen | (via Flutter SDK) | Dart FFI bindings in `app/lib/native/engine_bindings.dart` are generated from the C headers; regenerate after ABI changes instead of hand-editing. New symbols used only from Dart's `lookupFunction` fallback path (e.g. cancel token) do not require regeneration. | BSD |
 
 ## ABI decisions
 
 - **ABI version:** `HDRER_CORE_ABI_VERSION = 1` (`core/include/hdrer/core.h`).
 - **Pixel order:** explicit BGR interleaved, row-major, scene-relative linear float32 for the core merge primitive.
 - **Buffers:** caller-owned, non-aliasing, valid for declared extents. Masks use zero = invalid, nonzero = valid.
-- **Error model:** `hdrer_status` error codes (OK / INVALID_ARGUMENT / OUT_OF_MEMORY / NUMERIC_ERROR) with retrievable messages; no exceptions or C++ types across the boundary.
-- **Not yet implemented:** startup ABI-version negotiation with mismatch diagnostic; ffigen-generated bindings; resumable jobs beyond stage-level checkpointing.
+- **Error model:** `hdrer_status` error codes (OK / INVALID_ARGUMENT / OUT_OF_MEMORY / NUMERIC_ERROR / UNSUPPORTED and, appended values-only without an ABI version bump, CANCELLED / ALIGNMENT_COHERENCE_FAILURE / ROTATION_DIVERGED / THERMAL_LIMIT / MEMORY_LIMIT / UNSUPPORTED_EXPOSURE_METADATA) with retrievable messages; no exceptions or C++ types across the boundary.
+- **Startup negotiation:** implemented — Dart compares `hdrer_core_abi_version()` against the binding's expected version on first engine access and fails with a clear diagnostic on mismatch (`app/lib/native/engine.dart`).
+- **Not yet implemented:** resumable jobs beyond stage-level checkpointing.
 
 ## RAW pipeline decisions
 
@@ -62,3 +63,18 @@ Behaviors intentionally changed or not yet ported:
 GPU work resumed for Median, Lighten and Darken through `hdrer_stack_rows`. Android uses Vulkan with NDK glslc and iOS uses Metal. Eligible strips have 3–16 inputs and at least 8,192 pixels. Each backend reuses one buffer of about 9 MiB and checks a small result against CPU before enabling each mode. The kernel orders nonnegative float bit patterns and returns observed endpoints. CPU code averages the median pair in double precision. Unsupported inputs, contention and dispatch failures use the full-resolution CPU implementation.
 
 HDR radiance reconstruction, RAW-specific merge loops, alignment and panorama blending remain on CPU. The existing exposure shader only affects inspection. Device execution and speed gains remain unverified.
+
+## 2026-12-30 — Scorecard modernization (M0–M5, commit `375c73a`)
+
+Implements `audit/00-executive-scorecard.md` across capture, core imaging, formats/color, performance/ABI, and diagnostics. Rules that changed or were clarified:
+
+- **Language standard:** native core is now C++20 (`target_compile_features(... cxx_std_20)`, podspec `CLANG_CXX_LANGUAGE_STANDARD = c++20`). Vendored LibRaw stays C++17. No `-ffast-math`.
+- **Cancellation:** atomic token (`hdrer_cancel_token_*`, `hdrer_project_run_v2`) checked at the same strip/tile checkpoints as the progress callback; cancelled runs return `HDRER_CANCELLED` and never publish a checkpoint. The `.flutter-cancel` file remains a Dart-side fallback for older libraries.
+- **Telemetry:** every stage run writes best-effort `telemetry.json` (stage, status, elapsed ns, peak RSS via `VmHWM`/`getrusage`). It is diagnostics only and never affects checkpoint semantics.
+- **Gyro prior convention:** `hdrer_gyro_prior_v1(reference, source)` returns the source→target homography; callers must pass target sidecar as reference and source sidecar as source. Divergent gyro (image homography disagrees beyond threshold) is reported and image alignment is retained — gyro never forces alignment. Rolling-shutter unwarp is applied per frame before matching.
+- **Exposure schedules are ISO-normalized** (`seconds × ISO/100`) end to end, so mixed-ISO brackets are supported instead of rejected; RAW develop verifies each file against its own metadata.
+- **Formats:** EXR gains a half-precision option (format 2) with `whiteLuminance`; RGBE v2 writer records `EXPOSURE`/`PRIMARIES`/`WHITE-POINT` and uses one deterministic power-of-two scale chosen by the caller (never silent clipping; per-pixel non-finite/negative remains an error). v1 RGBE writer stays byte-identical to the Python reference.
+- **Primitives, not yet wired end-to-end:** Ultra HDR gain-map computation + XMP (`hdrer_ultra_hdr_*`; MPF/HEIF embedding is platform work), CCT-interpolated camera color (`core/src/camera_color.h`; LibRaw still owns RAW development color), deterministic semantic proxy stub (`hdrer_semantic_proxy_v1`, default off, not a neural model).
+- **ZSL honesty:** both platforms report `zeroShutterLag: false`. Capture starts at shutter press by default (no countdown); the Dart Timer (0/2/5 s) is explicit-only. Android frames awaiting metadata pass through a bounded timestamp ring (`ZslRing`, capacity maxFrames+4) with drop accounting — this is not a pre-shutter frame ring.
+- **Tone operators:** AgX-style log-domain sigmoid (method 6) and ACES fitted RRT/ODT scalar curve (method 7) added; local adaptation uses a fast bilateral grid (spatial × log-luminance bins). Display-only; masters unchanged.
+- **Known baseline failures (not regressions):** `core/tests/photo_parity.py` mesh-warp comparison and Android-sandbox hard-link assumptions in `raw_project.py` fail identically at audit baseline `69d6a3f` on Termux. See `TESTING.md`.

@@ -15,7 +15,7 @@
 ## Portable native core
 
 - Preserve the existing Python/Termux application during native development; it is the reference implementation.
-- Native kernels use C++17 and a versioned C ABI with caller-owned buffers, explicit BGR order and validity masks. Keep platform APIs out of core.
+- Native kernels use C++20 and a versioned C ABI with caller-owned buffers, explicit BGR order and validity masks. Keep platform APIs out of core.
 - No exceptions across the C boundary, no silent resolution changes, no automatic network access. Bound working memory by strips or tiles and keep full-resolution intermediate storage under application control.
 - Compare every port against the Python reference using numerical tolerances and exact mask/statistic checks. Cross-compilation is not device validation.
 - Personal deployment: Android signed APK, iOS ARM64 IPA with user-managed signing/SideStore; no mandatory store accounts or cloud rendering. Do not promise permanent iOS provisioning.

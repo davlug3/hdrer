@@ -1,6 +1,6 @@
 # HDRer — Professional Imaging Platform Specification
 
-Status: Target specification and implementation roadmap requirements. Features listed here are not claims of existing implementation. Follow repository AGENTS.md. Baseline constraints: Flutter-native application for Android and iOS, C++17 versioned C ABI for processing engines, OpenCV 5.x, personal deployment. Any Python or Termux code is legacy: it may be kept as a test oracle or prototyping aid and is not a deployment target.
+Status: Target specification and implementation roadmap requirements. Features listed here are not claims of existing implementation. Follow repository AGENTS.md. Baseline constraints: Flutter-native application for Android and iOS, C++20 versioned C ABI for processing engines, OpenCV 5.x, personal deployment. Any Python or Termux code is legacy: it may be kept as a test oracle or prototyping aid and is not a deployment target.
 
 Feature tags used in this document:
 
@@ -32,7 +32,7 @@ Prioritize output quality, reliability, technical accuracy, performance, extensi
 
 ### 1.2 Layering
 
-- Separate UI (Flutter), domain logic (Dart), storage, native camera services (Kotlin/Swift), and image-processing engines (C++17).
+- Separate UI (Flutter), domain logic (Dart), storage, native camera services (Kotlin/Swift), and image-processing engines (C++20).
 - Processing engines must have no dependency on Flutter, Dart, or any UI types.
 - Engines must be buildable and testable standalone on a desktop host, without a device or emulator.
 - Use native implementations when Flutter abstractions introduce technical limitations.

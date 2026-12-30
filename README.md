@@ -39,7 +39,7 @@ See [the Python retirement and native parity plan](docs/python-retirement-plan.m
 3. Reconstruct scene radiance: calibrated response (Debevec/Robertson) for encoded inputs; noise/saturation-aware linear merge for RAW. Use a shared response across compatible bracket groups. Exposure fusion (Mertens) is an optional SDR mode, never labeled as true HDR.
 4. Solve panorama geometry using mid-exposure proxies: SIFT, outlier-resistant matching, global bundle adjustment, lens distortion and spherical/cylindrical projections. Reuse the same geometry for linear HDR data and masks. Initial planar homography chaining is deliberately limited.
 5. Composite: float32 radiance through warping and blending, outlier-resistant overlap gains, seam optimization and float multiband blending; never feed HDR radiance through the standard integer panorama blender. Preserve valid masks, scene-relative scale and highlight values above 1.0.
-6. Output: float EXR/RGBE HDR, global natural tone mapping to 16-bit TIFF/PNG or JPEG; optional GPano and Ultra HDR JPEG gain maps later.
+6. Output: float/half EXR and RGBE HDR (RGBE with header metadata and deterministic exposure scaling), global natural tone mapping to 16-bit TIFF/PNG or JPEG; Ultra HDR gain-map computation exists in core (file embedding pending); GPano later.
 7. Resource control: proxy-resolution geometry, tile/stream full-resolution rendering, bounded memory and threads, resumable jobs, explicit progress and failure diagnostics. No silent downscaling or overwrites.
 
 ## Roadmap

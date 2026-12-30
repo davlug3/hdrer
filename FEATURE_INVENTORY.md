@@ -13,7 +13,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 |---|---|---|
 | §1.1 General — audit, preserve compatibility, offline operation | Partial | Audit done here. Offline core honored (no network in engine). Existing project formats (HDRER1/HDRER2 project.txt, workspace.json) partially preserved. |
 | §1.2 Layering — Flutter / Dart / native / C++ engines | Partial | Layers exist but boundaries are incomplete. C++ core has no Flutter/Dart dependency. Flutter FFI binding is hand-maintained (not ffigen-generated). |
-| §1.3 Engine boundary — versioned C ABI, ffigen, version negotiation, progress/cancellation, buffer/file data | Partial | Versioned C ABI exists (`HDRER_CORE_ABI_VERSION = 1`, error codes, caller-owned buffers). Missing: startup ABI-version negotiation with clear mismatch diagnostic, ffigen-generated bindings (bindings are hand-maintained in `app/lib/native/engine.dart`), resumable jobs. Cancellation via `.flutter-cancel` flag file only. |
+| §1.3 Engine boundary — versioned C ABI, ffigen, version negotiation, progress/cancellation, buffer/file data | Partial | Versioned C ABI (`HDRER_CORE_ABI_VERSION = 1`; additive status codes appended without bump), ffigen-generated bindings (`app/lib/native/engine_bindings.dart`), startup ABI-version negotiation with mismatch diagnostic. Cancellation: atomic token (`hdrer_project_run_v2`) checked at strip/tile checkpoints, `.flutter-cancel` file as Dart fallback. Still missing: resumable jobs beyond stage checkpointing. |
 | §1.4 Platform services — camera/codec/library behind common Dart interface | Partial | Camera2 (Android) / AVFoundation (iOS) behind Dart interfaces. Scoped storage partially used. |
 | §1.5 Native build — OpenCV 5.x, LibRaw, Android NDK arm64, iOS xcframework, size budget | Partial | OpenCV 5.1 pinned in CMake. LibRaw 0.22.3 vendored. Cross-compile workflows exist (libraries, not APKs/IPAs). No per-ABI binary size budget or regression check. No DECISIONS.md recording versions/licenses/build flags. |
 | §1.6 Legacy code — Python/Termux as oracle only | Implemented | Python/Termux retained as reference oracle; Flutter app does not depend on it. |
@@ -258,7 +258,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §31 — intervalometer w/ ramping, gyro-guided panorama, remote triggers, tethering, live merge preview, multi-camera capture | **Missing** | None implemented. |
+| §31 — intervalometer w/ ramping, gyro-guided panorama, remote triggers, tethering, live merge preview, multi-camera capture | Partial | Gyro capture implemented on both platforms (sidecar schema v2 windows) and consumed by the core (rolling-shutter unwarp + rotation prior with image verification and divergent reporting). Gyro-guided panorama UI, intervalometer ramping, remote triggers/tethering, and multi-camera capture remain missing. |
 
 ---
 
@@ -282,7 +282,7 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 
 | Spec item | Status | Detail |
 |---|---|---|
-| §34 — gain-map HDR (Ultra HDR/ISO 21496-1), merged linear DNG, multi-layer OpenEXR, GPano + 360 viewer + tiled deep-zoom, C2PA, metadata scrub | **Missing** | None implemented. |
+| §34 — gain-map HDR (Ultra HDR/ISO 21496-1), merged linear DNG, multi-layer OpenEXR, GPano + 360 viewer + tiled deep-zoom, C2PA, metadata scrub | Partial | Native DNG writer (wire format, exclusive-create) and EXR float/half with `whiteLuminance` implemented; Ultra HDR gain-map computation + ISO-style XMP metadata implemented as a core primitive. MPF/HEIF/AVIF embedding, multi-layer EXR, GPano/360 viewer, C2PA, and metadata scrub remain missing. |
 
 ---
 
@@ -316,4 +316,4 @@ This document is the first deliverable required by SPEC §29 (repository audit �
 7. **Panorama (§12):** planar/partial spherical/cylindrical only; no equirectangular, full bundle adjustment, HDR panorama, manual correction.
 8. **Pipeline/infrastructure (§34, §35):** recipes, headless CLI, plugin API, gain-map HDR, linear DNG, multi-layer EXR, GPano, C2PA all missing.
 9. **Calibration/astro (§30) and capture automation (§31):** entirely missing.
-10. **Bindings & ABI:** hand-maintained FFI (not ffigen), no ABI version negotiation at startup.
+10. **Bindings & ABI:** ffigen-generated bindings with startup ABI-version negotiation (see §1.3); hand-written `lookupFunction` fallbacks remain for newly added symbols until bindings are regenerated.

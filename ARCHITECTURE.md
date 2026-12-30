@@ -15,13 +15,13 @@ Domain logic (Dart)
   v
 Platform services (Kotlin on Android, Swift on iOS)
   v
-Image-processing engines (C++17)
+Image-processing engines (C++20)
 ```
 
 - **UI layer:** Flutter widgets, screens, navigation, overlays, theme tokens. No image-processing algorithms live here.
 - **Domain layer:** Dart business logic — project model, processing pipeline, recipe handling, metadata model, task queue, settings. Strongly typed, testable without Flutter.
 - **Platform services:** Camera, codec, and photo-library access behind a common Dart interface. Android: Camera2/CameraX, MediaCodec, MediaMuxer, MediaStore, Storage Access Framework. iOS: AVFoundation, VideoToolbox, Core Media, Core Image, Metal, PhotoKit, Files integration. Implemented via platform channels, Pigeon, or FFI as appropriate.
-- **Processing engines:** C++17. No dependency on Flutter, Dart, or UI types. Buildable and testable standalone on a desktop host without a device or emulator.
+- **Processing engines:** C++20. No dependency on Flutter, Dart, or UI types. Buildable and testable standalone on a desktop host without a device or emulator.
 
 Native implementations are used when Flutter abstractions introduce technical limitations (SPEC §1.2).
 
@@ -38,7 +38,7 @@ Rules:
 - Long jobs run off the UI thread (Dart isolates or native worker threads). The boundary supports progress reporting, cancellation tokens, and resumable jobs.
 - Image data crosses the boundary by buffer or file handle, not by copying full-resolution frames through Dart objects.
 
-Current ABI surface (`core/include/hdrer/`): `core.h`, `codec.h`, `photo.h`, `project.h`, `stack.h`, `rotation.h`, `rotation_solve.h`, `analyze.h`, `panorama.h`.
+Current ABI surface (`core/include/hdrer/`): `core.h`, `codec.h`, `photo.h`, `project.h`, `stack.h`, `rotation.h`, `rotation_solve.h`, `analyze.h`, `panorama.h`, `dng.h`, `gyro.h`, `ingest.h`, `merge_v2.h`, `sensor_profile.h`, `sharpness.h`, `ultra_hdr.h`, `semantic.h`. Cancellation is an atomic token (`hdrer_project_run_v2`, `HDRER_CANCELLED`) checked at engine strip/tile checkpoints, with the legacy `.flutter-cancel` file retained as a fallback in Dart. Each stage run also writes a best-effort `telemetry.json` (stage, status, elapsed ns, peak RSS) that never affects checkpoint publication.
 
 ---
 
