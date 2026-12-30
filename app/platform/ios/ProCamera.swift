@@ -611,7 +611,6 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
 
     private func slotIndex(for photo: AVCapturePhoto) -> Int? {
         if expected <= 1 { return usedSlots.contains(0) ? nil : 0 }
-        let brackets = photo.resolvedSettings.bracketedSettings
         let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any]
         var actualSeconds: Double?
         if let t = exif?[kCGImagePropertyExifExposureTime as String] as? NSNumber, t.doubleValue > 0 {
@@ -622,21 +621,6 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
             actualIso = first.floatValue
         }
         var candidates: [(Int, Double)] = []
-        if brackets.count == 1, let first = brackets.first {
-            if let manual = first as? AVCaptureManualExposureBracketedStillImageSettings {
-                let wantedSeconds = manual.exposureDuration.seconds
-                let wantedIso = manual.iso
-                for (i, plan) in plannedFrames.enumerated() where !usedSlots.contains(i) {
-                    let dt = abs(Double(plan.durationNs) / 1e9 - wantedSeconds)
-                    let di = abs(plan.iso - wantedIso)
-                    candidates.append((i, dt + Double(di) * 1e-6))
-                }
-            } else if let auto = first as? AVCaptureAutoExposureBracketedStillImageSettings {
-                for (i, plan) in plannedFrames.enumerated() where !usedSlots.contains(i) {
-                    candidates.append((i, Double(abs(plan.biasing - auto.exposureTargetBias))))
-                }
-            }
-        }
         if candidates.isEmpty, let seconds = actualSeconds {
             for (i, plan) in plannedFrames.enumerated() where !usedSlots.contains(i) {
                 let dt = abs(Double(plan.durationNs) / 1e9 - seconds)
@@ -693,14 +677,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                     resolved["width"] = Int(photo.resolvedSettings.photoDimensions.width)
                     resolved["height"] = Int(photo.resolvedSettings.photoDimensions.height)
                 }
-                let bracketsJson: [[String: Any]] = photo.resolvedSettings.bracketedSettings.map { setting in
-                    if let manual = setting as? AVCaptureManualExposureBracketedStillImageSettings {
-                        return ["type": "manual", "exposureSeconds": manual.exposureDuration.seconds,
-                                "iso": Double(manual.iso)]
-                    } else if let auto = setting as? AVCaptureAutoExposureBracketedStillImageSettings {
-                        return ["type": "auto", "exposureTargetBias": Double(auto.exposureTargetBias)]
-                    }
-                    return ["type": "unknown"]
+                let bracketsJson: [[String: Any]] = self.plannedFrames.map { planned in
+                    ["type": self.automaticExposure ? "auto" : "manual",
+                     "exposureSeconds": Double(planned.durationNs) / 1e9,
+                     "iso": Double(planned.iso),
+                     "exposureTargetBias": Double(planned.biasing)]
                 }
                 var record: [String: Any] = [
                     "schema": 2,
