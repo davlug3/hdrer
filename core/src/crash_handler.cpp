@@ -3,7 +3,12 @@
 #include <csignal>
 #include <cstring>
 #include <ctime>
+#if defined(__ANDROID__)
+#include <unwind.h>
+#include <dlfcn.h>
+#else
 #include <execinfo.h>
+#endif
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -57,9 +62,29 @@ void crash_handler(int sig, siginfo_t* info, void*) {
         write_str(fd, " addr=0x");
         write_num(fd, (long long)(uintptr_t)(info ? info->si_addr : nullptr));
         write_str(fd, "\n");
+#if defined(__ANDROID__)
+        struct FrameCtx { void* frames[64]; int count = 0; };
+        FrameCtx ctx{};
+        _Unwind_BackTrace([](_Unwind_Context* uc, void* arg) -> _Unwind_Reason_Code {
+            auto* c = static_cast<FrameCtx*>(arg);
+            if (c->count < 64) c->frames[c->count++] = reinterpret_cast<void*>(_Unwind_GetIP(uc));
+            return _URC_NO_REASON;
+        }, &ctx);
+        for (int i = 0; i < ctx.count; ++i) {
+            Dl_info info{};
+            write_str(fd, "  #");
+            write_num(fd, i);
+            if (dladdr(ctx.frames[i], &info) && info.dli_sname) {
+                write_str(fd, " ");
+                write_str(fd, info.dli_sname);
+            }
+            write_str(fd, "\n");
+        }
+#else
         void* frames[64];
         const int count = backtrace(frames, 64);
         if (count > 0) backtrace_symbols_fd(frames, count, fd);
+#endif
     }
     for (int i = 0; i < 3; ++i) {
         if (kSignals[i] == sig) {

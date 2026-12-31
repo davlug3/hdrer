@@ -92,7 +92,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
         Card(
           color: Theme.of(context).colorScheme.errorContainer,
           child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
-            Icon(Icons.crash_outlined, color: Theme.of(context).colorScheme.onErrorContainer),
+            Icon(Icons.error_outline, color: Theme.of(context).colorScheme.onErrorContainer),
             const SizedBox(width: 10),
             Expanded(child: Text(
               'Previous session crashed (${DiagnosticLog.crashSummary ?? 'see log below'}). '

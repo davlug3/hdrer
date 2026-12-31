@@ -3,6 +3,8 @@ import 'dart:ffi' as ffi;
 import 'dart:io';
 
 import 'package:ffi/ffi.dart' as pkgffi;
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// Merges timestamp-prefixed log chunks into one chronological text.
 /// Lines are ISO-timestamp prefixed by every writer in this system, so a
@@ -22,8 +24,6 @@ String mergeTimestampedLogs(Iterable<String> chunks) {
 
 typedef _CrashInstallNative = ffi.Int32 Function(ffi.Pointer<ffi.Char>);
 typedef _CrashInstallDart = int Function(ffi.Pointer<ffi.Char>);
-import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 
 /// Private, bounded app diagnostic history. No photo contents or system logcat.
 /// Error text is redacted on a best-effort basis; review before sharing.
