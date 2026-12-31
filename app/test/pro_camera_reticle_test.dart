@@ -52,6 +52,81 @@ void previewFitTests() {
   });
 }
 
+
+void referenceChromeTests() {
+  group('rearZoomOptions', () {
+    Map<String, Object?> cam(String id, String facing, double focal) => {
+          'id': id,
+          'facing': facing,
+          'focalLengthsMm': [focal],
+        };
+
+    test('labels by ratio to the median rear focal', () {
+      final options = rearZoomOptions([
+        cam('0', 'rear', 2.0),
+        cam('1', 'rear', 4.0),
+        cam('2', 'rear', 8.0),
+        cam('3', 'front', 3.0),
+      ]);
+      expect(options.map((o) => o.id).toList(), ['0', '1', '2']);
+      expect(options.map((o) => o.label).toList(), ['0.5x', '1x', '2x']);
+    });
+
+    test('single rear camera yields no pill', () {
+      expect(rearZoomOptions([cam('0', 'rear', 4.7), cam('1', 'front', 3.0)]),
+          isEmpty);
+    });
+
+    test('duplicate focals dedupe to one segment', () {
+      final options = rearZoomOptions([
+        cam('0', 'rear', 4.7),
+        cam('1', 'rear', 4.72),
+        cam('2', 'rear', 9.4),
+      ]);
+      expect(options.length, 2);
+      expect(options.first.label, '1x');
+    });
+  });
+
+  testWidgets('capture shutter fires and shows the frame-count badge',
+      (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: buildCaptureShutter(
+          busy: false,
+          enabled: true,
+          count: 3,
+          onPressed: () => taps++,
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('3'), findsOneWidget);
+    await tester.tap(find.byType(InkWell).first);
+    expect(taps, 1);
+  });
+
+  testWidgets('mode pill reports taps and shows its label', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: buildModePill(
+          label: 'MANUAL · DNG',
+          open: false,
+          onTap: () => taps++,
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('MANUAL · DNG'), findsOneWidget);
+    await tester.tap(find.text('MANUAL · DNG'));
+    expect(taps, 1);
+  });
+}
+
 void main() {
   testWidgets('focus reticle mounts inside a Stack without ParentData errors',
       (tester) async {
@@ -93,4 +168,5 @@ void main() {
   });
 
   previewFitTests();
+  referenceChromeTests();
 }

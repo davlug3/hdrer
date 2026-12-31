@@ -140,6 +140,12 @@ The dated Python reference test counts and native/Python comparisons in this sec
 
 - [H] Dart: `normalizedTap` clamping/rejection and `panoramaCue` progress/overshoot unit tests pass in CI (125 Dart tests). Android + iOS CI builds compile the Kotlin/Swift metering and gyro-poll code.
 - [D] On-device checklist (pending user verification): tap preview center + four corners — sidecar `tapMetering` rect / `tapPoint` should track the tap quadrant and focus should visibly shift; rapid repeated taps must not crash (regression check for the touch-down crash fixed in `ba30923`); enable Bracket tab → Panorama gyro guidance, Reset yaw zero, rotate slowly — yaw readout tracks, step cue advances, overshoot warning fires past the target.
+- [D] Reference-style camera chrome: top icon band (back/torch/grid/OIS/info/
+  controls), parameter strip on the feed bottom (tap expands the matching tab),
+  physical-lens zoom pill (only with ≥2 distinct rear logical cameras), flip
+  button, mode pill opening the Manual/Av/Tv/Auto switch, circular shutter with
+  frame-count badge and last-capture thumbnail; panel collapsed by default.
+  Verify collapsed vs expanded layouts, corner taps, and landscape dock.
 - [D] Manual exposure preview (fixed in `1942363` follow-up): in Manual mode the
   live preview must track ISO/shutter changes (brighten/darken immediately);
   long shutters (>100 ms) preview at the true exposure and update slowly.

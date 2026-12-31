@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'camera_capabilities.dart';
 import 'capture_plan.dart';
 import 'diagnostic_log.dart';
+import 'saved_captures.dart';
 import 'studio_theme.dart';
 import 'widgets/global_status.dart';
 import 'widgets/preview_monitor.dart';
@@ -146,8 +147,8 @@ Widget buildExposureSwitch({
 
 /// Metered-actuals chip overlay (AE snapshot result).
 Widget buildActualExposureChip(String text) => Positioned(
-      left: 8,
-      bottom: 8,
+      left: 12,
+      bottom: 148,
       child: IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -163,7 +164,160 @@ Widget buildActualExposureChip(String text) => Positioned(
       ),
     );
 
+/// Reference-style exposure-mode pill (e.g. "MANUAL · DNG"). Tapping it
+/// opens the full Manual/Av/Tv/Auto segmented switch (see _buildDock).
+Widget buildModePill({
+  required String label,
+  required bool open,
+  required VoidCallback? onTap,
+}) =>
+    Material(
+      color: const Color(0xCC111111),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  color: StudioColors.accentPrimaryHover,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                open ? Icons.expand_less : Icons.expand_more,
+                size: 17,
+                color: StudioColors.accentPrimaryHover,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+/// Large circular capture button (reference-style white shutter disc).
+/// The frame count rides as a badge so no text competes with the disc.
+Widget buildCaptureShutter({
+  required bool busy,
+  required bool enabled,
+  required int count,
+  required VoidCallback? onPressed,
+}) =>
+    Tooltip(
+      message: busy ? 'Capturing' : 'Capture $count',
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Material(
+            color: enabled && !busy ? Colors.white : Colors.white38,
+            shape: const CircleBorder(
+              side: BorderSide(color: Colors.black, width: 3),
+            ),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: enabled && !busy ? onPressed : null,
+              child: SizedBox(
+                width: 72,
+                height: 72,
+                child: busy
+                    ? const Center(
+                        child: SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            color: Colors.black,
+                          ),
+                        ),
+                      )
+                    : const Icon(
+                        Icons.camera_alt,
+                        size: 26,
+                        color: Colors.black,
+                      ),
+              ),
+            ),
+          ),
+          if (count > 0)
+            Positioned(
+              right: -4,
+              top: -4,
+              child: IgnorePointer(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  decoration: const BoxDecoration(
+                    color: StudioColors.accentPrimary,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '$count',
+                    style: const TextStyle(
+                      color: Colors.black,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+/// Rear logical cameras as zoom-pill segments, labeled by focal ratio to
+/// the median rear focal length ("1x" = main). Fewer than two distinct
+/// rear focals (common single-lens devices) yields no pill; physical-lens
+/// routing in JPEG remains available from the Exposure panel dropdown.
+List<({String id, String label})> rearZoomOptions(List<Map> cameras) {
+  final rear = <({String id, double focal})>[];
+  for (final camera in cameras) {
+    if (camera['facing']?.toString().toLowerCase() != 'rear') continue;
+    final id = camera['id']?.toString();
+    final focals = camera['focalLengthsMm'];
+    if (id == null || id.isEmpty || focals is! List) continue;
+    final focal = focals.whereType<num>().firstOrNull?.toDouble();
+    if (focal == null || focal <= 0) continue;
+    rear.add((id: id, focal: focal));
+  }
+  rear.sort((a, b) => a.focal.compareTo(b.focal));
+  final deduped = <({String id, double focal})>[];
+  for (final entry in rear) {
+    if (deduped.isNotEmpty &&
+        (entry.focal - deduped.last.focal).abs() < 0.05) {
+      continue;
+    }
+    deduped.add(entry);
+  }
+  if (deduped.length < 2) return const [];
+  final main = deduped[deduped.length ~/ 2].focal;
+  String labelFor(double focal) {
+    final ratio = focal / main;
+    if ((ratio - 1).abs() < 0.06) return '1x';
+    var text = ratio.toStringAsFixed(1);
+    if (text.endsWith('.0')) text = text.substring(0, text.length - 2);
+    return '${text}x';
+  }
+
+  return [
+    for (final entry in deduped) (id: entry.id, label: labelFor(entry.focal)),
+  ];
+}
+
 class ProCamera extends StatefulWidget {
+
   const ProCamera({
     super.key,
     required this.settings,
@@ -279,7 +433,9 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
 
   CameraSettings get s => widget.settings;
   bool busy = false, closed = false;
-  bool controlsExpanded = true;
+  bool controlsExpanded = false;
+  bool modeSwitchOpen = false;
+  String? lastCapturePath;
   bool showLevel = true;
   _CameraToolTab activeTab = _CameraToolTab.exposure;
   _GridOverlayMode gridMode = _GridOverlayMode.thirds;
@@ -333,6 +489,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     cameraFullscreen.value = true;
+    unawaited(_refreshLastCapture());
     WidgetsBinding.instance.addObserver(this);
     _focusNode.addListener(() {
       if (!mounted || closed) return;
@@ -933,8 +1090,103 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     });
   }
 
+  /// Borderless reference-style top utility band: back at the left,
+  /// utilities right. The exposure readout lives on the feed-bottom
+  /// strip (_buildReadoutStrip) and the mode switch behind the mode
+  /// pill in the dock, so this band never competes with either.
   Widget _buildTopHud(BuildContext context) {
-    final wbLabel = s.kelvin != null
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Row(
+          children: [
+            _HudIconButton(
+              icon: Icons.arrow_back,
+              tooltip: 'Back',
+              onPressed: busy ? null : () => Navigator.maybePop(context),
+            ),
+            const Spacer(),
+            if (supports('torch'))
+              _HudIconButton(
+                icon: s.torch ? Icons.flashlight_on : Icons.flashlight_off,
+                tooltip: 'Torch',
+                active: s.torch,
+                onPressed: busy ? null : () => update(() => s.torch = !s.torch),
+              ),
+            _HudIconButton(
+              icon: Icons.grid_on,
+              tooltip: 'Composition grid',
+              active: s.grid,
+              onPressed: busy ? null : () => update(() => s.grid = !s.grid),
+            ),
+            if (supports('ois'))
+              _HudIconButton(
+                icon: Icons.vibration,
+                tooltip: s.ois
+                    ? 'Optical stabilization on'
+                    : 'Optical stabilization off',
+                active: s.ois,
+                onPressed: busy ? null : () => update(() => s.ois = !s.ois),
+              ),
+            _HudIconButton(
+              icon: Icons.info_outline,
+              tooltip: 'Camera details',
+              onPressed: sensor == null ? null : _showCameraDetails,
+            ),
+            _HudIconButton(
+              icon: Icons.tune,
+              tooltip: controlsExpanded ? 'Hide controls' : 'Show controls',
+              active: controlsExpanded,
+              onPressed: () =>
+                  setState(() => controlsExpanded = !controlsExpanded),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showCameraDetails() {
+    final limits = sensor;
+    if (limits == null) return;
+    final details = _selectedLensDetails();
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Camera details'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (details != null) Text(details),
+            Text(
+              supports('ois')
+                  ? 'Optical stabilization available on this lens'
+                  : 'OIS control unavailable on this lens',
+            ),
+            Text(
+              'Sensor ISO ${limits.minIso}-${limits.maxIso} · '
+              'exposure ${shutterLabel(limits.minNs)}–${shutterLabel(limits.maxNs)}',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Feed-bottom parameter strip (reference-style): large values with
+  /// A/M badges. Tapping a parameter expands the dock to its tab.
+  Widget _buildReadoutStrip() {
+    final modeAuto = mode == 'single' && s.autoExposure;
+    String badge(bool auto) => auto ? 'A' : 'M';
+    final wbShort = s.kelvin != null
         ? '${s.kelvin!.round()}K'
         : const {
             1: 'AWB',
@@ -947,126 +1199,286 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             8: 'SHADE',
           }[s.awbMode] ??
             'WB ${s.awbMode}';
-    final focusLabel = s.focus == null ? 'AF' : 'MF ${(s.focus! * 100).round()}%';
-    final expLabel = (mode == 'single' && s.autoExposure)
-        ? 'AE ${(s.evIndex * evStep).toStringAsFixed(1)}EV'
-        : 'ISO ${s.iso} · ${shutterLabel(s.ns)}';
-
-    // Two-row HUD: utilities + readout on row one, the exposure-mode
-    // switch in its own dedicated row below so nothing overlaps.
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                _HudIconButton(
-                  icon: Icons.arrow_back,
-                  tooltip: 'Back',
-                  onPressed: busy ? null : () => Navigator.maybePop(context),
-                ),
-                const SizedBox(width: 8),
+    final params = <(String, String, String, _CameraToolTab)>[
+      (
+        '${s.iso}',
+        'ISO',
+        badge(modeAuto &&
+            (s.exposureMode == 'tv' || s.exposureMode == 'auto')),
+        _CameraToolTab.exposure,
+      ),
+      (
+        shutterLabel(s.ns),
+        'Shutter',
+        badge(modeAuto &&
+            (s.exposureMode == 'av' || s.exposureMode == 'auto')),
+        _CameraToolTab.exposure,
+      ),
+      (
+        (s.evIndex * evStep).toStringAsFixed(2),
+        'EV',
+        badge(modeAuto),
+        _CameraToolTab.exposure,
+      ),
+      (
+        s.focus == null
+            ? (s.afMode == 'mf' ? 'MF' : s.afMode == 'afs' ? 'AF-S' : 'AF-C')
+            : '${(s.focus! * 100).round()}%',
+        'Focus',
+        badge(s.focus == null),
+        _CameraToolTab.focus,
+      ),
+      (
+        wbShort,
+        'WB',
+        badge(s.kelvin == null),
+        _CameraToolTab.color,
+      ),
+    ];
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.black.withValues(alpha: 0),
+              Colors.black.withValues(alpha: 0.62),
+            ],
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Row(
+            children: [
+              for (final (value, label, mark, tab) in params)
                 Expanded(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      // Two-line readout: exposure (prominent) over
-                      // focus/WB/format. The previous single line was
-                      // squeezed by the 44dp utility buttons and
-                      // ellipsized mid-value ("MF 41...").
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            expLabel,
+                  child: InkWell(
+                    onTap: busy
+                        ? null
+                        : () => setState(() {
+                              activeTab = tab;
+                              controlsExpanded = true;
+                            }),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            value,
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: StudioColors.textPrimary,
-                              fontSize: 13,
+                              color: Colors.white,
+                              fontSize: 19,
                               fontWeight: FontWeight.w600,
                               fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
-                          Text(
-                            '$focusLabel · $wbLabel · ${s.format.toUpperCase()}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: StudioColors.textSecondary,
-                              fontSize: 11,
-                              fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.8)),
+                              ),
+                              child: Text(
+                                mark,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 8,
+                                  height: 1,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
+                            const SizedBox(width: 4),
+                            Text(
+                              label,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                if (supports('ois')) ...[
-                  _HudIconButton(
-                    icon: Icons.vibration,
-                    tooltip: s.ois ? 'Optical stabilization on' : 'Optical stabilization off',
-                    active: s.ois,
-                    onPressed: busy ? null : () => update(() => s.ois = !s.ois),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                _HudIconButton(
-                  icon: Icons.grid_on,
-                  tooltip: 'Composition grid',
-                  active: s.grid,
-                  onPressed: busy ? null : () => update(() => s.grid = !s.grid),
-                ),
-                if (supports('torch')) ...[
-                  const SizedBox(width: 6),
-                  _HudIconButton(
-                    icon: s.torch ? Icons.flashlight_on : Icons.flashlight_off,
-                    tooltip: 'Torch',
-                    active: s.torch,
-                    onPressed: busy ? null : () => update(() => s.torch = !s.torch),
-                  ),
-                ],
-                const SizedBox(width: 6),
-                _HudIconButton(
-                  icon: controlsExpanded ? Icons.tune : Icons.expand_less,
-                  tooltip: controlsExpanded ? 'Hide controls' : 'Show controls',
-                  active: controlsExpanded,
-                  onPressed: () => setState(() => controlsExpanded = !controlsExpanded),
-                ),
-              ],
-            ),
-            if (sensor != null) ...[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.center,
-                child: IgnorePointer(
-                  ignoring: busy,
-                  child: buildExposureSwitch(
-                    selected: mode == 'single' ? s.exposureMode : 'manual',
-                    busy: busy,
-                    single: mode == 'single',
-                    avEnabled: supports('apertureControl'),
-                    tvAutoEnabled: supports('autoExposure'),
-                    onChanged: (m) => update(() => _setExposureMode(m)),
-                  ),
-                ),
-              ),
             ],
-          ],
+          ),
+          ),
         ),
       ),
     );
+  }
+
+  /// Physical-lens zoom pill over the feed, shown only when the device
+  /// reports at least two distinct rear logical cameras.
+  Widget _buildZoomPill() {
+    final options = rearZoomOptions(camerasAvailable);
+    if (options.length < 2) return const SizedBox.shrink();
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 72,
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final option in options)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: busy || option.id == s.cameraId
+                        ? null
+                        : () => unawaited(switchCamera(option.id)),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: option.id == s.cameraId
+                            ? Colors.white.withValues(alpha: 0.18)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        option.label,
+                        style: TextStyle(
+                          color: option.id == s.cameraId
+                              ? StudioColors.accentPrimaryHover
+                              : Colors.white.withValues(alpha: 0.85),
+                          fontSize: 14,
+                          fontWeight: option.id == s.cameraId
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Flip-camera circular button over the feed (cycles logical cameras).
+  Widget _buildFlipCameraButton() => Positioned(
+        left: 12,
+        bottom: 76,
+        child: Material(
+          color: Colors.black.withValues(alpha: 0.55),
+          shape: const CircleBorder(),
+          child: IconButton(
+            tooltip: 'Switch camera',
+            icon: const Icon(Icons.flip_camera_android, color: Colors.white),
+            onPressed: busy || camerasAvailable.length < 2
+                ? null
+                : () {
+                    final index = camerasAvailable
+                        .indexWhere((c) => c['id'] == s.cameraId);
+                    final next = camerasAvailable[
+                        (index + 1) % camerasAvailable.length];
+                    unawaited(switchCamera(next['id'] as String));
+                  },
+          ),
+        ),
+      );
+
+  Widget _buildLastCaptureThumb() {
+    final path = lastCapturePath;
+    final Widget content = path == null || path.toLowerCase().endsWith('.dng')
+        ? const Icon(Icons.photo_library_outlined,
+            color: Colors.white70, size: 26)
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.file(
+              File(path),
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => const Icon(
+                Icons.photo_library_outlined,
+                color: Colors.white70,
+                size: 26,
+              ),
+            ),
+          );
+    return Tooltip(
+      message: 'Saved captures',
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: busy
+              ? null
+              : () => unawaited(
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            SavedCaptures(capacity: widget.remaining),
+                      ),
+                    ).then((_) => _refreshLastCapture()),
+                  ),
+          child: SizedBox(width: 56, height: 56, child: content),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _refreshLastCapture() async {
+    try {
+      final root = await captureRoot();
+      File? bestJpg;
+      DateTime? bestJpgTime;
+      File? bestAny;
+      DateTime? bestAnyTime;
+      for (final dir in root.listSync(followLinks: false).whereType<Directory>()) {
+        for (final file in dir.listSync(followLinks: false).whereType<File>()) {
+          final path = file.path.toLowerCase();
+          if (!path.endsWith('.jpg') && !path.endsWith('.dng')) continue;
+          final modified = file.lastModifiedSync();
+          if (bestAnyTime == null || modified.isAfter(bestAnyTime)) {
+            bestAny = file;
+            bestAnyTime = modified;
+          }
+          if (path.endsWith('.jpg') &&
+              (bestJpgTime == null || modified.isAfter(bestJpgTime))) {
+            bestJpg = file;
+            bestJpgTime = modified;
+          }
+        }
+      }
+      if (mounted) {
+        setState(() => lastCapturePath = (bestJpg ?? bestAny)?.path);
+      }
+    } catch (_) {
+      // No captures yet / directory unavailable: thumbnail shows library icon.
+    }
   }
 
   String? _selectedLensDetails() {
@@ -1582,6 +1994,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 (idx) =>
                     '${shutterLabel(seq.times![idx])} · ISO ${seq.isos![idx]}${seq.focuses == null ? '' : ' · ${(seq.focuses![idx] * 100).round()}%'}',
               ).join(' | ');
+    final modeLabel = mode == 'single'
+        ? switch (s.exposureMode) {
+            'av' => 'AV',
+            'tv' => 'TV',
+            'auto' => 'AUTO',
+            _ => 'MANUAL',
+          }
+        : mode.toUpperCase();
 
     return Material(
       color: StudioColors.surfaceBgDeep.withValues(alpha: 0.92),
@@ -1596,7 +2016,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SingleChildScrollView(
+              if (controlsExpanded) ...[
+                SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
@@ -1652,6 +2073,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                     ),
                 ]),
               ),
+              ],
               if (controlsExpanded) ...[
                 const SizedBox(height: 6),
                 ConstrainedBox(
@@ -1661,7 +2083,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ),
                 ),
               ],
-              ExpansionTile(
+              if (controlsExpanded)
+                ExpansionTile(
                 dense: true,
                 tilePadding: EdgeInsets.zero,
                 childrenPadding: const EdgeInsets.only(bottom: 8),
@@ -1690,35 +2113,72 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      summary,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: seq.times == null
-                            ? StudioColors.accentDanger
-                            : StudioColors.textSecondary,
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.center,
+                child: buildModePill(
+                  label: '$modeLabel · ${s.format.toUpperCase()}',
+                  open: modeSwitchOpen,
+                  onTap: busy
+                      ? null
+                      : () => setState(() => modeSwitchOpen = !modeSwitchOpen),
+                ),
+              ),
+              if (modeSwitchOpen)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Align(
+                    alignment: Alignment.center,
+                    child: IgnorePointer(
+                      ignoring: busy,
+                      child: buildExposureSwitch(
+                        selected:
+                            mode == 'single' ? s.exposureMode : 'manual',
+                        busy: busy,
+                        single: mode == 'single',
+                        avEnabled: supports('apertureControl'),
+                        tvAutoEnabled: supports('autoExposure'),
+                        onChanged: (m) => update(() => _setExposureMode(m)),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.camera_alt),
-                    label: Text(
-                      busy
-                          ? 'Capturing…'
-                          : 'Capture ${seq.times?.length ?? 0} ${s.format.toUpperCase()}',
-                    ),
-                    onPressed: busy || seq.times == null || seq.isos == null
-                        ? null
-                        : () => shoot(seq.times!, seq.isos!, seq.focuses),
+                ),
+              if (seq.times == null || controlsExpanded) ...[
+                const SizedBox(height: 8),
+                Text(
+                  summary,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: seq.times == null
+                        ? StudioColors.accentDanger
+                        : StudioColors.textSecondary,
                   ),
-                ],
+                ),
+              ],
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 88,
+                child: Stack(
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: _buildLastCaptureThumb(),
+                    ),
+                    Align(
+                      alignment: Alignment.center,
+                      child: buildCaptureShutter(
+                        busy: busy,
+                        enabled: seq.times != null && seq.isos != null,
+                        count: seq.times?.length ?? 0,
+                        onPressed: () =>
+                            shoot(seq.times!, seq.isos!, seq.focuses),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1793,6 +2253,10 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               IgnorePointer(
                 child: CustomPaint(painter: _HorizonLevelPainter(rollDeg: gyroRollDeg, pitchDeg: gyroPitchDeg)),
               ),
+            if (sensor != null) _buildReadoutStrip(),
+            if (sensor != null) _buildZoomPill(),
+            if (sensor != null && camerasAvailable.length >= 2)
+              _buildFlipCameraButton(),
             if (focusReticle != null)
               buildFocusReticle(clampToPreview(focusReticle!, feedSize)),
             if (actualExposure != null) buildActualExposureChip(actualExposure!),
@@ -1913,30 +2377,31 @@ class _HudIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: active
-          ? StudioColors.accentPrimary.withValues(alpha: 0.25)
-          : Colors.black.withValues(alpha: 0.65),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(
-          color: active
-              ? StudioColors.accentPrimary
-              : Colors.white.withValues(alpha: 0.14),
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active
+            ? StudioColors.accentPrimary.withValues(alpha: 0.25)
+            : Colors.transparent,
+        shape: CircleBorder(
+          side: BorderSide(
+            color: active
+                ? StudioColors.accentPrimary
+                : Colors.transparent,
+          ),
         ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onPressed,
-        child: Tooltip(
-          message: tooltip,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
           child: SizedBox(
             width: 44,
             height: 44,
             child: Icon(
               icon,
-              size: 19,
-              color: active ? StudioColors.accentPrimaryHover : StudioColors.textPrimary,
+              size: 24,
+              color: active
+                  ? StudioColors.accentPrimaryHover
+                  : Colors.white,
             ),
           ),
         ),
@@ -1992,8 +2457,9 @@ class _HorizonLevelPainter extends CustomPainter {
     canvas.save();
     canvas.translate(cx, cy);
     canvas.rotate(rollDeg * 0.01745329252);
-    canvas.drawLine(const Offset(-36, 0), const Offset(-12, 0), paint);
-    canvas.drawLine(const Offset(12, 0), const Offset(36, 0), paint);
+    final extent = math.max(44.0, size.width * 0.24);
+    canvas.drawLine(Offset(-extent, 0), const Offset(-14, 0), paint);
+    canvas.drawLine(const Offset(14, 0), Offset(extent, 0), paint);
     canvas.drawCircle(Offset.zero, 3, paint);
     canvas.restore();
   }
