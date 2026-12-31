@@ -76,6 +76,36 @@ Widget buildFocusReticle(Offset pos) => Positioned(
       ),
     );
 
+/// Largest size with [aspect] (w/h) that fits [available]. The preview
+/// container is sized with this so the platform feed fills it exactly:
+/// no letterbox mismatch between the TextureView transform, the grid,
+/// and tap coordinates (all three share this rect).
+Size fitPreviewSize(Size available, double aspect) {
+  if (aspect <= 0 || !aspect.isFinite ||
+      available.width <= 0 || available.height <= 0 ||
+      !available.width.isFinite || !available.height.isFinite) {
+    return available;
+  }
+  var w = available.width;
+  var h = w / aspect;
+  if (h > available.height) {
+    h = available.height;
+    w = h * aspect;
+  }
+  return Size(w, h);
+}
+
+/// Clamps a reticle center so the 56dp square stays fully inside a
+/// preview of [size] (28dp half-size margin, shrunk on tiny previews).
+Offset clampToPreview(Offset pos, Size size) {
+  final mx = math.min(28.0, size.width / 2);
+  final my = math.min(28.0, size.height / 2);
+  return Offset(
+    pos.dx.clamp(mx, size.width - mx),
+    pos.dy.clamp(my, size.height - my),
+  );
+}
+
 /// Exposure-mode segmented switch overlay (M/Av/Tv/Auto). Must be a
 /// direct Stack child builder like buildFocusReticle.
 Widget buildExposureSwitch({
@@ -947,16 +977,37 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                       border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Text(
-                        '$expLabel  ·  $focusLabel  ·  $wbLabel  ·  ${s.format.toUpperCase()}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: StudioColors.textPrimary,
-                          fontSize: 12,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      // Two-line readout: exposure (prominent) over
+                      // focus/WB/format. The previous single line was
+                      // squeezed by the 44dp utility buttons and
+                      // ellipsized mid-value ("MF 41...").
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            expLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: StudioColors.textPrimary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          Text(
+                            '$focusLabel · $wbLabel · ${s.format.toUpperCase()}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: StudioColors.textSecondary,
+                              fontSize: 11,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1692,30 +1743,23 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     }
 
     final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
-    final previewLayer = GestureDetector(
+    Widget previewLayerFor(Size feedSize) => GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (details) {
         if (!mounted || closed || sensor == null) return;
         try {
-          // findRenderObject may return a non-RenderBox in some benches;
-          // never cast blindly from a gesture callback.
-          final ro = context.findRenderObject();
-          final box = ro is RenderBox ? ro : null;
+          // localPosition is relative to this detector, whose bounds are
+          // exactly the fitted feed rect (see previewRegion), so tap
+          // normalization and the reticle share the feed's coordinate
+          // space — not the full screen behind the HUD/dock overlays.
           final local = details.localPosition;
-          final tap = box == null
-              ? null
-              : normalizedTap(local.dx, local.dy, box.size.width, box.size.height);
+          final tap = normalizedTap(
+              local.dx, local.dy, feedSize.width, feedSize.height);
           if (tap != null) {
             tapX = tap.$1;
             tapY = tap.$2;
           }
-          final clamped = box == null
-              ? local
-              : Offset(
-                  local.dx.clamp(28.0, math.max(28.0, box.size.width - 28)),
-                  local.dy.clamp(28.0, math.max(28.0, box.size.height - 28)),
-                );
-          setState(() => focusReticle = clamped);
+          setState(() => focusReticle = clampToPreview(local, feedSize));
           if (sensor!.focus && tap != null) {
             update(() => s.focus = tap.$1);
           } else if (tap != null) {
@@ -1726,10 +1770,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           if (mounted) setState(() => status = 'Tap focus unavailable');
         }
       },
-      child: ColoredBox(
-        color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
+      child: SizedBox.fromSize(
+        size: feedSize,
+        child: ClipRect(
+          child: ColoredBox(
+            color: Colors.black,
+            child: Stack(
+              fit: StackFit.expand,
+              clipBehavior: Clip.hardEdge,
           children: [
             // The platform preview needs no touches (all interaction is
             // Dart-side); transparent hit-testing keeps touch dispatch
@@ -1745,7 +1793,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               IgnorePointer(
                 child: CustomPaint(painter: _HorizonLevelPainter(rollDeg: gyroRollDeg, pitchDeg: gyroPitchDeg)),
               ),
-            if (focusReticle != null) buildFocusReticle(focusReticle!),
+            if (focusReticle != null)
+              buildFocusReticle(clampToPreview(focusReticle!, feedSize)),
             if (actualExposure != null) buildActualExposureChip(actualExposure!),
             if (panoramaGuidance)
               Positioned(
@@ -1788,20 +1837,49 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
 
+    // Feed aspect from the negotiated session (sensor-native landscape
+    // sizes are rotated to portrait by the platform transform).
+    final session = cameraCapabilities?.session;
+    final feedAspect = landscape
+        ? (session?.previewWidth ?? 4) / (session?.previewHeight ?? 3)
+        : (session?.previewHeight ?? 3) / (session?.previewWidth ?? 4);
+    Widget previewRegion() => LayoutBuilder(
+          builder: (context, cons) {
+            final size = fitPreviewSize(cons.biggest, feedAspect);
+            if (size.width <= 0 || size.height <= 0) {
+              return const SizedBox.shrink();
+            }
+            return Align(
+              alignment: Alignment.center,
+              child: previewLayerFor(size),
+            );
+          },
+        );
+
+    // In-flow layout: HUD, preview region, and dock are siblings that
+    // partition the screen — nothing overlays the feed, so the grid,
+    // reticle, and tap coordinates are bounded by the preview rect.
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (landscape)
-            Row(
+      body: landscape
+          ? Row(
               children: [
-                Expanded(flex: 5, child: previewLayer),
+                Expanded(
+                  flex: 5,
+                  child: Column(
+                    children: [
+                      _buildTopHud(context),
+                      Expanded(child: previewRegion()),
+                    ],
+                  ),
+                ),
                 if (sensor != null)
                   SizedBox(
                     width: 340,
@@ -1809,20 +1887,13 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ),
               ],
             )
-          else ...[
-            previewLayer,
-            if (sensor != null)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: _buildDock(sensor!, compact: true),
-              ),
-          ],
-          Align(
-            alignment: Alignment.topCenter,
-            child: _buildTopHud(context),
-          ),
-        ],
-      ),
+          : Column(
+              children: [
+                _buildTopHud(context),
+                Expanded(child: previewRegion()),
+                if (sensor != null) _buildDock(sensor!, compact: true),
+              ],
+            ),
     );
   }
 }

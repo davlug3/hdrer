@@ -2,6 +2,56 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/pro_camera.dart';
 
+void previewFitTests() {
+  group('fitPreviewSize', () {
+    test('width-bound: full width, height from aspect', () {
+      final size = fitPreviewSize(const Size(360, 600), 0.75);
+      expect(size.width, 360);
+      expect(size.height, 480);
+    });
+
+    test('height-bound: full height, width from aspect', () {
+      final size = fitPreviewSize(const Size(360, 300), 0.75);
+      expect(size.height, 300);
+      expect(size.width, 225);
+    });
+
+    test('landscape aspect in a wide region', () {
+      final size = fitPreviewSize(const Size(800, 360), 4 / 3);
+      expect(size.width, 480);
+      expect(size.height, 360);
+    });
+
+    test('degenerate inputs fall back to available size', () {
+      expect(fitPreviewSize(const Size(360, 600), 0), const Size(360, 600));
+      expect(fitPreviewSize(Size.zero, 0.75), Size.zero);
+    });
+  });
+
+  group('clampToPreview', () {
+    const size = Size(360, 480);
+
+    test('keeps an interior point unchanged', () {
+      expect(clampToPreview(const Offset(100, 120), size),
+          const Offset(100, 120));
+    });
+
+    test('clamps corners so the 56dp reticle stays inside', () {
+      expect(clampToPreview(Offset.zero, size), const Offset(28, 28));
+      expect(clampToPreview(const Offset(9999, 9999), size),
+          const Offset(332, 452));
+      expect(clampToPreview(const Offset(-50, 240), size),
+          const Offset(28, 240));
+    });
+
+    test('tiny previews clamp to the center instead of inverting', () {
+      final clamped = clampToPreview(const Offset(100, 100), const Size(40, 30));
+      expect(clamped.dx, 20);
+      expect(clamped.dy, 15);
+    });
+  });
+}
+
 void main() {
   testWidgets('focus reticle mounts inside a Stack without ParentData errors',
       (tester) async {
@@ -41,4 +91,6 @@ void main() {
     await tester.tap(find.text('Tv'));
     expect(changed, 'tv');
   });
+
+  previewFitTests();
 }
