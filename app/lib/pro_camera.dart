@@ -15,7 +15,6 @@ import 'diagnostic_log.dart';
 import 'studio_theme.dart';
 import 'widgets/global_status.dart';
 import 'widgets/preview_monitor.dart';
-import 'widgets/global_status.dart';
 import 'widgets/resettable_slider.dart';
 
 Future<Directory> captureRoot() async =>
