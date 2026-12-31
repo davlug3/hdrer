@@ -86,8 +86,9 @@ Widget buildExposureSwitch({
   required bool tvAutoEnabled,
   required ValueChanged<String> onChanged,
 }) =>
+    // Below the top HUD readout row, which paints over the preview top.
     Positioned(
-      top: 8,
+      top: 56,
       left: 0,
       right: 0,
       child: IgnorePointer(

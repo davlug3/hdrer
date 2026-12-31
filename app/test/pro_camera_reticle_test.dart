@@ -17,4 +17,28 @@ void main() {
     expect(positioned.left, 52);
     expect(positioned.top, 32);
   });
+
+  testWidgets('exposure switch mounts in a Stack below the HUD row',
+      (tester) async {
+    var changed = '';
+    await tester.pumpWidget(MaterialApp(
+      home: Stack(children: [
+        buildExposureSwitch(
+          selected: 'manual',
+          busy: false,
+          single: true,
+          avEnabled: true,
+          tvAutoEnabled: true,
+          onChanged: (m) => changed = m,
+        ),
+        buildActualExposureChip('1/125 s · ISO 250'),
+      ]),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Manual'), findsOneWidget);
+    expect(find.text('Metered 1/125 s · ISO 250'), findsOneWidget);
+    await tester.tap(find.text('Tv'));
+    expect(changed, 'tv');
+  });
 }
