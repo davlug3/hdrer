@@ -65,7 +65,7 @@ void crash_handler(int sig, siginfo_t* info, void*) {
 #if defined(__ANDROID__)
         struct FrameCtx { void* frames[64]; int count = 0; };
         FrameCtx ctx{};
-        _Unwind_BackTrace([](_Unwind_Context* uc, void* arg) -> _Unwind_Reason_Code {
+        _Unwind_Backtrace([](_Unwind_Context* uc, void* arg) -> _Unwind_Reason_Code {
             auto* c = static_cast<FrameCtx*>(arg);
             if (c->count < 64) c->frames[c->count++] = reinterpret_cast<void*>(_Unwind_GetIP(uc));
             return _URC_NO_REASON;
