@@ -55,6 +55,25 @@ enum _GridOverlayMode {
   crosshair,
 }
 
+/// Focus reticle overlay. Positioned must be a direct child of Stack;
+/// wrapping it in IgnorePointer (the previous structure) throws
+/// 'ParentData is not a subtype of StackParentData' on every rebuild
+/// after the first tap and ANRs the app. Keep this order.
+Widget buildFocusReticle(Offset pos) => Positioned(
+      left: pos.dx - 28,
+      top: pos.dy - 28,
+      child: IgnorePointer(
+        child: Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            border: Border.all(color: StudioColors.accentPrimary, width: 1.5),
+            borderRadius: BorderRadius.circular(6),
+          ),
+        ),
+      ),
+    );
+
 class ProCamera extends StatefulWidget {
   const ProCamera({
     super.key,
@@ -1584,21 +1603,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               const IgnorePointer(
                 child: CustomPaint(painter: _HorizonLevelPainter()),
               ),
-            if (focusReticle != null)
-              IgnorePointer(
-                child: Positioned(
-                  left: focusReticle!.dx - 28,
-                  top: focusReticle!.dy - 28,
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: StudioColors.accentPrimary, width: 1.5),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                ),
-              ),
+            if (focusReticle != null) buildFocusReticle(focusReticle!),
             if (panoramaGuidance)
               Positioned(
                 left: 12,

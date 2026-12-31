@@ -40,12 +40,32 @@ const _buildSha = String.fromEnvironment('HDRER_BUILD_SHA');
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await DiagnosticLog.initialize();
+  // Dedupe identical errors within 2s: a rebuild-loop fault otherwise
+  // floods the log/main thread every frame and can ANR the app.
+  String? lastError;
+  var duplicateErrors = 0;
+  var lastErrorAt = DateTime.fromMillisecondsSinceEpoch(0);
+  void reportError(String area, String message) {
+    final now = DateTime.now();
+    if (message == lastError && now.difference(lastErrorAt).inSeconds < 2) {
+      duplicateErrors++;
+      return;
+    }
+    if (duplicateErrors > 0) {
+      DiagnosticLog.event(area, 'Previous error repeated $duplicateErrors time(s) (suppressed)');
+      duplicateErrors = 0;
+    }
+    lastError = message;
+    lastErrorAt = now;
+    DiagnosticLog.event(area, message);
+  }
+
   FlutterError.onError = (details) {
-    DiagnosticLog.event('flutter', '${details.exceptionAsString()} • ${details.stack ?? ""}');
+    reportError('flutter', '${details.exceptionAsString()} • ${details.stack ?? ""}');
     FlutterError.presentError(details);
   };
   PlatformDispatcher.instance.onError = (error, stack) {
-    DiagnosticLog.event('uncaught', '$error • $stack');
+    reportError('uncaught', '$error • $stack');
     return false;
   };
   try {
