@@ -358,7 +358,61 @@ private fun buildDngWire(
     return wire
 }
 
+/** Process-wide Kotlin crash + breadcrumb logger (filesDir/diagnostics).
+ * Mirrors the Dart DiagnosticLog line format so logs merge by timestamp.
+ * Storage failures are swallowed: logging must never crash the app. */
+private object CrashLog {
+    @Volatile private var dir: java.io.File? = null
+    @Volatile private var installed = false
+
+    fun init(context: Context) {
+        if (installed) return
+        installed = true
+        try {
+            val d = java.io.File(context.filesDir, "diagnostics").apply { mkdirs() }
+            dir = d
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    val sb = StringBuilder()
+                    sb.append("${java.time.Instant.now()} [kotlin-crash] thread=${thread.name} $error\n")
+                    var cause: Throwable? = error
+                    while (cause != null) {
+                        sb.append(cause.stackTraceToString()).append('\n')
+                        cause = cause.cause
+                    }
+                    val f = java.io.File(d, "kotlin-crash.log")
+                    f.appendText(sb.toString())
+                    java.io.FileOutputStream(f, true).use { it.fd.sync() }
+                } catch (_: Throwable) {
+                }
+                if (previous != null) previous.uncaughtException(thread, error)
+                else {
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                    kotlin.system.exitProcess(10)
+                }
+            }
+            event("kotlin", "crash handler installed")
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun event(area: String, message: String) {
+        try {
+            val d = dir ?: return
+            val clean = message.replace('\n', ' ').replace('\r', ' ')
+            java.io.File(d, "kotlin.log").appendText(
+                "${java.time.Instant.now()} [$area] $clean\n")
+        } catch (_: Throwable) {
+        }
+    }
+}
+
 class MainActivity : FlutterActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.init(this)
+        super.onCreate(savedInstanceState)
+    }
     private var permission: ((Boolean) -> Unit)? = null
     fun authorize(callback: (Boolean) -> Unit) = authorizePermission(Manifest.permission.CAMERA, callback)
     fun authorizeAudio(callback: (Boolean) -> Unit) = authorizePermission(Manifest.permission.RECORD_AUDIO, callback)
@@ -396,6 +450,9 @@ class MainActivity : FlutterActivity() {
         val app = applicationContext
         RenderBackground.install(app, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hdrer/diagnostics").setMethodCallHandler { call, reply ->
+            if (call.method == "simulateCrash") {
+                throw RuntimeException("Simulated crash requested from Diagnostics (debug)")
+            }
             if (call.method != "previousExit") { reply.notImplemented(); return@setMethodCallHandler }
             try {
                 val am = app.getSystemService(android.app.ActivityManager::class.java)
@@ -1050,7 +1107,12 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     init {
         view.surfaceTextureListener = this
+        view.setOnTouchListener { _, ev ->
+            CrashLog.event("touch", "action=${ev.action} x=${ev.x.toInt()} y=${ev.y.toInt()}")
+            false
+        }
         channel.setMethodCallHandler { call, result ->
+            CrashLog.event("channel", call.method)
             if (closed && call.method != "close") {
                 result.error("closed", "Camera closed.", null)
                 return@setMethodCallHandler
@@ -1338,9 +1400,16 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             postScale(scale*ratio/(if (sideways) h else w), scale/(if (sideways) w else h), w/2,h/2)
         })
     }
-    override fun onSurfaceTextureAvailable(t: SurfaceTexture,w: Int,h: Int) = openIfReady()
-    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture,w: Int,h: Int) = transform()
+    override fun onSurfaceTextureAvailable(t: SurfaceTexture,w: Int,h: Int): Unit {
+        CrashLog.event("surface", "available ${w}x$h")
+        openIfReady()
+    }
+    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture,w: Int,h: Int) {
+        CrashLog.event("surface", "sizeChanged ${w}x$h")
+        transform()
+    }
     override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+        CrashLog.event("surface", "destroyed")
         fail("Preview interrupted. Reopen the camera.")
         return true
     }

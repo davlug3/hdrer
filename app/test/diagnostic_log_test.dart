@@ -3,6 +3,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hdrer_studio/diagnostic_log.dart';
 
 void main() {
+  test('mergeTimestampedLogs sorts mixed Dart/Kotlin/native lines by time', () {
+    final merged = mergeTimestampedLogs([
+      '2026-12-31T10:00:02.000Z [dart] second\n2026-12-31T10:00:01.000Z [dart] first',
+      '2026-12-31T10:00:03.000Z [kotlin] third\n\n',
+      '2026-12-31T10:00:01.500Z [native-crash] signal=11',
+    ]);
+    expect(merged.split('\n'), [
+      '2026-12-31T10:00:01.000Z [dart] first',
+      '2026-12-31T10:00:01.500Z [native-crash] signal=11',
+      '2026-12-31T10:00:02.000Z [dart] second',
+      '2026-12-31T10:00:03.000Z [kotlin] third',
+    ]);
+    expect(mergeTimestampedLogs(const []), '');
+  });
+
   late Directory directory;
   setUp(() async { directory = await Directory.systemTemp.createTemp('hdrer-diag-test-'); });
   tearDown(() async { await directory.delete(recursive: true); });

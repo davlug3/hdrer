@@ -1,5 +1,27 @@
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
+
+import 'package:ffi/ffi.dart' as pkgffi;
+
+/// Merges timestamp-prefixed log chunks into one chronological text.
+/// Lines are ISO-timestamp prefixed by every writer in this system, so a
+/// lexicographic sort is chronological; unprefixed lines (native frames)
+/// keep stable relative order within their chunk via sort stability of
+/// equal prefixes is not guaranteed — callers pass whole files.
+String mergeTimestampedLogs(Iterable<String> chunks) {
+  final lines = <String>[];
+  for (final chunk in chunks) {
+    for (final line in chunk.split('\n')) {
+      if (line.isNotEmpty) lines.add(line);
+    }
+  }
+  lines.sort();
+  return lines.join('\n');
+}
+
+typedef _CrashInstallNative = ffi.Int32 Function(ffi.Pointer<ffi.Char>);
+typedef _CrashInstallDart = int Function(ffi.Pointer<ffi.Char>);
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -8,6 +30,8 @@ import 'package:path_provider/path_provider.dart';
 class DiagnosticLog {
   DiagnosticLog(this.directory, {this.limit = 512 * 1024});
   static DiagnosticLog? current;
+  static bool previousCrash = false;
+  static String? crashSummary;
   final Directory directory;
   final int limit;
 
@@ -16,10 +40,51 @@ class DiagnosticLog {
       final dir = Directory('${(await getApplicationSupportDirectory()).path}/diagnostics');
       await dir.create(recursive: true);
       current = DiagnosticLog(dir);
+      _detectCrashes(dir);
+      _installNativeCrashHandler(dir);
       await _recordPreviousExit();
       event('app', 'Session started • ${Platform.operatingSystem} ${Platform.operatingSystemVersion} • ${Platform.numberOfProcessors} logical CPUs');
     } catch (_) {
       // A diagnostics storage failure must never prevent using the app.
+    }
+  }
+
+  static void _detectCrashes(Directory dir) {
+    try {
+      for (final entry in [('kotlin-crash.log', 'Kotlin crash'), ('native-crash.log', 'Native crash')]) {
+        final file = File('${dir.path}/${entry.$1}');
+        if (!file.existsSync() || file.lengthSync() == 0) continue;
+        final marker = File('${dir.path}/${entry.$1}.seen');
+        final stamp = file.lengthSync().toString();
+        if (marker.existsSync() && marker.readAsStringSync() == stamp) continue;
+        previousCrash = true;
+        crashSummary ??= entry.$2;
+        try {
+          final content = file.readAsStringSync();
+          event(entry.$1 == 'kotlin-crash.log' ? 'kotlin-crash' : 'native-crash',
+              content.length > 1400 ? content.substring(0, 1400) : content);
+        } catch (_) {}
+        marker.writeAsStringSync(stamp, flush: true);
+      }
+    } catch (_) {
+      // Crash detection must never prevent app startup.
+    }
+  }
+
+  static void _installNativeCrashHandler(Directory dir) {
+    try {
+      final lib = Platform.isIOS
+          ? ffi.DynamicLibrary.process()
+          : ffi.DynamicLibrary.open('libhdrer_core.so');
+      final install = lib.lookupFunction<_CrashInstallNative, _CrashInstallDart>('hdrer_crash_install');
+      final ptr = '${dir.path}/native-crash.log'.toNativeUtf8();
+      try {
+        install(ptr.cast<ffi.Char>());
+      } finally {
+        pkgffi.malloc.free(ptr);
+      }
+    } catch (_) {
+      // Native handler unavailable on this build; Dart/Kotlin logs remain.
     }
   }
 
@@ -81,15 +146,28 @@ class DiagnosticLog {
     }
   }
 
-  String snapshot() => [
-    for (final file in [_previous, _active])
-      if (file.existsSync()) file.readAsStringSync(),
-  ].join();
+  List<File> get _allFiles => [
+        _previous,
+        _active,
+        File('${directory.path}/kotlin.log'),
+        File('${directory.path}/kotlin-crash.log'),
+        File('${directory.path}/native-crash.log'),
+      ];
+
+  String snapshot() => mergeTimestampedLogs([
+        for (final file in _allFiles)
+          if (file.existsSync()) file.readAsStringSync(),
+      ]);
 
   void clear() {
-    for (final file in [_previous, _active]) {
+    for (final file in _allFiles) {
       if (file.existsSync()) file.deleteSync();
     }
+    for (final marker in directory.listSync().whereType<File>()) {
+      if (marker.path.endsWith('.seen')) marker.deleteSync();
+    }
+    previousCrash = false;
+    crashSummary = null;
   }
 
   Future<File> export(Directory destination) async {
