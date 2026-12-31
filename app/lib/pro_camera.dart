@@ -33,6 +33,8 @@ class CameraSettings {
   // 'manual' | 'av' | 'tv' | 'auto'. autoExposure mirrors mode != manual
   // for legacy paths; priority modes are single-shot only (see settings).
   String exposureMode = 'manual';
+  String metering = 'matrix';
+  String afMode = 'afc';
   int evIndex = 0;
   double? aperture, kelvin;
   double tint = 0;
@@ -69,6 +71,68 @@ Widget buildFocusReticle(Offset pos) => Positioned(
           decoration: BoxDecoration(
             border: Border.all(color: StudioColors.accentPrimary, width: 1.5),
             borderRadius: BorderRadius.circular(6),
+          ),
+        ),
+      ),
+    );
+
+/// Exposure-mode segmented switch overlay (M/Av/Tv/Auto). Must be a
+/// direct Stack child builder like buildFocusReticle.
+Widget buildExposureSwitch({
+  required String selected,
+  required bool busy,
+  required bool single,
+  required bool avEnabled,
+  required bool tvAutoEnabled,
+  required ValueChanged<String> onChanged,
+}) =>
+    Positioned(
+      top: 8,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        ignoring: busy,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: SegmentedButton<String>(
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              textStyle: const TextStyle(fontSize: 11),
+            ),
+            segments: [
+              const ButtonSegment(value: 'manual', label: Text('Manual')),
+              ButtonSegment(
+                  value: 'av', label: const Text('Av'), enabled: single && avEnabled),
+              ButtonSegment(
+                  value: 'tv', label: const Text('Tv'), enabled: single && tvAutoEnabled),
+              ButtonSegment(
+                  value: 'auto',
+                  label: const Text('Auto'),
+                  enabled: single && tvAutoEnabled),
+            ],
+            selected: {selected},
+            onSelectionChanged:
+                busy ? null : (sel) => onChanged(sel.first),
+          ),
+        ),
+      ),
+    );
+
+/// Metered-actuals chip overlay (AE snapshot result).
+Widget buildActualExposureChip(String text) => Positioned(
+      left: 8,
+      bottom: 8,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Text('Metered $text',
+                style: const TextStyle(fontSize: 12, color: Colors.white)),
           ),
         ),
       ),
@@ -200,6 +264,12 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   Timer? debounce;
   double? tapX, tapY;
   String? actualExposure;
+  void _setAfMode(String m) {
+    s.afMode = m;
+    if (m == 'mf' && s.focus == null && sensor?.focus == true) s.focus = 0.5;
+    if (m != 'mf') s.focus = null;
+  }
+
   void _setExposureMode(String m) {
     s.exposureMode = m;
     s.autoExposure = m != 'manual';
@@ -229,7 +299,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   }
   bool panoramaGuidance = false;
   int panoramaStepDeg = 30;
-  double gyroYawDeg = 0;
+  double gyroYawDeg = 0, gyroPitchDeg = 0, gyroRollDeg = 0;
   Timer? gyroTimer;
   final FocusNode _focusNode = FocusNode();
   bool _focusOptionsOpen = false;
@@ -386,7 +456,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       mode = 'default';
       s.zoom = 1;
       s.iso = 100; s.ns = 8000000; s.focus = null; s.aperture = null;
-      s.ois = false; s.awbMode = 1; s.awbLock = false; s.autoExposure = false; s.exposureMode = 'manual';
+      s.ois = false; s.awbMode = 1; s.awbLock = false; s.autoExposure = false; s.exposureMode = 'manual'; s.metering = 'matrix'; s.afMode = 'afc';
       s.evIndex = 0; s.count = 3; s.delay = 0; s.stops = 1;
       s.tint = 0; s.kelvin = null; s.grid = false; s.quality = 100;
       gridMode = _GridOverlayMode.thirds; showLevel = true;
@@ -416,6 +486,9 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       if (s.exposureMode == 'av' && !supports('apertureControl')) s.exposureMode = 'manual';
       if ((s.exposureMode == 'tv' || s.exposureMode == 'auto') && !supports('autoExposure')) s.exposureMode = 'manual';
       s.autoExposure = s.exposureMode != 'manual';
+      if (!const ['matrix', 'center', 'spot'].contains(s.metering)) s.metering = 'matrix';
+      if (!const ['afc', 'afs', 'mf'].contains(s.afMode)) s.afMode = 'afc';
+      if (s.afMode == 'mf' && !supports('focus')) s.afMode = 'afc';
       s.evIndex = s.evIndex.clamp(evMin, evMax).toInt();
       s.iso = closestStop(exposureStops(limits.minIso, limits.maxIso, iso:true), s.iso);
       s.ns = closestStop(exposureStops(limits.minNs, limits.maxNs, iso:false), s.ns);
@@ -447,6 +520,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         'focus': s.focus,
         'autoExposure': mode == 'single' && s.autoExposure,
         'exposureMode': mode == 'single' ? s.exposureMode : 'manual',
+        'metering': s.metering,
+        'afMode': s.afMode,
         'evIndex': mode == 'single' && s.autoExposure ? s.evIndex : 0,
         'awbMode': s.awbMode,
         'awbLock': s.awbLock,
@@ -485,6 +560,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
           ? savedMode as String
           : data['autoExposure'] == true ? 'auto' : 'manual';
       s.autoExposure = s.exposureMode != 'manual';
+      if (const ['matrix', 'center', 'spot'].contains(data['metering'])) s.metering = data['metering'] as String;
+      if (const ['afc', 'afs', 'mf'].contains(data['afMode'])) s.afMode = data['afMode'] as String;
       s.evIndex = data['evIndex'] as int? ?? 0;
       s.zoom = (data['zoom'] as num?)?.toDouble() ?? 1;
       showLevel = data['level'] != false;
@@ -536,8 +613,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       try {
         final pose = await channel!.invokeMapMethod<Object?, Object?>('gyro');
         final yaw = (pose?['yawDeg'] as num?)?.toDouble();
+        final pitch = (pose?['pitchDeg'] as num?)?.toDouble() ?? 0;
+        final roll = (pose?['rollDeg'] as num?)?.toDouble() ?? 0;
         if (yaw != null && yaw.isFinite && mounted) {
-          setState(() => gyroYawDeg = yaw);
+          setState(() {
+            gyroYawDeg = yaw;
+            gyroPitchDeg = pitch;
+            gyroRollDeg = roll;
+          });
         }
       } catch (_) {
         // Native gyro poll unsupported/failed; guidance disables itself
@@ -806,6 +889,8 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
       s.focus = null;
       s.autoExposure = false;
       s.exposureMode = 'manual';
+      s.metering = 'matrix';
+      s.afMode = 'afc';
       s.evIndex = 0;
       s.awbMode = awbModes.contains(1) || awbModes.isEmpty ? 1 : awbModes.first;
       s.awbLock = false;
@@ -1051,6 +1136,17 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               if (actualExposure != null)
                 Text('Metered: $actualExposure',
                   style: const TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
+              DropdownButtonFormField<String>(
+                key: ValueKey('metering-${s.metering}'),
+                initialValue: s.metering,
+                decoration: const InputDecoration(labelText: 'Metering pattern', isDense: true),
+                items: const [
+                  DropdownMenuItem(value: 'matrix', child: Text('Matrix')),
+                  DropdownMenuItem(value: 'center', child: Text('Center-weighted')),
+                  DropdownMenuItem(value: 'spot', child: Text('Spot')),
+                ],
+                onChanged: busy ? null : (v) => update(() => s.metering = v!),
+              ),
             ],
             if (mode == 'single' && s.autoExposure) ...[
               if (evMax > evMin && evStep > 0)
@@ -1111,6 +1207,19 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            DropdownButtonFormField<String>(
+              key: ValueKey('afMode-${s.afMode}'),
+              initialValue: s.afMode,
+              decoration: const InputDecoration(labelText: 'Focus mode', isDense: true),
+              items: [
+                const DropdownMenuItem(value: 'afc', child: Text('AF continuous')),
+                const DropdownMenuItem(value: 'afs', child: Text('AF single')),
+                DropdownMenuItem(
+                  value: 'mf', enabled: limits.focus,
+                  child: Text(limits.focus ? 'Manual focus' : 'Manual focus (unsupported)')),
+              ],
+              onChanged: busy ? null : (v) => update(() => _setAfMode(v!)),
+            ),
             if (!limits.focus)
               const Text('Manual focus not reported by this sensor.')
             else ...[
@@ -1124,6 +1233,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                     : (v) {
                         update(() {
                           s.focus = v ? 0.5 : null;
+                          s.afMode = v ? 'mf' : 'afc';
                           _focusOptionsOpen = v;
                         });
                         if (v) {
@@ -1343,56 +1453,6 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ? null
                   : (v) => update(() => _setPanoramaGuidance(v)),
             ),
-            if (sensor != null)
-              Positioned(
-                top: 8, left: 0, right: 0,
-                child: IgnorePointer(
-                  ignoring: busy,
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: SegmentedButton<String>(
-                      showSelectedIcon: false,
-                      style: SegmentedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        textStyle: const TextStyle(fontSize: 11),
-                      ),
-                      segments: [
-                        const ButtonSegment(value: 'manual', label: Text('Manual')),
-                        ButtonSegment(
-                          value: 'av', label: const Text('Av'),
-                          enabled: mode == 'single' && supports('apertureControl')),
-                        ButtonSegment(
-                          value: 'tv', label: const Text('Tv'),
-                          enabled: mode == 'single' && supports('autoExposure')),
-                        ButtonSegment(
-                          value: 'auto', label: const Text('Auto'),
-                          enabled: mode == 'single' && supports('autoExposure')),
-                      ],
-                      selected: {mode == 'single' ? s.exposureMode : 'manual'},
-                      onSelectionChanged: busy
-                          ? null
-                          : (sel) => update(() => _setExposureMode(sel.first)),
-                    ),
-                  ),
-                ),
-              ),
-            if (actualExposure != null)
-              Positioned(
-                left: 8, bottom: 8,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Text('Metered $actualExposure',
-                        style: const TextStyle(fontSize: 12, color: Colors.white)),
-                    ),
-                  ),
-                ),
-              ),
             if (panoramaGuidance) ...[
               _choices('Step', [15, 30, 45], panoramaStepDeg, (v) => '$v°', (v) => panoramaStepDeg = v),
               TextButton(
@@ -1493,6 +1553,32 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  for (final (label, tab) in [
+                    ('ISO ${s.iso}', _CameraToolTab.exposure),
+                    (shutterLabel(s.ns), _CameraToolTab.exposure),
+                    ('ƒ/${s.aperture?.toStringAsFixed(1) ?? '—'}', _CameraToolTab.exposure),
+                    if (s.autoExposure)
+                      ('EV ${(s.evIndex * evStep).toStringAsFixed(1)}', _CameraToolTab.exposure),
+                    (s.kelvin != null ? '${s.kelvin!.round()}K' : 'AWB', _CameraToolTab.color),
+                    (s.metering == 'matrix' ? 'Matrix' : s.metering == 'center' ? 'Center' : 'Spot', _CameraToolTab.exposure),
+                    (s.afMode == 'mf' ? 'MF' : s.afMode == 'afs' ? 'AF-S' : 'AF-C', _CameraToolTab.focus),
+                    (mode == 'single' ? 'Single' : mode == 'burst' ? 'Burst' : mode, _CameraToolTab.bracket),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ActionChip(
+                        label: Text(label),
+                        onPressed: busy ? null : () => setState(() {
+                          activeTab = tab;
+                          controlsExpanded = true;
+                        }),
+                      ),
+                    ),
+                ]),
               ),
               if (controlsExpanded) ...[
                 const SizedBox(height: 6),
@@ -1600,10 +1686,20 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 child: CustomPaint(painter: _CompositionGrid(mode: gridMode)),
               ),
             if (showLevel)
-              const IgnorePointer(
-                child: CustomPaint(painter: _HorizonLevelPainter()),
+              IgnorePointer(
+                child: CustomPaint(painter: _HorizonLevelPainter(rollDeg: gyroRollDeg, pitchDeg: gyroPitchDeg)),
               ),
             if (focusReticle != null) buildFocusReticle(focusReticle!),
+            if (sensor != null)
+              buildExposureSwitch(
+                selected: mode == 'single' ? s.exposureMode : 'manual',
+                busy: busy,
+                single: mode == 'single',
+                avEnabled: supports('apertureControl'),
+                tvAutoEnabled: supports('autoExposure'),
+                onChanged: (m) => update(() => _setExposureMode(m)),
+              ),
+            if (actualExposure != null) buildActualExposureChip(actualExposure!),
             if (panoramaGuidance)
               Positioned(
                 left: 12,
@@ -1765,20 +1861,27 @@ class _CompositionGrid extends CustomPainter {
 }
 
 class _HorizonLevelPainter extends CustomPainter {
-  const _HorizonLevelPainter();
+  const _HorizonLevelPainter({this.rollDeg = 0, this.pitchDeg = 0});
+  final double rollDeg, pitchDeg;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = StudioColors.accentPrimary.withValues(alpha: 0.72)
       ..strokeWidth = 1.5;
-    final cy = size.height / 2;
+    final cy = size.height / 2 + pitchDeg.clamp(-20.0, 20.0) * 2;
     final cx = size.width / 2;
-    canvas.drawLine(Offset(cx - 36, cy), Offset(cx - 12, cy), paint);
-    canvas.drawLine(Offset(cx + 12, cy), Offset(cx + 36, cy), paint);
-    canvas.drawCircle(Offset(cx, cy), 3, paint);
+    canvas.save();
+    canvas.translate(cx, cy);
+    canvas.rotate(rollDeg * 0.01745329252);
+    canvas.drawLine(const Offset(-36, 0), const Offset(-12, 0), paint);
+    canvas.drawLine(const Offset(12, 0), const Offset(36, 0), paint);
+    canvas.drawCircle(Offset.zero, 3, paint);
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant CustomPainter oldDelegate) =>
+      oldDelegate is _HorizonLevelPainter &&
+      (oldDelegate.rollDeg != rollDeg || oldDelegate.pitchDeg != pitchDeg);
 }

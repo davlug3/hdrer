@@ -946,6 +946,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private var aperture: Float? = null
     private var autoExposure = false
     private var exposureMode = "manual"
+    private var meteringPattern = "matrix"
+    private var afMode = "afc"
     @Volatile private var lastActualExposureNs: Long? = null
     @Volatile private var lastActualIso: Int? = null
     @Volatile private var lastAeState: Int? = null
@@ -1231,6 +1233,12 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                             exposureMode = modeArg ?: if (call.argument<Boolean>("autoExposure") == true) "auto" else "manual"
                             autoExposure = exposureMode != "manual" ||
                                 (modeArg == null && call.argument<Boolean>("autoExposure") == true)
+                            val meteringArg = call.argument<String>("metering")
+                            require(meteringArg == null || meteringArg in setOf("matrix", "center", "spot"))
+                            meteringPattern = meteringArg ?: "matrix"
+                            val afArg = call.argument<String>("afMode")
+                            require(afArg == null || afArg in setOf("afc", "afs", "mf"))
+                            afMode = afArg ?: "afc"
                             evIndex = call.argument<Number>("evIndex")?.toInt() ?: 0
                             val evRange = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)!!
                             require(evRange.contains(evIndex) && (autoExposure || evIndex == 0))
@@ -1724,6 +1732,24 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 val maxDuration = info.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)!!
                 setCameraKey(this, CaptureRequest.SENSOR_FRAME_DURATION,minOf(maxDuration,maxOf(time,33333333L)))
             }
+            if (meteringPattern != "matrix" && tapNorm == null &&
+                (info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0 &&
+                CaptureRequest.CONTROL_AE_REGIONS in (info.availableCaptureRequestKeys ?: emptyList())) {
+                // Pattern metering without a tap: center-weighted (half
+                // frame) or spot (eighth frame) at frame center. A tap
+                // overrides this below with its own AF/AE regions.
+                val active = info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                if (active != null) {
+                    val frac = if (meteringPattern == "spot") 8 else 2
+                    val rw = maxOf(100, active.width() / frac)
+                    val rh = maxOf(100, active.height() / frac)
+                    val cx = (active.left + active.right) / 2
+                    val cy = (active.top + active.bottom) / 2
+                    val rect = Rect(cx - rw / 2, cy - rh / 2, cx - rw / 2 + rw, cy - rh / 2 + rh)
+                    setCameraKey(this, CaptureRequest.CONTROL_AE_REGIONS,
+                        arrayOf(MeteringRectangle(rect, 1000)))
+                }
+            }
             setCameraKey(this, CaptureRequest.CONTROL_AWB_MODE,awbMode)
             if (info.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true) setCameraKey(this, CaptureRequest.CONTROL_AWB_LOCK,awbLock)
             aperture?.let { setCameraKey(this, CaptureRequest.LENS_APERTURE,it) }
@@ -1745,24 +1771,30 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
             }
             if (info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
                 setCameraKey(this, CaptureRequest.FLASH_MODE,if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
-            if (focus == null) {
+            if (focus == null && afMode != "mf") {
                 val modes = info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
                 val af = when {
+                    afMode == "afs" && CaptureRequest.CONTROL_AF_MODE_AUTO in modes ->
+                        CaptureRequest.CONTROL_AF_MODE_AUTO
                     CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in modes -> CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
                     CaptureRequest.CONTROL_AF_MODE_AUTO in modes -> CaptureRequest.CONTROL_AF_MODE_AUTO
                     else -> CaptureRequest.CONTROL_AF_MODE_OFF
                 }
                 setCameraKey(this, CaptureRequest.CONTROL_AF_MODE, af)
                 if (af != CaptureRequest.CONTROL_AF_MODE_OFF) {
-                    val effectiveTrigger = if (tapNorm != null &&
-                        trigger == CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-                        CaptureRequest.CONTROL_AF_TRIGGER_START else trigger
+                    val effectiveTrigger = when {
+                        tapNorm != null && trigger == CaptureRequest.CONTROL_AF_TRIGGER_IDLE ->
+                            CaptureRequest.CONTROL_AF_TRIGGER_START
+                        afMode == "afs" && still -> CaptureRequest.CONTROL_AF_TRIGGER_START
+                        else -> trigger
+                    }
                     setCameraKey(this, CaptureRequest.CONTROL_AF_TRIGGER, effectiveTrigger)
                 }
-            }
-            focus?.let {
+            } else {
                 setCameraKey(this, CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF)
-                setCameraKey(this, CaptureRequest.LENS_FOCUS_DISTANCE,it)
+                val dist = focus ?: (minFocus * 0.5f)
+                if (info.availableCaptureRequestKeys?.contains(CaptureRequest.LENS_FOCUS_DISTANCE) == true)
+                    setCameraKey(this, CaptureRequest.LENS_FOCUS_DISTANCE, dist)
             }
             // Tap metering: map the view-normalized tap into sensor/active
             // array coordinates (un-rotating by the effective display
@@ -2124,6 +2156,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 .put("requestedExposureNs", if (autoExposure) JSONObject.NULL else sequence[index])
                 .put("automaticExposure", autoExposure)
                 .put("requestedExposureMode", exposureMode)
+                .put("meteringPattern", meteringPattern)
+                .put("afMode", afMode)
                 .put("requestedZoom", zoom.toDouble())
                 .putNullable("actualCropRegion", result.get(CaptureResult.SCALER_CROP_REGION)?.flattenToString())
                 .put("requestedOis", ois)

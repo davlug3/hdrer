@@ -519,6 +519,9 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                 device.setFocusModeLocked(lensPosition: pos.floatValue, completionHandler: nil)
             } else if call.method == "adjust", device.isFocusModeSupported(.continuousAutoFocus) {
                 device.focusMode = .continuousAutoFocus
+            } else if call.method == "capture", (args["afMode"] as? String) == "afs",
+                      device.isFocusModeSupported(.autoFocus) {
+                device.focusMode = .autoFocus
             } else if call.method == "capture", device.isFocusModeSupported(.locked) {
                 device.focusMode = .locked
             }
@@ -537,6 +540,11 @@ private final class ProCameraView: NSObject, FlutterPlatformView, AVCapturePhoto
                 if automatic, device.isExposurePointOfInterestSupported {
                     device.exposurePointOfInterest = point
                 }
+            } else if automatic, device.isExposurePointOfInterestSupported,
+                      ((args["metering"] as? String) == "center" || (args["metering"] as? String) == "spot") {
+                // No dedicated metering-size API on iOS: center/spot both
+                // point metering at frame center (spot size is HAL-chosen).
+                device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
             }
             if let g = gains {
                 device.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
