@@ -961,6 +961,15 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(width: 8),
+            if (supports('ois')) ...[
+              _HudIconButton(
+                icon: Icons.vibration,
+                tooltip: s.ois ? 'Optical stabilization on' : 'Optical stabilization off',
+                active: s.ois,
+                onPressed: busy ? null : () => update(() => s.ois = !s.ois),
+              ),
+              const SizedBox(width: 6),
+            ],
             _HudIconButton(
               icon: Icons.grid_on,
               tooltip: 'Composition grid',
