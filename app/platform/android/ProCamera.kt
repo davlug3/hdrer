@@ -1694,7 +1694,8 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     private fun request(time: Long, still: Boolean, gain: Int = iso, index: Int? = null,
                         trigger: Int = CaptureRequest.CONTROL_AF_TRIGGER_IDLE,
-                        aeTrigger: Int = CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE): CaptureRequest {
+                        aeTrigger: Int = CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE,
+                        displayPreview: Boolean = false): CaptureRequest {
         val kind = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
         return device!!.createCaptureRequest(kind).apply {
             if (index != null) setTag(index)
@@ -1703,11 +1704,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 set(CaptureRequest.JPEG_QUALITY,jpegQuality)
                 set(CaptureRequest.JPEG_ORIENTATION,when (orientation) { 6 -> 90; 3 -> 180; 8 -> 270; else -> 0 })
             }
-            // Preview and focus-settling requests use AE whenever the camera
-            // advertises it, so a long manual still exposure cannot starve the
-            // preview/focus loop during a bracket.
+            // The repeating DISPLAY preview must honor manual exposure
+            // (WYSIWYG): forcing AE there made ISO/shutter changes invisible
+            // until capture. Internal focus/AE-settle loop requests (not
+            // displayPreview) keep AE so a long manual shutter cannot starve
+            // convergence checks during a bracket.
             val aeModes = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf()
-            val previewAuto = !still && CaptureRequest.CONTROL_AE_MODE_ON in aeModes
+            val previewAuto = !still && !displayPreview && CaptureRequest.CONTROL_AE_MODE_ON in aeModes
             if (autoExposure || previewAuto) {
                 setCameraKey(this, CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON)
                 val comp = if (autoExposure) evIndex else 0
@@ -1840,7 +1843,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     private fun preview() {
         val minimum = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!.lower
-        session!!.setRepeatingRequest(request(shutter.coerceAtMost(maxOf(minimum,100000000L)),false),
+        session!!.setRepeatingRequest(request(shutter.coerceAtLeast(minimum),false,displayPreview = true),
             object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
                     val actual = runCatching { resultForActiveCamera(data) }.getOrNull() ?: return
