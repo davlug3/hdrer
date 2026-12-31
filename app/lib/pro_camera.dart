@@ -87,7 +87,7 @@ Widget buildExposureSwitch({
   required bool tvAutoEnabled,
   required ValueChanged<String> onChanged,
 }) =>
-    DecoratedBox(
+    Container(
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(10),
@@ -1129,8 +1129,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 title: const Text('Optical stabilization (OIS)'),
                 value: s.ois,
                 onChanged: busy ? null : (v) => update(() => s.ois = v),
-              )
-
+              ),
             if (mode == 'single') ...[
               DropdownButtonFormField<String>(
                 key: ValueKey('exposureMode-${s.exposureMode}'),
