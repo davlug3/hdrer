@@ -131,12 +131,22 @@ class _ResettableSliderState extends State<ResettableSlider> {
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
       onVerticalDragUpdate: widget.onChanged == null ? null : (_) {},
-      child: Slider(
+      child: SizedBox(
+        height: 44,
+        child: SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
+            trackHeight: 3,
+          ),
+          child: Slider(
       value: widget.value, min: widget.min, max: widget.max, divisions: widget.divisions,
       label: widget.label, semanticFormatterCallback: widget.semanticFormatterCallback,
       focusNode: widget.focusNode, onChangeStart: widget.onChangeStart,
       onChanged: widget.onChanged,
       onChangeEnd: widget.onChangeEnd == null ? null : finish,
+        ),
+        ),
       ),
     ),
   ));

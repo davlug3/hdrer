@@ -15,6 +15,7 @@ import 'diagnostic_log.dart';
 import 'studio_theme.dart';
 import 'widgets/global_status.dart';
 import 'widgets/preview_monitor.dart';
+import 'widgets/global_status.dart';
 import 'widgets/resettable_slider.dart';
 
 Future<Directory> captureRoot() async =>
@@ -86,37 +87,31 @@ Widget buildExposureSwitch({
   required bool tvAutoEnabled,
   required ValueChanged<String> onChanged,
 }) =>
-    // Below the top HUD readout row, which paints over the preview top.
-    Positioned(
-      top: 56,
-      left: 0,
-      right: 0,
-      child: IgnorePointer(
-        ignoring: busy,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: SegmentedButton<String>(
-            showSelectedIcon: false,
-            style: SegmentedButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              textStyle: const TextStyle(fontSize: 11),
-            ),
-            segments: [
-              const ButtonSegment(value: 'manual', label: Text('Manual')),
-              ButtonSegment(
-                  value: 'av', label: const Text('Av'), enabled: single && avEnabled),
-              ButtonSegment(
-                  value: 'tv', label: const Text('Tv'), enabled: single && tvAutoEnabled),
-              ButtonSegment(
-                  value: 'auto',
-                  label: const Text('Auto'),
-                  enabled: single && tvAutoEnabled),
-            ],
-            selected: {selected},
-            onSelectionChanged:
-                busy ? null : (sel) => onChanged(sel.first),
-          ),
+    DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      padding: const EdgeInsets.all(3),
+      child: SegmentedButton<String>(
+        showSelectedIcon: false,
+        style: SegmentedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          textStyle: const TextStyle(fontSize: 12),
         ),
+        segments: [
+          const ButtonSegment(value: 'manual', label: Text('Manual')),
+          ButtonSegment(
+              value: 'av', label: const Text('Av'), enabled: single && avEnabled),
+          ButtonSegment(
+              value: 'tv', label: const Text('Tv'), enabled: single && tvAutoEnabled),
+          ButtonSegment(
+              value: 'auto',
+              label: const Text('Auto'),
+              enabled: single && tvAutoEnabled),
+        ],
+        selected: {selected},
+        onSelectionChanged: busy ? null : (sel) => onChanged(sel.first),
       ),
     );
 
@@ -308,6 +303,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    cameraFullscreen.value = true;
     WidgetsBinding.instance.addObserver(this);
     _focusNode.addListener(() {
       if (!mounted || closed) return;
@@ -341,6 +337,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    cameraFullscreen.value = false;
     WidgetsBinding.instance.removeObserver(this);
     _focusNode.dispose();
     closeCamera();
@@ -926,72 +923,96 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         ? 'AE ${(s.evIndex * evStep).toStringAsFixed(1)}EV'
         : 'ISO ${s.iso} · ${shutterLabel(s.ns)}';
 
+    // Two-row HUD: utilities + readout on row one, the exposure-mode
+    // switch in its own dedicated row below so nothing overlaps.
     return SafeArea(
       bottom: false,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _HudIconButton(
-              icon: Icons.arrow_back,
-              tooltip: 'Back',
-              onPressed: busy ? null : () => Navigator.maybePop(context),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            Row(
+              children: [
+                _HudIconButton(
+                  icon: Icons.arrow_back,
+                  tooltip: 'Back',
+                  onPressed: busy ? null : () => Navigator.maybePop(context),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Text(
-                    '$expLabel  ·  $focusLabel  ·  $wbLabel  ·  ${s.format.toUpperCase()}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: StudioColors.textPrimary,
-                      fontSize: 11,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Text(
+                        '$expLabel  ·  $focusLabel  ·  $wbLabel  ·  ${s.format.toUpperCase()}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: StudioColors.textPrimary,
+                          fontSize: 12,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                if (supports('ois')) ...[
+                  _HudIconButton(
+                    icon: Icons.vibration,
+                    tooltip: s.ois ? 'Optical stabilization on' : 'Optical stabilization off',
+                    active: s.ois,
+                    onPressed: busy ? null : () => update(() => s.ois = !s.ois),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                _HudIconButton(
+                  icon: Icons.grid_on,
+                  tooltip: 'Composition grid',
+                  active: s.grid,
+                  onPressed: busy ? null : () => update(() => s.grid = !s.grid),
+                ),
+                if (supports('torch')) ...[
+                  const SizedBox(width: 6),
+                  _HudIconButton(
+                    icon: s.torch ? Icons.flashlight_on : Icons.flashlight_off,
+                    tooltip: 'Torch',
+                    active: s.torch,
+                    onPressed: busy ? null : () => update(() => s.torch = !s.torch),
+                  ),
+                ],
+                const SizedBox(width: 6),
+                _HudIconButton(
+                  icon: controlsExpanded ? Icons.tune : Icons.expand_less,
+                  tooltip: controlsExpanded ? 'Hide controls' : 'Show controls',
+                  active: controlsExpanded,
+                  onPressed: () => setState(() => controlsExpanded = !controlsExpanded),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            if (supports('ois')) ...[
-              _HudIconButton(
-                icon: Icons.vibration,
-                tooltip: s.ois ? 'Optical stabilization on' : 'Optical stabilization off',
-                active: s.ois,
-                onPressed: busy ? null : () => update(() => s.ois = !s.ois),
+            if (sensor != null) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.center,
+                child: IgnorePointer(
+                  ignoring: busy,
+                  child: buildExposureSwitch(
+                    selected: mode == 'single' ? s.exposureMode : 'manual',
+                    busy: busy,
+                    single: mode == 'single',
+                    avEnabled: supports('apertureControl'),
+                    tvAutoEnabled: supports('autoExposure'),
+                    onChanged: (m) => update(() => _setExposureMode(m)),
+                  ),
+                ),
               ),
-              const SizedBox(width: 6),
             ],
-            _HudIconButton(
-              icon: Icons.grid_on,
-              tooltip: 'Composition grid',
-              active: s.grid,
-              onPressed: busy ? null : () => update(() => s.grid = !s.grid),
-            ),
-            if (supports('torch')) ...[
-              const SizedBox(width: 6),
-              _HudIconButton(
-                icon: s.torch ? Icons.flashlight_on : Icons.flashlight_off,
-                tooltip: 'Torch',
-                active: s.torch,
-                onPressed: busy ? null : () => update(() => s.torch = !s.torch),
-              ),
-            ],
-            const SizedBox(width: 6),
-            _HudIconButton(
-              icon: controlsExpanded ? Icons.tune : Icons.expand_less,
-              tooltip: controlsExpanded ? 'Hide controls' : 'Show controls',
-              active: controlsExpanded,
-              onPressed: () => setState(() => controlsExpanded = !controlsExpanded),
-            ),
           ],
         ),
       ),
@@ -1101,12 +1122,6 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 child: Text('Physical lens routing is available in JPEG mode. RAW DNG uses the logical camera.',
                   style: TextStyle(fontSize: 11, color: StudioColors.textSecondary)),
               ),
-            if (_selectedLensDetails() case final details?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(details,
-                  style: const TextStyle(fontSize: 11, color: StudioColors.textSecondary)),
-              ),
             if (supports('ois'))
               SwitchListTile.adaptive(
                 dense: true,
@@ -1115,9 +1130,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 value: s.ois,
                 onChanged: busy ? null : (v) => update(() => s.ois = v),
               )
-            else
-              const Text('OIS control unavailable on this lens',
-                style: TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
+
             if (mode == 'single') ...[
               DropdownButtonFormField<String>(
                 key: ValueKey('exposureMode-${s.exposureMode}'),
@@ -1599,6 +1612,35 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                   ),
                 ),
               ],
+              ExpansionTile(
+                dense: true,
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: const Text('Camera details',
+                  style: TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
+                children: [
+                  if (_selectedLensDetails() case final details?)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(details,
+                        style: const TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      supports('ois')
+                          ? 'Optical stabilization available on this lens'
+                          : 'OIS control unavailable on this lens',
+                      style: const TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Sensor ISO ${limits.minIso}-${limits.maxIso} · exposure ${shutterLabel(limits.minNs)}–${shutterLabel(limits.maxNs)}',
+                      style: const TextStyle(fontSize: 12, color: StudioColors.textSecondary)),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
               Row(
                 children: [
@@ -1669,7 +1711,13 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             tapX = tap.$1;
             tapY = tap.$2;
           }
-          setState(() => focusReticle = local);
+          final clamped = box == null
+              ? local
+              : Offset(
+                  local.dx.clamp(28.0, math.max(28.0, box.size.width - 28)),
+                  local.dy.clamp(28.0, math.max(28.0, box.size.height - 28)),
+                );
+          setState(() => focusReticle = clamped);
           if (sensor!.focus && tap != null) {
             update(() => s.focus = tap.$1);
           } else if (tap != null) {
@@ -1700,15 +1748,6 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 child: CustomPaint(painter: _HorizonLevelPainter(rollDeg: gyroRollDeg, pitchDeg: gyroPitchDeg)),
               ),
             if (focusReticle != null) buildFocusReticle(focusReticle!),
-            if (sensor != null)
-              buildExposureSwitch(
-                selected: mode == 'single' ? s.exposureMode : 'manual',
-                busy: busy,
-                single: mode == 'single',
-                avEnabled: supports('apertureControl'),
-                tvAutoEnabled: supports('autoExposure'),
-                onChanged: (m) => update(() => _setExposureMode(m)),
-              ),
             if (actualExposure != null) buildActualExposureChip(actualExposure!),
             if (panoramaGuidance)
               Positioned(
@@ -1823,8 +1862,8 @@ class _HudIconButton extends StatelessWidget {
         child: Tooltip(
           message: tooltip,
           child: SizedBox(
-            width: 38,
-            height: 38,
+            width: 44,
+            height: 44,
             child: Icon(
               icon,
               size: 19,

@@ -95,6 +95,10 @@ String resourceSize(int? bytes) {
   return '${(bytes/1048576).toStringAsFixed(0)} MiB';
 }
 
+/// Set while the fullscreen camera is open: hides the perf strip
+/// (job progress still shows) so it never competes with capture controls.
+final ValueNotifier<bool> cameraFullscreen = ValueNotifier(false);
+
 class GlobalStatus extends StatefulWidget {
   const GlobalStatus({super.key, required this.child});
   final Widget child;
@@ -114,7 +118,20 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    cameraFullscreen.addListener(_onCameraFullscreen);
     start();
+  }
+
+  void _onCameraFullscreen() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    cameraFullscreen.removeListener(_onCameraFullscreen);
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   void start() {
@@ -170,13 +187,6 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
   }
 
   @override
-  void dispose() {
-    timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     final theme = Theme.of(context);
@@ -212,7 +222,7 @@ class _GlobalStatusState extends State<GlobalStatus> with WidgetsBindingObserver
                       child: Text('Cancellation requested · waiting for a safe engine boundary',
                         textAlign: TextAlign.center, style: theme.textTheme.labelSmall)),
                 ],
-                if (!keyboard) InkWell(
+                if (!keyboard && !cameraFullscreen.value) InkWell(
                   onTap: () => setState(() => details = !details),
                   child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
