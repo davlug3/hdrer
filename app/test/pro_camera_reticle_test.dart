@@ -84,7 +84,8 @@ void referenceChromeTests() {
         cam('2', 'rear', 9.4),
       ]);
       expect(options.length, 2);
-      expect(options.first.label, '1x');
+      // Upper-median focal is the main lens: 4.7/9.4 = 0.5x, 9.4 = 1x.
+      expect(options.map((o) => o.label).toList(), ['0.5x', '1x']);
     });
   });
 
