@@ -435,6 +435,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
   bool busy = false, closed = false;
   bool controlsExpanded = false;
   bool modeSwitchOpen = false;
+  bool _histogramInset = true;
   String? lastCapturePath;
   bool showLevel = true;
   _CameraToolTab activeTab = _CameraToolTab.exposure;
@@ -1157,6 +1158,13 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 active: s.ois,
                 onPressed: busy ? null : () => update(() => s.ois = !s.ois),
               ),
+            _HudIconButton(
+              icon: Icons.bar_chart,
+              tooltip: 'Histogram inset',
+              active: _histogramInset,
+              onPressed: () =>
+                  setState(() => _histogramInset = !_histogramInset),
+            ),
             _HudIconButton(
               icon: Icons.info_outline,
               tooltip: 'Camera details',
@@ -2301,6 +2309,19 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
               IgnorePointer(
                 child: CustomPaint(painter: _HorizonLevelPainter(rollDeg: gyroRollDeg, pitchDeg: gyroPitchDeg)),
               ),
+            if (_histogramInset && sensor != null && channel != null)
+              Positioned(
+                left: 12,
+                top: 12,
+                child: PreviewHistogramInset(
+                  channel: channel!,
+                  enabled: !busy && !closed,
+                  onTap: () => setState(() {
+                    activeTab = _CameraToolTab.scopes;
+                    controlsExpanded = true;
+                  }),
+                ),
+              ),
             if (sensor != null) _buildReadoutStrip(),
             if (sensor != null) _buildZoomPill(),
             if (sensor != null && camerasAvailable.length >= 2)
@@ -2311,7 +2332,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
             if (panoramaGuidance)
               Positioned(
                 left: 12,
-                top: 12,
+                top: _histogramInset ? 84 : 12,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(

@@ -1,5 +1,8 @@
 import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hdrer_studio/widgets/preview_monitor.dart';
 import 'package:hdrer_studio/preview_signal.dart';
 
 void main() {
@@ -43,4 +46,40 @@ void main() {
     expect(() => PreviewSignal.fromMap({'width':1,'height':1,'rgb':Uint8List(3),'signal':'raw'}), throwsFormatException);
     expect(PreviewSignal.fromMap({'width':1,'height':1,'rgb':Uint8List(3),'signal':'preview-rgb8'}).luma.single,0);
   });
+  testWidgets('histogram inset paints from samples and hides when unavailable',
+      (tester) async {
+    const channel = MethodChannel('test/hdrer-monitor');
+    var available = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (!available) {
+        return <Object?, Object?>{'scopeAvailable': false, 'reason': 'no scope'};
+      }
+      return <Object?, Object?>{
+        'signal': 'preview-rgb8',
+        'width': 2,
+        'height': 1,
+        'rgb': Uint8List.fromList([0, 0, 0, 255, 255, 255]),
+      };
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: PreviewHistogramInset(channel: channel, enabled: true),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(CustomPaint), findsWidgets);
+
+    available = false;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.byType(CustomPaint), findsNothing);
+  });
+
 }

@@ -136,6 +136,105 @@ class _PreviewMonitorState extends State<PreviewMonitor> {
   }
 }
 
+/// Compact live histogram inset for the viewfinder (reference-style).
+/// Polls the same native preview sample as [PreviewMonitor]; hides
+/// itself when monitoring is disabled or unavailable (e.g. iOS).
+class PreviewHistogramInset extends StatefulWidget {
+  final MethodChannel channel;
+  final bool enabled;
+  final VoidCallback? onTap;
+  const PreviewHistogramInset({
+    super.key,
+    required this.channel,
+    required this.enabled,
+    this.onTap,
+  });
+
+  @override
+  State<PreviewHistogramInset> createState() => _PreviewHistogramInsetState();
+}
+
+class _PreviewHistogramInsetState extends State<PreviewHistogramInset> {
+  Timer? timer;
+  bool pending = false;
+  PreviewSignal? frame;
+
+  void _sync() {
+    timer?.cancel();
+    timer = null;
+    if (widget.enabled) {
+      timer = Timer.periodic(const Duration(milliseconds: 600), (_) => poll());
+      unawaited(poll());
+    } else if (frame != null && mounted) {
+      setState(() => frame = null);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant PreviewHistogramInset oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.enabled != widget.enabled || oldWidget.channel != widget.channel) {
+      frame = null;
+      _sync();
+    }
+  }
+
+  Future<void> poll() async {
+    if (!mounted || !widget.enabled || pending) return;
+    pending = true;
+    final channel = widget.channel;
+    try {
+      final data = await channel.invokeMapMethod<Object?, Object?>(
+          'monitor', {'sample': true});
+      if (!mounted || !widget.enabled || channel != widget.channel) return;
+      PreviewSignal? next;
+      if (data != null && data['rgb'] != null && data['scopeAvailable'] != false) {
+        next = PreviewSignal.fromMap(data);
+      }
+      if (next != frame) setState(() => frame = next);
+    } catch (_) {
+      if (mounted && frame != null) setState(() => frame = null);
+    } finally {
+      pending = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = frame;
+    if (data == null) return const SizedBox.shrink();
+    return Tooltip(
+      message: 'Histogram (tap for scopes)',
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: SizedBox(
+            width: 104,
+            height: 60,
+            child: CustomPaint(painter: _ScopePainter(data, 'hist', 235, 40)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ScopePainter extends CustomPainter {
   final PreviewSignal frame;
   final String mode;
