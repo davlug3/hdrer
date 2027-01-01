@@ -892,6 +892,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 val slot = borrowRawSlot()
                 if (slot == null) {
                     droppedFrames++
+                    fail("RAW buffer pool exhausted while capturing. Please retry.")
                     return
                 }
                 try {
@@ -909,6 +910,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 copy.get(bytes)
                 capture = FrameCapture(timestamp, null, bytes, image.width, image.height)
             }
+            CrashLog.event("camera", "image acquired ts=$timestamp")
             val evicted = frames.put(timestamp, capture)
             if (evicted != null) {
                 droppedFrames++
@@ -1326,9 +1328,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                                     return@post
                                 }
                                 // Apply sequence locks before the first still request.
+                                CrashLog.event("camera", "capture lock frame submitted")
                                 session!!.capture(request(shutter.coerceAtMost(100000000L).coerceAtLeast(info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!.lower),false),
                                     object : CameraCaptureSession.CaptureCallback() {
-                                        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) { next() }
+                                        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
+                                            CrashLog.event("camera", "capture lock frame completed")
+                                            next()
+                                        }
                                         override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) { fail("Could not apply capture settings.") }
                                     }, worker)
                             }
@@ -1857,6 +1863,7 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
 
     private fun next() {
         if (closed || pending == null) return
+        CrashLog.event("camera", "next frame ${saved.size}/${sequence.size} focus=${sequenceFocus != null} auto=$autoExposure")
         armTimeout(sequence[saved.size])
         val positions = sequenceFocus
         if (positions != null) {
@@ -1911,7 +1918,9 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(s: CameraCaptureSession,r: CaptureRequest,data: TotalCaptureResult) {
                         try {
-                            if (focusMatches(resultForActiveCamera(data),target)) captureStill() else settleFocus(target,attempt+1)
+                            val matched = focusMatches(resultForActiveCamera(data),target)
+                            CrashLog.event("camera", "focus settle attempt=$attempt matched=$matched target=$target")
+                            if (matched) captureStill() else settleFocus(target,attempt+1)
                         } catch (e: Exception) { fail(e.message ?: "Physical lens focus metadata unavailable.") }
                     }
                     override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) {
@@ -2007,11 +2016,13 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                     val timestamp = cameraData.get(CaptureResult.SENSOR_TIMESTAMP)
                         ?: return fail("Still result has no sensor timestamp.")
                     val index = r.tag as? Int ?: return fail("Missing bracket index.")
+                    CrashLog.event("camera", "still completed index=$index ts=$timestamp")
                     if (index !in indices || timestamp in timestamps || index in paired ||
                         results.putIfAbsent(timestamp,cameraData) != null) return fail("Duplicate or invalid capture metadata.")
                     match(timestamp)
                 }
             }
+            CrashLog.event("camera", "still submitted indices=$indices burst=$burst")
             if (burst) session!!.captureBurst(requests,callback,worker)
             else session!!.capture(requests.single(),callback,worker)
         } catch (e: Exception) { fail(e.message ?: "Still capture failed.") }
@@ -2029,7 +2040,10 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
     private fun match(timestamp: Long) {
         if (!waiting || closed) return
         val result = results[timestamp] ?: return
-        val frame = frames.remove(timestamp) ?: return
+        val frame = frames.remove(timestamp) ?: run {
+            CrashLog.event("camera", "metadata before frame ts=$timestamp (waiting for image)")
+            return
+        }
         results.remove(timestamp)
         val index = result.request.tag as? Int
         if (index == null || index !in sequence.indices || !paired.add(index)) {

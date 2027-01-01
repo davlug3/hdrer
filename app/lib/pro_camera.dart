@@ -540,6 +540,34 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
     });
   }
 
+  /// Reopen the same camera after a failure closed it (error screen Retry).
+  Future<void> _retryCamera() async {
+    if (!mounted) return;
+    final old = channel;
+    channel = null;
+    old?.setMethodCallHandler(null);
+    setState(() {
+      closed = false;
+      busy = true;
+    });
+    try {
+      await old?.invokeMethod<void>('close');
+    } catch (_) {
+      // Already closed by fail(); reopening proceeds in setState below.
+    }
+    if (!mounted) return;
+    setState(() {
+      error = null;
+      nextCamera = s.cameraId;
+      generation++;
+      sensor = null;
+      cameraCapabilities = null;
+      busy = false;
+      focusReticle = null;
+      status = 'Opening camera\u2026';
+    });
+  }
+
   Future<void> connect(int id) async {
     if (closed) return;
     DiagnosticLog.event('camera', 'Opening camera');
@@ -1267,6 +1295,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                             }),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         FittedBox(
                           fit: BoxFit.scaleDown,
@@ -1282,7 +1311,9 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Row(
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Container(
@@ -1311,6 +1342,7 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                               ),
                             ),
                           ],
+                          ),
                         ),
                       ],
                     ),
@@ -2196,7 +2228,23 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(error!, textAlign: TextAlign.center),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(error!, textAlign: TextAlign.center),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _retryCamera,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry camera'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.maybePop(context),
+                  child: const Text('Back'),
+                ),
+              ],
+            ),
           ),
         ),
       );
