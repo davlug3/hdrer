@@ -66,29 +66,30 @@ void main() {
         .defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null));
 
-    Widget app(bool enabled) => MaterialApp(
+    Widget app(String key, bool enabled) => MaterialApp(
           home: Scaffold(
-            body: PreviewHistogramInset(channel: channel, enabled: enabled),
+            body: PreviewHistogramInset(
+                key: ValueKey(key), channel: channel, enabled: enabled),
           ),
         );
 
     // Unavailable from the start: nothing painted.
     available = false;
-    await tester.pumpWidget(app(true));
+    await tester.pumpWidget(app('a', true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(CustomPaint), findsNothing);
 
     // Available: histogram paints.
     available = true;
-    await tester.pumpWidget(app(true));
+    await tester.pumpWidget(app('b', true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
     expect(find.byType(CustomPaint), findsWidgets);
 
     // Disabled (capture in progress): hides immediately.
-    await tester.pumpWidget(app(false));
+    await tester.pumpWidget(app('b', false));
     await tester.pump();
     expect(find.byType(CustomPaint), findsNothing);
   });
