@@ -46,7 +46,7 @@ void main() {
     expect(() => PreviewSignal.fromMap({'width':1,'height':1,'rgb':Uint8List(3),'signal':'raw'}), throwsFormatException);
     expect(PreviewSignal.fromMap({'width':1,'height':1,'rgb':Uint8List(3),'signal':'preview-rgb8'}).luma.single,0);
   });
-  testWidgets('histogram inset paints from samples and hides when unavailable',
+  testWidgets('histogram inset paints from samples, hides when unavailable or disabled',
       (tester) async {
     const channel = MethodChannel('test/hdrer-monitor');
     var available = true;
@@ -66,22 +66,30 @@ void main() {
         .defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null));
 
-    await tester.pumpWidget(const MaterialApp(
-      home: Scaffold(
-        body: PreviewHistogramInset(channel: channel, enabled: true),
-      ),
-    ));
+    Widget app(bool enabled) => MaterialApp(
+          home: Scaffold(
+            body: PreviewHistogramInset(channel: channel, enabled: enabled),
+          ),
+        );
+
+    // Unavailable from the start: nothing painted.
+    available = false;
+    await tester.pumpWidget(app(true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(CustomPaint), findsNothing);
+
+    // Available: histogram paints.
+    available = true;
+    await tester.pumpWidget(app(true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
     expect(find.byType(CustomPaint), findsWidgets);
 
-    available = false;
-    for (var i = 0; i < 3; i++) {
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pump();
-    }
+    // Disabled (capture in progress): hides immediately.
+    await tester.pumpWidget(app(false));
+    await tester.pump();
     expect(find.byType(CustomPaint), findsNothing);
   });
-
 }
