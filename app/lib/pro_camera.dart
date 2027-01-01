@@ -2026,14 +2026,14 @@ class _ProCameraState extends State<ProCamera> with WidgetsBindingObserver {
                 (idx) =>
                     '${shutterLabel(seq.times![idx])} · ISO ${seq.isos![idx]}${seq.focuses == null ? '' : ' · ${(seq.focuses![idx] * 100).round()}%'}',
               ).join(' | ');
-    final modeLabel = mode == 'single'
-        ? switch (s.exposureMode) {
-            'av' => 'AV',
-            'tv' => 'TV',
-            'auto' => 'AUTO',
-            _ => 'MANUAL',
-          }
-        : mode.toUpperCase();
+    // Pill always shows the exposure mode (the drive mode name, e.g.
+    // DEFAULT, read as a mode in device screenshots).
+    final modeLabel = switch (s.exposureMode) {
+      'av' => 'AV',
+      'tv' => 'TV',
+      'auto' => 'AUTO',
+      _ => 'MANUAL',
+    };
 
     return Material(
       color: StudioColors.surfaceBgDeep.withValues(alpha: 0.92),
