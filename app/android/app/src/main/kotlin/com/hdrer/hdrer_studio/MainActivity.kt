@@ -1941,23 +1941,44 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
         val time = shutter.coerceAtMost(100000000L).coerceAtLeast(minimum)
         val session = requireNotNull(this.session)
         var fired = false
+        var lockAttempts = 0
+        val lockStartNs = System.nanoTime()
+        var lastUnmet = "lock conditions not yet evaluated"
+        // Bounded lock wait: fail in ~3s naming the unmet conditions
+        // instead of hanging to the generic 15s capture deadline.
+        val lockDeadline = Runnable {
+            if (!closed && !fired && pending != null) {
+                fired = true
+                fail("Camera did not lock for bracketing within 3s: $lastUnmet")
+            }
+        }
+        worker.postDelayed(lockDeadline, 3000L)
         val locks = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, data: TotalCaptureResult) {
                 if (closed || fired || pending == null) return
+                lockAttempts++
                 val actual = try { resultForActiveCamera(data) } catch (e: Exception) {
                     fired = true
+                    worker.removeCallbacks(lockDeadline)
                     return fail(e.message ?: "Physical lens metadata unavailable.")
                 }
                 val state = actual.get(CaptureResult.CONTROL_AF_STATE)
                 if (useAf && state == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) {
                     fired = true
+                    worker.removeCallbacks(lockDeadline)
                     return fail("Autofocus failed. Refocus or choose a fixed distance.")
                 }
-                if (useAf && state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED) return
-                if (useAf) {
+                val unmet = mutableListOf<String>()
+                if (useAf && state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED) {
+                    unmet += "autofocus not locked (state=$state); tap to focus or choose manual focus"
+                }
+                var actualFocus: Float? = null
+                var lensState: Int? = null
+                if (useAf && state == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED) {
                     val locked = actual.get(CaptureResult.LENS_FOCUS_DISTANCE)
                     if (locked == null || !locked.isFinite() || locked < 0f) {
                         fired = true
+                        worker.removeCallbacks(lockDeadline)
                         return fail("Autofocus locked without a usable lens distance.")
                     }
                     // Freeze the autofocus result into every burst request so a
@@ -1966,21 +1987,40 @@ private class RawCamera(val activity: MainActivity, context: Context, val channe
                 }
                 val targetFocus = focus
                 if (targetFocus != null && minFocus > 0f) {
-                    val actualFocus = actual.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: return
-                    if (kotlin.math.abs(actualFocus - targetFocus) > maxOf(0.0001f, minFocus * 0.005f)) return
-                    val lensState = actual.get(CaptureResult.LENS_STATE)
-                    if (lensState != null && lensState != CaptureResult.LENS_STATE_STATIONARY) return
+                    actualFocus = actual.get(CaptureResult.LENS_FOCUS_DISTANCE)
+                    lensState = actual.get(CaptureResult.LENS_STATE)
+                    when {
+                        actualFocus == null -> unmet += "no lens distance reported"
+                        kotlin.math.abs(actualFocus - targetFocus) > maxOf(0.0001f, minFocus * 0.005f) ->
+                            unmet += "lens at $actualFocus diopters, target $targetFocus"
+                        lensState != null && lensState != CaptureResult.LENS_STATE_STATIONARY ->
+                            unmet += "lens not stationary (state=$lensState) at manual focus; try AF-C or a focus position below 100%"
+                    }
                 }
-                if (awbLock && actual.get(CaptureResult.CONTROL_AWB_LOCK) == false) return
-                if (!oisMatches(actual)) return
+                val awbLocked = actual.get(CaptureResult.CONTROL_AWB_LOCK)
+                if (awbLock && awbLocked == false) {
+                    unmet += "HAL did not honor AWB lock; select a fixed white-balance preset"
+                }
+                val oisOk = oisMatches(actual)
+                if (!oisOk) unmet += "requested stabilization state unconfirmed; toggle OIS"
+                lastUnmet = unmet.joinToString("; ").ifEmpty { "none" }
+                if (lockAttempts <= 3 || lockAttempts % 20 == 0) {
+                    CrashLog.event("camera", "burst lock attempt=$lockAttempts elapsedMs=${(System.nanoTime() - lockStartNs) / 1000000} afState=$state focusDist=$actualFocus target=$targetFocus lensState=$lensState awbLock=$awbLocked oisOk=$oisOk unmet=$lastUnmet")
+                }
+                if (unmet.isNotEmpty()) return
                 fired = true
+                worker.removeCallbacks(lockDeadline)
                 try {
                     s.stopRepeating()
                     captureStill()
                 } catch (e: Exception) { fail(e.message ?: "Cannot begin RAW burst.") }
             }
             override fun onCaptureFailed(s: CameraCaptureSession,r: CaptureRequest,f: CaptureFailure) {
-                if (!closed && !fired) fail("Could not lock the camera for bracketing.")
+                if (!closed && !fired) {
+                    fired = true
+                    worker.removeCallbacks(lockDeadline)
+                    fail("Could not lock the camera for bracketing.")
+                }
             }
         }
         if (useAf) session.capture(request(time,false,trigger=CaptureRequest.CONTROL_AF_TRIGGER_START),locks,worker)
