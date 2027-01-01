@@ -66,6 +66,7 @@ void main() {
         .defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null));
 
+    late final Finder finalScope;
     Widget app(String key, bool enabled) => MaterialApp(
           home: Scaffold(
             body: PreviewHistogramInset(
@@ -73,12 +74,15 @@ void main() {
           ),
         );
 
+    finalScope = find.descendant(
+        of: find.byType(PreviewHistogramInset),
+        matching: find.byType(CustomPaint));
     // Unavailable from the start: nothing painted.
     available = false;
     await tester.pumpWidget(app('a', true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byType(CustomPaint), findsNothing);
+    expect(finalScope, findsNothing);
 
     // Available: histogram paints.
     available = true;
@@ -86,11 +90,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
-    expect(find.byType(CustomPaint), findsWidgets);
+    expect(finalScope, findsWidgets);
 
     // Disabled (capture in progress): hides immediately.
     await tester.pumpWidget(app('b', false));
     await tester.pump();
-    expect(find.byType(CustomPaint), findsNothing);
+    expect(finalScope, findsNothing);
   });
 }
