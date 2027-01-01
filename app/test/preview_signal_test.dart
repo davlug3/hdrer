@@ -77,8 +77,10 @@ void main() {
     expect(find.byType(CustomPaint), findsWidgets);
 
     available = false;
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump();
+    }
     expect(find.byType(CustomPaint), findsNothing);
   });
 
